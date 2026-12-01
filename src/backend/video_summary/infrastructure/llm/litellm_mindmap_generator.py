@@ -17,6 +17,7 @@ from backend.shared.llm import LiteLLMCompletionGateway, build_multimodal_user_c
 from backend.video_summary.generation.ports import MindmapGenerator
 from backend.video_summary.infrastructure.llm.prompts import MINDMAP_PROMPT_TEMPLATE
 from backend.video_summary.generation import FlatMindmapPayload, MindmapNodePayload
+from backend.video_summary.infrastructure.visual_frame_pool import prepare_model_input_image
 
 
 MindmapOutputEncoding = Literal["tree", "flat"]
@@ -94,7 +95,7 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
         )
         frames = list(visual_frame_paths or [])
         input_limit = self._input_limit()
-        if self._request_tokens(prompt, frames) <= input_limit:
+        if self._request_tokens(prompt, frames) <= input_limit and len(frames) <= _MAX_IMAGES_PER_REQUEST:
             return await self._generate_part(prompt, frames, duration_seconds)
 
         source = (
@@ -118,7 +119,10 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
                 "本组为视频画面输入。只整理实际可见内容；无法确认时间时不要猜测时间，不把画面推断为讲者原话。",
                 part_depth, len(parts) + 1,
             )
-            images_per_request = (input_limit - self._request_tokens(image_prompt, [])) // _IMAGE_TOKEN_ALLOWANCE
+            images_per_request = min(
+                _MAX_IMAGES_PER_REQUEST,
+                (input_limit - self._request_tokens(image_prompt, [])) // _IMAGE_TOKEN_ALLOWANCE,
+            )
             if images_per_request < 1:
                 raise UserVisibleError("mindmap_context_too_small", "模型窗口不足以容纳导图图片输入，请增大窗口或改用文字视觉证据。")
             for offset in range(0, len(frames), images_per_request):
@@ -149,12 +153,13 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
         if self._request_tokens(prompt, frames) > self._input_limit():
             raise UserVisibleError("mindmap_context_too_small", "导图输入超过模型窗口，请检查窗口设置；未截断课程材料。")
         response_model = FlatMindmapPayload if self._output_encoding == "flat" else MindmapNodePayload
-        message_content = build_multimodal_user_content(text=prompt, image_paths=frames) if frames else prompt
+        prepared_frames = self._prepare_model_images(frames)
+        message_content = build_multimodal_user_content(text=prompt, image_paths=prepared_frames) if prepared_frames else prompt
         payload = await self._gateway.acomplete_structured(
             [{"role": "user", "content": message_content}],
             response_model=response_model,
             retries=3,
-            timeout=120,
+            timeout=_REQUEST_TIMEOUT_SECONDS,
         )
         if isinstance(payload, FlatMindmapPayload):
             result = payload.to_tree().model_dump()
@@ -162,6 +167,19 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
             result = payload.model_dump()
         _validate_map_times(result, duration)
         return result
+
+    @staticmethod
+    def _prepare_model_images(frames: list[Path]) -> list[Path]:
+        prepared: list[Path] = []
+        for frame in frames:
+            try:
+                prepared.append(prepare_model_input_image(frame))
+            except (OSError, ValueError) as error:
+                raise UserVisibleError(
+                    "mindmap_image_prepare_failed",
+                    "无法准备思维导图所需的模型输入图片；未改用原始大图。",
+                ) from error
+        return prepared
 
 
 def build_mindmap_prompt(
@@ -217,6 +235,8 @@ def _validate_max_depth(max_depth: int) -> None:
 
 
 _IMAGE_TOKEN_ALLOWANCE = 4096
+_MAX_IMAGES_PER_REQUEST = 8
+_REQUEST_TIMEOUT_SECONDS = 180.0
 
 
 def _split_complete_text(text: str, token_budget: int) -> list[str]:
