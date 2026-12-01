@@ -1,5 +1,5 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, GraduationCap, Info, LoaderCircle, RefreshCw, Send, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ArrowRight, BookOpen, CheckCircle2, ChevronDown, FileX, GraduationCap, Info, LoaderCircle, RefreshCw, Send, Trash2 } from "lucide-react";
 import { useWorkspaceRuntime } from "../../../runtime/WorkspaceProvider";
 import { useVideoPractice } from "../../model/useVideoPractice";
 import { usePracticeIssues } from "../../model/usePracticeIssues";
@@ -29,12 +29,12 @@ const CONTROL_CLASS = `min-h-10 w-full rounded-xl border border-line/85 bg-surfa
 const SELECT_CLASS = `${CONTROL_CLASS} appearance-none pr-9 cursor-pointer`;
 const BUTTON_CLASS = `inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-line/85 bg-surface px-3.5 py-2 text-[13px] font-medium text-body shadow-[0_1px_2px_rgb(24_23_21/0.03)] transition hover:border-line-strong hover:bg-sunken hover:text-strong disabled:cursor-not-allowed disabled:opacity-50 dark:shadow-none ${FOCUS_OUTLINE_CLASS}`;
 
-export function WorkspacePracticeView({ seriesId, selectedVideo, videos = [], onOpenVideo, onOpenCitationReference, onOpenPracticeIssueEntry, initialSetId, initialAttemptId, initialMode, initialQuestionId, initialScope, initialSourceVersion, initialIssueId, strictEntry = false, entryRevision }) {
+export function WorkspacePracticeView({ seriesId, selectedVideo, videos = [], onOpenVideo, onOpenCitationReference, onOpenPracticeIssueEntry, initialSetId, initialAttemptId, initialMode, initialQuestionId, initialScope, initialSourceVersion, initialIssueId, strictEntry = false, linkedRecordId = null, onSelectedSetChange = null, onActiveSetChange = null, onDismissMissingPracticeRecord = null, entryRevision }) {
   const { api, host, readerPreferences } = useWorkspaceRuntime();
   const owner = readerPreferences?.scope;
   const durationSeconds = getPracticeDurationSeconds(selectedVideo?.durationSeconds);
   const practiceState = useVideoPractice({ api, storage: host.storage, owner, seriesId, videoId: selectedVideo?.id, durationSeconds,
-    initialSetId, initialAttemptId, initialMode, initialQuestionId, initialScope, initialSourceVersion, initialIssueId, strictEntry, entryRevision });
+    initialSetId, initialAttemptId, initialMode, initialQuestionId, initialScope, initialSourceVersion, initialIssueId, strictEntry, linkedRecordId, entryRevision });
   const practice = practiceState.scopeBlocked && practiceState.retainedContext ? { ...practiceState, ...practiceState.retainedContext } : practiceState;
   const originalQuestion = strictEntry ? practice.selectedSet?.questions?.find((question) => question.id === initialQuestionId) : null;
   const originalIssues = usePracticeIssues({ api, storage: host.storage, owner, seriesId, videoId: selectedVideo?.id,
@@ -198,9 +198,14 @@ export function WorkspacePracticeView({ seriesId, selectedVideo, videos = [], on
       settingsReturnRef.current = null;
       settingsFocusRef.current = null;
       setSettingsOpen(false);
+      onSelectedSetChange?.(setId);
     }
     return selected;
   });
+  useEffect(() => {
+    if (strictEntry) return;
+    onActiveSetChange?.(practice.selectedSet?.id ?? null);
+  }, [strictEntry, practice.selectedSet?.id, onActiveSetChange]);
   const saveProtectedDrafts = () => {
     if (focusIdentity.current !== focusBinding || issueCheckpoints.current.binding !== focusBinding) return false;
     let saved = true;
@@ -273,6 +278,25 @@ export function WorkspacePracticeView({ seriesId, selectedVideo, videos = [], on
     return <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-16">
       <WorkspaceStateBlock title="先选择一个视频" description="学习检验会根据这个视频的内容出题，并提供可回看的来源。目前不混合多个视频评分。" dashed />
       {videos.map((video) => <button key={video.id} type="button" onClick={() => onOpenVideo?.(video.id)} className={`${BUTTON_CLASS} justify-between text-left`}><span>{video.title}</span><GraduationCap size={16} /></button>)}
+    </div>;
+  }
+
+  if (!strictEntry && practice.missingLinkedRecordId && !practice.loading) {
+    return <div ref={contentRef} {...guardProps} className="workspace-practice @container mx-auto flex w-full max-w-3xl flex-col gap-5 pb-16 pt-2">
+      <section role="status" aria-label="未找到链接指向的练习记录" className="flex flex-col items-center gap-3 rounded-[10px] border border-line bg-surface px-6 py-12 text-center">
+        <FileX size={20} strokeWidth={1.6} aria-hidden="true" className="text-faint" />
+        <div className="space-y-1">
+          <h2 className="text-[15px] font-medium text-strong">这条练习记录已删除或不在当前课节</h2>
+          <p className="text-[13px] leading-relaxed text-subtle">链接指向的练习记录已删除或不属于当前课节，没有自动打开其他练习或写入其他课程。</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onDismissMissingPracticeRecord?.()}
+          className="mt-1 inline-flex min-h-9 items-center justify-center rounded-lg border border-line px-3.5 py-1.5 text-[13px] font-medium text-strong transition-colors duration-150 hover:border-line-strong hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+        >
+          查看当前课节练习
+        </button>
+      </section>
     </div>;
   }
 
@@ -461,7 +485,7 @@ export function WorkspacePracticeView({ seriesId, selectedVideo, videos = [], on
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-3"><h3 className="min-w-0 max-w-full break-words text-xs font-medium text-faint">{practice.selectedSet.title || "理解检验"}</h3><button type="button" onClick={() => changePracticeContext(() => setConfirmDelete(true))} disabled={blocked} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-faint transition hover:bg-danger-subtle hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 disabled:opacity-50"><Trash2 size={12} />删除这组练习</button></div>
     </div> : null}
     </div>
-    <WorkspaceConfirmDialog open={confirmDelete} title="删除这组学习检验？" description="将删除题目和这组练习的作答记录，不会删除视频、概括或笔记。此操作不可撤销。" confirmLabel="删除练习" destructive pending={practice.busy} onConfirm={async () => { await changePracticeContext(practice.deleteSelectedSet); if (focusIdentity.current === focusBinding) setConfirmDelete(false); }} onCancel={() => setConfirmDelete(false)} />
+    <WorkspaceConfirmDialog open={confirmDelete} title="删除这组学习检验？" description="将删除题目和这组练习的作答记录，不会删除视频、概括或笔记。此操作不可撤销。" confirmLabel="删除练习" destructive pending={practice.busy} onConfirm={async () => { await changePracticeContext(practice.deleteSelectedSet); if (focusIdentity.current === focusBinding) { setConfirmDelete(false); onSelectedSetChange?.(null); } }} onCancel={() => setConfirmDelete(false)} />
     <WorkspaceConfirmDialog open={confirmClearRequest} title="清除被拒绝的本地请求记录？" description="仅清除本机保存的请求恢复记录，不会删除草稿、题目或服务器任务，也不会立即发起新请求。未知是否受理的请求不能这样清除。" confirmLabel="确认清除本地请求" pending={practice.busy} onConfirm={() => { if (practice.clearRejectedRequest()) setConfirmClearRequest(false); }} onCancel={() => setConfirmClearRequest(false)} />
     <WorkspaceConfirmDialog open={Boolean(confirmCancelJob)} title={confirmCancelJob?.retry ? "再次请求停止原任务？" : "停止当前练习任务？"} description="会先核验原任务，再请求停止。原作答和恢复记录会保留，确认服务器任务结束后才能继续。已发送给模型的调用可能无法立即中断，也不保证退费；如果任务刚好完成，将保留已完成结果。" confirmLabel="确认停止任务" pending={practice.cancellingJob} onConfirm={async () => { const target = confirmCancelJob; await practice.cancelJob(target?.id, target?.retry); if (focusIdentity.current === focusBinding) setConfirmCancelJob((current) => current === target ? null : current); }} onCancel={() => setConfirmCancelJob(null)} />
     </div>

@@ -81,7 +81,13 @@ export function WorkspaceReadingPane({
   learning = null,
   showLearningProgress = false,
   practiceEntry = null,
+  linkedPracticeRecordId = null,
+  onSelectedPracticeRecordChange = null,
+  onActivePracticeRecordChange = null,
+  onDismissMissingPracticeRecord = null,
   readingTarget = null,
+  onSelectedNoteChange = null,
+  onDismissMissingNote = null,
   readingReturn = null,
   onReadingReturnConsumed = null,
   onPrepareQuestion = null,
@@ -490,6 +496,10 @@ export function WorkspaceReadingPane({
                       initialMode={practiceEntry?.mode}
                       initialQuestionId={practiceEntry?.questionId}
                       strictEntry={practiceEntry?.strict === true}
+                      linkedRecordId={practiceEntry?.strict === true ? null : linkedPracticeRecordId}
+                      onSelectedSetChange={onSelectedPracticeRecordChange}
+                      onActiveSetChange={onActivePracticeRecordChange}
+                      onDismissMissingPracticeRecord={onDismissMissingPracticeRecord}
                       initialScope={practiceEntry?.scope}
                       initialSourceVersion={practiceEntry?.sourceVersion}
                       initialIssueId={practiceEntry?.issueId}
@@ -502,6 +512,8 @@ export function WorkspaceReadingPane({
                       notes={notes}
                       readingTarget={safeReadingTarget?.sourceKind === "manual_note" ? safeReadingTarget : null}
                       onOpenSearchSourcePreview={onOpenSearchSourcePreview}
+                      onSelectedNoteChange={onSelectedNoteChange}
+                      onDismissMissingNote={onDismissMissingNote}
                       notesLoading={notesLoading}
                       savingNote={savingNote}
                       onCreateNote={onCreateNote}

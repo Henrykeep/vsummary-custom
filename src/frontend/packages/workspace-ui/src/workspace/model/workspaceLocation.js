@@ -2,8 +2,8 @@ import { normalizePracticeIssueBinding, normalizePracticeIssueId, normalizePract
 
 const VIDEO_TOOLS = new Set(["studio", "preview", "overview", "ai-summary", "mindmap", "knowledge-cards", "practice", "notes", "ai-chat"]);
 const SERIES_TOOLS = new Set(["studio", "ai-chat", "series-overview", "series-mindmap", "practice"]);
-const LOCATION_FIELDS = ["series", "video", "tool", "view", "practice_set", "practice_question", "practice_attempt", "practice_source", "practice_issue", "practice_mode"];
-const PRACTICE_FIELDS = LOCATION_FIELDS.filter(field => field.startsWith("practice_"));
+const PRACTICE_FIELDS = ["practice_set", "practice_question", "practice_attempt", "practice_source", "practice_issue", "practice_mode"];
+const LOCATION_FIELDS = ["series", "video", "tool", "view", "note", "practice_record", ...PRACTICE_FIELDS];
 
 function invalid() {
   const failure = new Error("学习链接的编号或参数不完整，请从课程库重新打开原记录；没有选择替代题目或生成内容。");
@@ -13,6 +13,11 @@ function invalid() {
 
 function resourceId(value) {
   if (typeof value !== "string" || !value || value !== value.trim() || Array.from(value).length > 26 || /[\x00-\x1f\x7f]/.test(value)) invalid();
+  return value;
+}
+
+function noteResourceId(value) {
+  if (typeof value !== "string" || !value || value !== value.trim() || Array.from(value).length > 128 || /[\s\x00-\x1f\x7f]/.test(value)) invalid();
   return value;
 }
 
@@ -36,19 +41,29 @@ export function readWorkspaceLocation(address) {
   const seriesId = parameters.has("series") ? resourceId(parameters.get("series")) : null;
   const videoId = parameters.has("video") ? resourceId(parameters.get("video")) : null;
   const view = parameters.get("view");
+  const hasNote = parameters.has("note");
+  const hasPracticeRecord = parameters.has("practice_record");
   const practice = PRACTICE_FIELDS.some(field => parameters.has(field));
   if (view !== null && !["library", "practice-issues"].includes(view)) invalid();
   if (view === "practice-issues") {
-    if (seriesId || videoId || parameters.has("tool") || practice) invalid();
+    if (seriesId || videoId || parameters.has("tool") || hasNote || hasPracticeRecord || practice) invalid();
     return { kind: "issues" };
   }
   if (view === "library") {
-    if (seriesId || videoId || parameters.has("tool") || practice) invalid();
+    if (seriesId || videoId || parameters.has("tool") || hasNote || hasPracticeRecord || practice) invalid();
     return { kind: "library" };
   }
   if (!seriesId || videoId && !seriesId) invalid();
   const toolId = parameters.get("tool") ?? (videoId ? "overview" : "series-overview");
   if (!(videoId ? VIDEO_TOOLS : SERIES_TOOLS).has(toolId)) invalid();
+  if (hasNote) {
+    if (!videoId || toolId !== "notes" || hasPracticeRecord || practice) invalid();
+    return { kind: "content", seriesId, videoId, toolId, noteId: noteResourceId(parameters.get("note")) };
+  }
+  if (hasPracticeRecord) {
+    if (!videoId || toolId !== "practice" || practice) invalid();
+    return { kind: "content", seriesId, videoId, toolId, practiceRecordId: normalizePracticeIssueId(parameters.get("practice_record")) };
+  }
   if (!practice) return { kind: "content", seriesId, videoId, toolId };
   if (!videoId || toolId !== "practice" || !PRACTICE_FIELDS.every(field => parameters.has(field)) || parameters.get("practice_mode") !== "history") invalid();
   const sourceText = parameters.get("practice_source");
@@ -68,7 +83,13 @@ export function writeWorkspaceLocation(address, target) {
     url.searchParams.set("series", resourceId(target.seriesId));
     if (target.videoId) url.searchParams.set("video", resourceId(target.videoId));
     url.searchParams.set("tool", target.toolId);
-    if (target.practiceEntry) {
+    if (target.noteId) {
+      if (!target.videoId || target.toolId !== "notes" || target.practiceEntry || target.practiceRecordId) invalid();
+      url.searchParams.set("note", noteResourceId(target.noteId));
+    } else if (target.practiceRecordId) {
+      if (!target.videoId || target.toolId !== "practice" || target.practiceEntry) invalid();
+      url.searchParams.set("practice_record", normalizePracticeIssueId(target.practiceRecordId));
+    } else if (target.practiceEntry) {
       const entry = target.practiceEntry;
       if (entry.strict !== true || entry.seriesId !== target.seriesId || entry.videoId !== target.videoId || entry.mode !== "history") invalid();
       url.searchParams.set("practice_set", normalizePracticeIssueId(entry.setId));
@@ -84,9 +105,14 @@ export function writeWorkspaceLocation(address, target) {
   return url;
 }
 
+export function buildShareableWorkspaceLocation(address, target) {
+  return writeWorkspaceLocation(address, target).href;
+}
+
 export function workspaceLocationKey(target) {
   if (!target) return "";
   const entry = target.practiceEntry;
   return JSON.stringify([target.kind, target.seriesId ?? null, target.videoId ?? null, target.toolId ?? null,
+    target.noteId ?? null, target.practiceRecordId ?? null,
     entry?.setId ?? null, entry?.questionId ?? null, entry?.attemptId ?? null, entry?.sourceVersion ?? null, entry?.issueId ?? null]);
 }

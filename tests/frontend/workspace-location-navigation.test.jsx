@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readWorkspaceLocation, normalizeStrictPracticeEntry, workspaceLocationKey, writeWorkspaceLocation } from "@workspace/workspace/model/workspaceLocation";
+import { buildShareableWorkspaceLocation, readWorkspaceLocation, normalizeStrictPracticeEntry, workspaceLocationKey, writeWorkspaceLocation } from "@workspace/workspace/model/workspaceLocation";
 import { useWorkspaceLocationNavigation } from "@workspace/workspace/model/useWorkspaceLocationNavigation";
 
 const owner = { workspace_id: "workspace", actor_id: "actor" };
@@ -107,6 +107,36 @@ describe("single learning URL contract", () => {
     const url = writeWorkspaceLocation(writeWorkspaceLocation("/?unrelated=keep", strict), { kind: "issues" });
     expect(readWorkspaceLocation(url)).toEqual({ kind: "issues" });
     expect([...url.searchParams.keys()]).toEqual(["unrelated", "view"]);
+  });
+
+  it("round-trips shareable note and practice_record links and rejects invalid scope or mixing", () => {
+    const noteTarget = { kind: "content", seriesId: "course-a", videoId: "lesson-a", toolId: "notes", noteId: "note-42" };
+    const noteHref = buildShareableWorkspaceLocation("http://localhost/?unrelated=keep", noteTarget);
+    expect(readWorkspaceLocation(noteHref)).toEqual(noteTarget);
+    expect(new URL(noteHref).searchParams.get("unrelated")).toBe("keep");
+    expect(workspaceLocationKey(noteTarget)).not.toBe(workspaceLocationKey({ ...noteTarget, noteId: "note-43" }));
+    expect(workspaceLocationKey(noteTarget)).not.toBe(workspaceLocationKey({ kind: "content", seriesId: "course-a", videoId: "lesson-a", toolId: "notes" }));
+
+    const practiceRecordTarget = { kind: "content", seriesId: "course-a", videoId: "lesson-a", toolId: "practice", practiceRecordId: identifiers.set };
+    const practiceHref = buildShareableWorkspaceLocation(noteHref, practiceRecordTarget);
+    expect(readWorkspaceLocation(practiceHref)).toEqual(practiceRecordTarget);
+    expect(new URL(practiceHref).searchParams.has("note")).toBe(false);
+    expect(workspaceLocationKey(practiceRecordTarget)).not.toBe(workspaceLocationKey({ kind: "content", seriesId: "course-a", videoId: "lesson-a", toolId: "practice" }));
+
+    expect(() => readWorkspaceLocation("/?series=course-a&video=lesson-a&tool=overview&note=note-42")).toThrow();
+    expect(() => readWorkspaceLocation("/?series=course-a&tool=notes&note=note-42")).toThrow();
+    expect(() => readWorkspaceLocation("/?series=course-a&video=lesson-a&tool=notes&note=")).toThrow();
+    expect(() => readWorkspaceLocation("/?series=course-a&video=lesson-a&tool=notes&note=has%20space")).toThrow();
+    expect(() => readWorkspaceLocation(`/?series=course-a&video=lesson-a&tool=notes&note=a&note=b`)).toThrow();
+    expect(() => readWorkspaceLocation(`/?series=course-a&video=lesson-a&tool=notes&note=n1&practice_record=${identifiers.set}`)).toThrow();
+    expect(() => readWorkspaceLocation(`/?series=course-a&video=lesson-a&tool=overview&practice_record=${identifiers.set}`)).toThrow();
+    expect(() => readWorkspaceLocation("/?series=course-a&video=lesson-a&tool=practice&practice_record=not-a-uuid")).toThrow();
+    expect(() => readWorkspaceLocation(`/?series=course-a&video=lesson-a&tool=practice&practice_record=${identifiers.set}&practice_record=${identifiers.set}`)).toThrow();
+    const mixedStrict = writeWorkspaceLocation("/", strict);
+    mixedStrict.searchParams.set("practice_record", identifiers.set);
+    expect(() => readWorkspaceLocation(mixedStrict)).toThrow();
+    expect(() => readWorkspaceLocation(`/?view=library&note=note-42`)).toThrow();
+    expect(() => readWorkspaceLocation(`/?view=practice-issues&practice_record=${identifiers.set}`)).toThrow();
   });
 });
 
@@ -367,5 +397,26 @@ describe("browser navigation transaction", () => {
     expect(staleConfirmation).toBeNull();
     expect(requestNavigation.mock.lastCall[1]).toMatchObject({ commitOnly: true, discardConfirmed: false });
     expect(window.history.go).toHaveBeenLastCalledWith(1);
+  });
+
+  it("navigates back and forward across note list and note detail entries", () => {
+    const noteDetail = { kind: "content", seriesId: "course-b", videoId: "lesson-b", toolId: "notes", noteId: "note-7" };
+    const hook = twoEntries();
+    const listPosition = hook.current;
+    hook.update({ target: noteDetail });
+    const detailPosition = window.history.state.cookieWorkspaceLocation;
+    expect(readWorkspaceLocation(window.location.href)).toEqual(noteDetail);
+
+    pop(listPosition, second);
+    pop(detailPosition, noteDetail);
+    pop(listPosition, second);
+    expect(hook.applyLocation).toHaveBeenCalledExactlyOnceWith(second);
+    hook.update({ target: second });
+
+    hook.applyLocation.mockClear();
+    pop(detailPosition, noteDetail);
+    pop(listPosition, second);
+    pop(detailPosition, noteDetail);
+    expect(hook.applyLocation).toHaveBeenCalledExactlyOnceWith(noteDetail);
   });
 });

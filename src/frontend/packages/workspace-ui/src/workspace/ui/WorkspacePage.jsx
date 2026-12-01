@@ -1,6 +1,6 @@
 import {useWorkspaceRuntime} from "../../runtime/WorkspaceProvider";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BookMarked, CalendarClock, Captions, ListTodo, LoaderCircle, MessageSquareText, RefreshCw, Search, X } from "lucide-react";
+import { BookMarked, CalendarClock, Captions, Check, Link2, ListTodo, LoaderCircle, MessageSquareText, RefreshCw, Search, X } from "lucide-react";
 import { WorkspaceLibraryPanel } from "./WorkspaceLibraryPanel";
 import { WorkspaceVideoScopePane } from "./WorkspaceVideoScopePane";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
@@ -32,7 +32,7 @@ import { WorkspaceDialog } from "./shared/WorkspaceDialog";
 import { findSavedNavigationTarget, savedReadingMarkNavigation, savedSearchNavigation, savedTaskNavigation } from "../model/savedContentNavigation";
 import { createReadingMarksApi } from "../model/readingMarksApi";
 import { readingQuestionDraft } from "../model/readingQuestionDraft";
-import { normalizeStrictPracticeEntry } from "../model/workspaceLocation";
+import { buildShareableWorkspaceLocation, normalizeStrictPracticeEntry } from "../model/workspaceLocation";
 import { useWorkspaceLocationNavigation } from "../model/useWorkspaceLocationNavigation";
 import { WorkspaceNavigationScope } from "./shared/WorkspaceNavigationScope";
 import { DEFAULT_AI_SUMMARY_TEMPLATE, isAiSummaryTemplateSelectable } from "../model/aiSummaryTemplates";
@@ -194,6 +194,11 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   const [utilityDialog, setUtilityDialog] = useState(null);
   const [pendingSavedNavigation, setPendingSavedNavigation] = useState(null);
   const [practiceEntry, setPracticeEntry] = useState(null);
+  const [selectedNoteLocation, setSelectedNoteLocation] = useState(null);
+  const [selectedPracticeRecordLocation, setSelectedPracticeRecordLocation] = useState(null);
+  const activePracticeSetRef = useRef(null);
+  const [locationCopied, setLocationCopied] = useState(false);
+  const copyResetTimerRef = useRef(null);
   const [readingTarget, setReadingTarget] = useState(null);
   const [readingGuide, setReadingGuide] = useState(null);
   const [savedContentReturn, setSavedContentReturn] = useState(null);
@@ -241,6 +246,10 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     previousNavigationIdentity.current = navigationIdentity;
     setPendingNavigation(null);
     setPracticeEntry(null);
+    setSelectedNoteLocation(null);
+    setSelectedPracticeRecordLocation(null);
+    activePracticeSetRef.current = null;
+    setLocationCopied(false);
     setLastIssueInbox(null);
     setIssueInboxSeed(null);
     setSavedContentReturn(null);
@@ -262,11 +271,19 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   const chatScopeActive = selectedContextType === "series" || selectedContextType === "video";
   const chatDrawerOpen = chatScopeActive && chat.drawerOpen;
   const currentPracticeEntry = practiceEntry?.identity === navigationIdentity ? practiceEntry : null;
+  const currentNoteLocation = selectedNoteLocation?.identity === navigationIdentity
+    && selectedNoteLocation.seriesId === activeSeries?.id
+    && selectedNoteLocation.videoId === selectedVideo?.id ? selectedNoteLocation : null;
+  const currentPracticeRecordLocation = selectedPracticeRecordLocation?.identity === navigationIdentity
+    && selectedPracticeRecordLocation.seriesId === activeSeries?.id
+    && selectedPracticeRecordLocation.videoId === selectedVideo?.id ? selectedPracticeRecordLocation : null;
   const navigationContext = useMemo(() => ({ identity: navigationIdentity, library, selectedContextType, seriesId: activeSeries?.id,
     videoId: selectedVideo?.id, tool: activeTool, panel: focusedPanel, mode: presentation.mode, dialog: utilityDialog,
-    drawer: chatDrawerOpen, practiceEntry: currentPracticeEntry, readingTarget }),
+    drawer: chatDrawerOpen, practiceEntry: currentPracticeEntry, noteId: currentNoteLocation?.noteId ?? null,
+    practiceRecordId: currentPracticeRecordLocation?.setId ?? null, readingTarget }),
   [navigationIdentity, library, selectedContextType, activeSeries?.id, selectedVideo?.id, activeTool, focusedPanel,
-    presentation.mode, utilityDialog, chatDrawerOpen, currentPracticeEntry, readingTarget]);
+    presentation.mode, utilityDialog, chatDrawerOpen, currentPracticeEntry, currentNoteLocation?.noteId,
+    currentPracticeRecordLocation?.setId, readingTarget]);
   const navigationContextRef = useRef(navigationContext);
   navigationContextRef.current = navigationContext;
   const hasRightPane = Boolean(activeSeries);
@@ -477,6 +494,10 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
       setOverviewReadingReturn(null);
       setSavedNavigationError("");
       setPracticeEntry(normalizedEntry ? { ...normalizedEntry, seriesId: target.seriesId, videoId: target.videoId, revision, identity: navigationIdentity } : null);
+      setSelectedNoteLocation(toolId === "notes" && target.videoId && target.readingReference?.noteId
+        ? { identity: navigationIdentity, seriesId: target.seriesId, videoId: target.videoId, noteId: target.readingReference.noteId } : null);
+      setSelectedPracticeRecordLocation(toolId === "practice" && target.videoId && !normalizedEntry?.strict && target.practiceRecordId
+        ? { identity: navigationIdentity, seriesId: target.seriesId, videoId: target.videoId, setId: target.practiceRecordId } : null);
       setReadingTarget(target.readingReference ? { ...target.readingReference, seriesId: target.seriesId, videoId: target.videoId, toolId, revision } : null);
       setReadingGuide(target.startReadingGuide ? { identity: navigationIdentity, seriesId: target.seriesId, videoId: target.videoId, toolId, revision } : null);
       setPendingSavedNavigation(target.reference ? { target: { ...target, toolId, revision }, fromScope: citationScopeKey } : null);
@@ -575,15 +596,23 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     : !activeSeries ? { kind: "library" }
     : { kind: "content", seriesId: activeSeries.id, videoId: selectedContextType === "video" ? selectedVideo?.id ?? null : null,
       toolId: activeTool === "preview" && !mediaPreviewEnabled ? "overview" : activeTool,
+      ...(activeTool === "notes" && currentNoteLocation?.noteId ? { noteId: currentNoteLocation.noteId } : {}),
       ...(activeTool === "practice" && currentPracticeEntry?.strict && currentPracticeEntry.seriesId === activeSeries.id
-        && currentPracticeEntry.videoId === selectedVideo?.id ? { practiceEntry: currentPracticeEntry } : {}) },
-  [utilityDialog, activeSeries?.id, selectedVideo?.id, selectedContextType, activeTool, currentPracticeEntry, mediaPreviewEnabled]);
+        && currentPracticeEntry.videoId === selectedVideo?.id
+        ? { practiceEntry: currentPracticeEntry }
+        : activeTool === "practice" && currentPracticeRecordLocation?.setId
+          ? { practiceRecordId: currentPracticeRecordLocation.setId } : {}) },
+  [utilityDialog, activeSeries?.id, selectedVideo?.id, selectedContextType, activeTool, currentNoteLocation?.noteId,
+    currentPracticeEntry, currentPracticeRecordLocation?.setId, mediaPreviewEnabled]);
   useWorkspaceLocationNavigation({ target: locationTarget, ready: Boolean(library), privateReady: Boolean(readerOwner), identity: navigationIdentity, context: navigationContext,
     namespace: navigationScopeId, requestNavigation, onError: setSavedNavigationError, applyLocation: target => {
       if (target.kind === "issues") { openUtilityDialog("issues", true); return true; }
       if (target.kind === "library") {
         setUtilityDialog(null);
         setPracticeEntry(null);
+        setSelectedNoteLocation(null);
+        setSelectedPracticeRecordLocation(null);
+        setReadingTarget(null);
         setSavedContentReturn(null);
         actions.enterLibraryHome?.();
         return true;
@@ -593,17 +622,57 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
         try { entry = normalizeStrictPracticeEntry(entry, readerOwner, { requireScope: false }); }
         catch (failure) { setSavedNavigationError(failure.message); return false; }
       }
-      return openSavedContent({ ...target, practiceEntry: entry }, { skipGuard: true });
+      const notesReadingReference = target.toolId === "notes" && target.videoId
+        ? (target.noteId
+          ? { sourceKind: "manual_note", noteId: target.noteId, fromLocation: true }
+          : { sourceKind: "manual_note", clearNote: true, fromLocation: true })
+        : null;
+      return openSavedContent({
+        ...target,
+        practiceEntry: entry,
+        practiceRecordId: target.practiceRecordId ?? null,
+        ...(notesReadingReference ? { readingReference: notesReadingReference } : {}),
+      }, { skipGuard: true });
     } });
 
+  useEffect(() => () => window.clearTimeout(copyResetTimerRef.current), []);
+
   useEffect(() => {
+    setLocationCopied(false);
     setCitationReturn(null);
     setOverviewReadingReturn(null);
     if (practiceEntry && `${selectedContextType}:${practiceEntry.seriesId}:${practiceEntry.videoId}` !== citationScopeKey) setPracticeEntry(null);
+    if (selectedNoteLocation && `${selectedContextType}:${selectedNoteLocation.seriesId}:${selectedNoteLocation.videoId}` !== citationScopeKey) setSelectedNoteLocation(null);
+    if (selectedPracticeRecordLocation && `${selectedContextType}:${selectedPracticeRecordLocation.seriesId}:${selectedPracticeRecordLocation.videoId}` !== citationScopeKey) setSelectedPracticeRecordLocation(null);
+    if (activePracticeSetRef.current && `${selectedContextType}:${activePracticeSetRef.current.seriesId}:${activePracticeSetRef.current.videoId}` !== citationScopeKey) activePracticeSetRef.current = null;
     if (readingTarget && `${selectedContextType}:${readingTarget.seriesId}:${readingTarget.videoId ?? ""}` !== citationScopeKey) setReadingTarget(null);
     if (savedContentReturn && savedContentReturn.scope !== citationScopeKey) setSavedContentReturn(null);
     setSearchSourcePreview(null);
   }, [citationScopeKey]);
+
+  async function copyCurrentLocationLink() {
+    const shareTarget = locationTarget.kind === "content"
+      && locationTarget.toolId === "practice"
+      && !locationTarget.practiceEntry
+      && !locationTarget.practiceRecordId
+      && activePracticeSetRef.current?.identity === navigationIdentity
+      && activePracticeSetRef.current.seriesId === locationTarget.seriesId
+      && activePracticeSetRef.current.videoId === locationTarget.videoId
+      && activePracticeSetRef.current.setId
+      ? { ...locationTarget, practiceRecordId: activePracticeSetRef.current.setId }
+      : locationTarget;
+    try {
+      const href = buildShareableWorkspaceLocation(window.location.href, shareTarget);
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(href);
+      else throw new Error("当前浏览器环境不支持自动复制链接，请直接从地址栏复制。");
+      setSavedNavigationError("");
+      setLocationCopied(true);
+      window.clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = window.setTimeout(() => setLocationCopied(false), 2000);
+    } catch (failure) {
+      setSavedNavigationError(failure instanceof Error ? failure.message : "复制学习链接失败，请直接从地址栏复制。");
+    }
+  }
 
   useEffect(() => {
     if (!pendingSavedNavigation) return;
@@ -780,7 +849,12 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
       learning.current?.markTool(toolId);
       setSavedContentReturn(null);
       setReadingTarget(null);
-      if (toolId !== "practice") setPracticeEntry(null);
+      if (toolId !== "notes") setSelectedNoteLocation(null);
+      if (toolId !== "practice") {
+        setPracticeEntry(null);
+        setSelectedPracticeRecordLocation(null);
+        activePracticeSetRef.current = null;
+      }
       const targetPanelId = panelId ?? createPanelId(toolId);
       setCitationReturn(null);
       setOverviewReadingReturn(null);
@@ -997,7 +1071,18 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     }
     if (toolId === "practice") {
       const entry = currentPracticeEntry?.seriesId === activeSeries?.id && currentPracticeEntry?.videoId === selectedVideo?.id ? currentPracticeEntry : null;
-      return <WorkspaceVideoScopePane page={navigationPage} learning={learning.current} practiceEntry={entry} sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} onOpenPracticeVideo={(videoId) => openVideoTool(videoId, "practice")} embeddedInStudioPanel />;
+      return <WorkspaceVideoScopePane page={navigationPage} learning={learning.current} practiceEntry={entry}
+        linkedPracticeRecordId={entry?.strict ? null : currentPracticeRecordLocation?.setId ?? null}
+        onSelectedPracticeRecordChange={(setId) => {
+          if (!activeSeries?.id || !selectedVideo?.id) return;
+          setSelectedPracticeRecordLocation(setId ? { identity: navigationIdentity, seriesId: activeSeries.id, videoId: selectedVideo.id, setId } : null);
+        }}
+        onActivePracticeRecordChange={(setId) => {
+          activePracticeSetRef.current = activeSeries?.id && selectedVideo?.id && setId
+            ? { identity: navigationIdentity, seriesId: activeSeries.id, videoId: selectedVideo.id, setId } : null;
+        }}
+        onDismissMissingPracticeRecord={() => setSelectedPracticeRecordLocation(null)}
+        sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} onOpenPracticeVideo={(videoId) => openVideoTool(videoId, "practice")} embeddedInStudioPanel />;
     }
     if (toolId === "series-overview" || toolId === "series-mindmap") {
       return <WorkspaceVideoScopePane page={navigationPage} learning={learning.current} sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} onOpenVideoSummary={(videoId) => openVideoTool(videoId, "ai-summary")} embeddedInStudioPanel />;
@@ -1006,6 +1091,15 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     const returnTarget = overviewReadingReturn?.identity === navigationIdentity && overviewReadingReturn.scope === citationScopeKey
       && overviewReadingReturn.panelId === panelId && toolId === "overview" ? overviewReadingReturn : null;
     return <WorkspaceVideoScopePane page={navigationPage} learning={learning.current} readingTarget={target}
+      onSelectedNoteChange={toolId === "notes" ? (noteId) => {
+        if (!activeSeries?.id || !selectedVideo?.id) return;
+        setSelectedNoteLocation(noteId ? { identity: navigationIdentity, seriesId: activeSeries.id, videoId: selectedVideo.id, noteId } : null);
+        if (!noteId) setReadingTarget((current) => current?.sourceKind === "manual_note" ? null : current);
+      } : null}
+      onDismissMissingNote={toolId === "notes" ? () => {
+        setSelectedNoteLocation(null);
+        setReadingTarget((current) => current?.sourceKind === "manual_note" ? null : current);
+      } : null}
       readingReturn={returnTarget}
       onReadingReturnConsumed={consumed => setOverviewReadingReturn(current => current === consumed ? null : current)}
       aiSummaryTemplate={aiSummaryTemplate} onAiSummaryTemplateChange={changeAiSummaryTemplate}
@@ -1418,7 +1512,21 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                 onModeChange={changePresentationMode}
                 leadingActions={focusMode ? renderPanelLeadingActions(focusPanelId, focusTool) : null}
                 actions={focusMode ? renderPanelActions(focusPanelId, focusTool, false) : null}
-                trailingActions={focusMode ? renderPanelTrailingActions(focusPanelId, focusTool) : null}
+                trailingActions={focusMode ? (
+                  <>
+                    {renderPanelTrailingActions(focusPanelId, focusTool)}
+                    <button
+                      type="button"
+                      onClick={() => void copyCurrentLocationLink()}
+                      aria-label="复制当前学习位置链接"
+                      title="复制当前学习位置链接"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-subtle transition-colors duration-150 hover:bg-sunken hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                    >
+                      {locationCopied ? <Check size={14} strokeWidth={1.7} aria-hidden="true" /> : <Link2 size={14} strokeWidth={1.7} aria-hidden="true" />}
+                      <span>{locationCopied ? "已复制" : "复制链接"}</span>
+                    </button>
+                  </>
+                ) : null}
               />
               <ReadingLayoutOutlineContext.Provider value={readingOutlineContextValue}>
               <div className="workspace-learning-body">

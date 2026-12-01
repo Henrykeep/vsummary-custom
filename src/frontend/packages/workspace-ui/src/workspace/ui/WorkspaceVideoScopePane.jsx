@@ -7,7 +7,13 @@ export function WorkspaceVideoScopePane({
   onAiSummaryTemplateChange,
   showLearningProgress = false,
   practiceEntry = null,
+  linkedPracticeRecordId = null,
+  onSelectedPracticeRecordChange = null,
+  onActivePracticeRecordChange = null,
+  onDismissMissingPracticeRecord = null,
   readingTarget = null,
+  onSelectedNoteChange = null,
+  onDismissMissingNote = null,
   readingReturn = null,
   onReadingReturnConsumed = null,
   onPrepareQuestion = null,
@@ -49,8 +55,14 @@ export function WorkspaceVideoScopePane({
       learning={learning}
       showLearningProgress={showLearningProgress}
       practiceEntry={practiceEntry}
+      linkedPracticeRecordId={linkedPracticeRecordId}
+      onSelectedPracticeRecordChange={onSelectedPracticeRecordChange}
+      onActivePracticeRecordChange={onActivePracticeRecordChange}
+      onDismissMissingPracticeRecord={onDismissMissingPracticeRecord}
       onOpenPracticeIssueEntry={actions.openPracticeIssueEntry}
       readingTarget={readingTarget}
+      onSelectedNoteChange={onSelectedNoteChange}
+      onDismissMissingNote={onDismissMissingNote}
       readingReturn={readingReturn}
       onReadingReturnConsumed={onReadingReturnConsumed}
       readingGuideRequest={readingGuideRequest}

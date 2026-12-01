@@ -20,7 +20,7 @@ export function getVideoPracticeStorageKeys(api, owner, seriesId, videoId) {
 }
 
 export function useVideoPractice({ api, storage, owner, seriesId, videoId, durationSeconds, initialSetId, initialAttemptId,
-  initialMode, initialQuestionId, initialScope, initialSourceVersion, initialIssueId, strictEntry = false, entryRevision }) {
+  initialMode, initialQuestionId, initialScope, initialSourceVersion, initialIssueId, strictEntry = false, linkedRecordId = null, entryRevision }) {
   let confirmedOwner = null;
   let storageKeys = null;
   let exactTarget = null;
@@ -42,7 +42,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
   } catch (failure) {
     entryError = confirmedOwner ? failure.message || "原记录的关联不完整，未读取其他练习。" : "账号与工作区确认前，不读取练习或旧草稿。";
   }
-  const identityKey = JSON.stringify([storageKeys?.scope ?? confirmedOwner, seriesId, videoId, strictEntry, initialSetId, initialAttemptId, initialMode,
+  const identityKey = JSON.stringify([storageKeys?.scope ?? confirmedOwner, seriesId, videoId, strictEntry, linkedRecordId, initialSetId, initialAttemptId, initialMode,
     initialQuestionId, initialScope, initialSourceVersion, initialIssueId, entryRevision]);
   const identity = useRef(null);
   if (!identity.current || identity.current.api !== api || identity.current.storage !== storage || identity.current.key !== identityKey) {
@@ -70,6 +70,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
   const [cancellingJob, setCancellingJob] = useState(false);
   const [cancelRetryJobId, setCancelRetryJobId] = useState(null);
   const [operationStorageConfirmed, setOperationStorageConfirmed] = useState(true);
+  const [missingLinkedRecordId, setMissingLinkedRecordId] = useState(null);
   const [draftPersistence, setDraftPersistence] = useState({ revision: 0, savedRevision: 0 });
   const resourceSnapshot = useRef(null);
   resourceSnapshot.current = stateBinding === binding ? { binding, selectedSet, attempt } : { binding, selectedSet: null, attempt: null };
@@ -276,6 +277,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     setCancellingJob(false);
     setCancelRetryJobId(null);
     setOperationStorageConfirmed(true);
+    setMissingLinkedRecordId(null);
     setError(entryError);
     setDraftNotice("");
     setLoading(Boolean(videoId && !entryError));
@@ -328,6 +330,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     const version = ++selectionVersion.current;
     setLoading(true);
     setError("");
+    setMissingLinkedRecordId(null);
     setAttempt(null);
     setSelectedSet(null);
     setDraftNotice("");
@@ -529,13 +532,27 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
         if (remembered) setJob(remembered);
       }
       const savedId = safeRead(selectionKey, null);
-      const next = entries.find((item) => item.id === pending?.setId)
-        ?? entries.find((item) => item.id === targetSetId)
-        ?? (selectNewest ? entries[0] : entries.find((item) => item.id === savedId) ?? entries[0]);
-      if (next) await selectSet(next.id, { recoverJob: recoverJob && !pending,
-        attemptId: pending ? undefined : targetAttemptId, mode: pending ? undefined : targetMode,
-        restoreAttempt: !pending?.requestId || Boolean(pending.id) || pending.kind === "generate" });
-      else { setSelectedSet(null); setAttempt(null); adoptAnswers({}); }
+      if (!strictEntry && linkedRecordId && !pending) {
+        const linked = entries.find((item) => item.id === linkedRecordId);
+        if (linked) {
+          setMissingLinkedRecordId(null);
+          await selectSet(linked.id, { recoverJob, attemptId: targetAttemptId, mode: targetMode, restoreAttempt: true });
+        } else {
+          setMissingLinkedRecordId(linkedRecordId);
+          setSelectedSet(null);
+          setAttempt(null);
+          adoptAnswers({});
+        }
+      } else {
+        setMissingLinkedRecordId(null);
+        const next = entries.find((item) => item.id === pending?.setId)
+          ?? entries.find((item) => item.id === targetSetId)
+          ?? (selectNewest ? entries[0] : entries.find((item) => item.id === savedId) ?? entries[0]);
+        if (next) await selectSet(next.id, { recoverJob: recoverJob && !pending,
+          attemptId: pending ? undefined : targetAttemptId, mode: pending ? undefined : targetMode,
+          restoreAttempt: !pending?.requestId || Boolean(pending.id) || pending.kind === "generate" });
+        else { setSelectedSet(null); setAttempt(null); adoptAnswers({}); }
+      }
     } catch (failure) {
       if (isCurrent() && version === refreshVersion.current) {
         if (ownerOnly) { binding.indexReady = false; binding.scopeBlocked = true; }
@@ -836,6 +853,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     const version = ++selectionVersion.current;
     setLoading(true);
     setError("");
+    setMissingLinkedRecordId(null);
     setAttempt(null);
     setViewMode("history");
     safeWrite(viewKey(selectedSet.id), { mode: "history", attemptId });
@@ -908,6 +926,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     resultRecovery: visible ? resultRecovery : null, recoveringResult: visible && (recoveringResult || Boolean(resultRecovery && (loading || busy))),
     retryResult: () => loading || busy ? false : recoverResult(resultRecovery), loading: boundVisible ? loading : Boolean(videoId && !entryError),
     busy: boundVisible && busy, error: entryError || (boundVisible ? error : ""), draftNotice: visible ? draftNotice : "",
+    missingLinkedRecordId: visible ? missingLinkedRecordId : null,
     job: visible ? job : null, jobDetail: visible ? jobDetail : "",
     refresh, selectSet, updateAnswer, generate, generateVariant, submit, showAttempt, deleteSelectedSet, continueDraft, practiceAgain: continueDraft };
 }

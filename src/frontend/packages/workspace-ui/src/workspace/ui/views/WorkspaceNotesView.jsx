@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, LoaderCircle, PencilLine, Trash2, Plus, Search, X } from "lucide-react";
+import { ChevronRight, FileX, LoaderCircle, PencilLine, Trash2, Plus, Search, X } from "lucide-react";
 
 import { buildNotePreview } from "../../model/notePreview";
 import { WorkspaceStateBlock } from "../shared/WorkspaceStateBlock";
@@ -99,6 +99,8 @@ export function WorkspaceNotesView({
   notes,
   readingTarget = null,
   onOpenSearchSourcePreview = null,
+  onSelectedNoteChange = null,
+  onDismissMissingNote = null,
   notesLoading,
   savingNote,
   onCreateNote,
@@ -147,8 +149,10 @@ export function WorkspaceNotesView({
   const listPosition = useRef({ noteId: null, index: 0, scrollTop: 0 });
   const pendingViewFocus = useRef(null);
   const handledReadingRequest = useRef(null);
+  const handledClearRevision = useRef(null);
   const [activeReadingTarget, setActiveReadingTarget] = useState(null);
   const [readingNotice, setReadingNotice] = useState("");
+  const [missingNoteId, setMissingNoteId] = useState(null);
 
   const selectedNote = notes?.notes?.find((n) => n.id === selectedNoteId);
   useEffect(() => {
@@ -220,20 +224,49 @@ export function WorkspaceNotesView({
   }, [viewState, isEditing, selectedNoteId, notesLoading, activeReadingTarget]);
 
   useEffect(() => {
-    if (!readingTarget?.noteId || notesLoading || busySaving) return;
+    if (!readingTarget || busySaving) return;
+    if (readingTarget.seriesId && noteImageContext?.seriesId && readingTarget.seriesId !== noteImageContext.seriesId) return;
+    if (readingTarget.videoId && noteImageContext?.videoId && readingTarget.videoId !== noteImageContext.videoId) return;
+    if (readingTarget.clearNote === true) {
+      const clearId = readingTarget.revision ?? "clear";
+      if (handledClearRevision.current === clearId) return;
+      handledClearRevision.current = clearId;
+      handledReadingRequest.current = null;
+      setMissingNoteId(null);
+      setReadingNotice("");
+      if (viewState !== "list" || selectedNoteId !== null) {
+        returnToList({ preserveExternalFocus: true, notify: false });
+        setSelectedNoteId(null);
+      }
+      return;
+    }
+    if (!readingTarget.noteId || notesLoading) return;
     const requestId = readingRequestId(readingTarget);
     if (handledReadingRequest.current === requestId) return;
     const note = notes?.notes?.find((entry) => entry.id === readingTarget.noteId && !entry.pending);
-    if (!note) { setReadingNotice("来源笔记已删除或不属于当前课节，请重新读取后再定位。"); return; }
+    if (!note) {
+      setReadingNotice("来源笔记已删除或不属于当前课节，请重新读取后再定位。");
+      setMissingNoteId(readingTarget.noteId);
+      if (viewState === "detail" && !dirty) {
+        setViewState("list");
+        setSelectedNoteId(null);
+        setActiveReadingTarget(null);
+      }
+      return;
+    }
     handledReadingRequest.current = requestId;
     setReadingNotice("");
-    requestNavigation(() => {
-      openDetail(note, { sourceTarget: readingTarget });
+    setMissingNoteId(null);
+    const hasTextLocator = Boolean(readingTarget.matchedText || readingTarget.headingText || readingTarget.headingIndex != null);
+    const applyOpen = () => {
+      openDetail(note, { sourceTarget: hasTextLocator ? readingTarget : null, notify: !readingTarget.fromLocation });
       setDraftTitle("");
       setDraftContent("");
       setSaveError("");
-    });
-  }, [readingTarget, notes, notesLoading, busySaving, dirty]);
+    };
+    if (readingTarget.fromLocation === true) applyOpen();
+    else requestNavigation(applyOpen);
+  }, [readingTarget, notes, notesLoading, busySaving, dirty, noteImageContext?.seriesId, noteImageContext?.videoId, viewState, selectedNoteId]);
 
   function requestNavigation(action) {
     if (busySaving || savePending.current) return;
@@ -272,6 +305,8 @@ export function WorkspaceNotesView({
   function returnToList(options = {}) {
     queueViewFocus("list", options);
     setActiveReadingTarget(null);
+    setMissingNoteId(null);
+    setReadingNotice("");
     setViewState("list");
     setIsEditing(false);
     setDraftTitle("");
@@ -282,6 +317,7 @@ export function WorkspaceNotesView({
     setNoteConflict(null);
     setConfirmingMerge(false);
     setSaveError("");
+    if (options.notify !== false) onSelectedNoteChange?.(null);
   }
 
   const navigationDialog = <WorkspaceConfirmDialog open={Boolean(pendingNavigation)}
@@ -314,13 +350,16 @@ export function WorkspaceNotesView({
     }
   }
 
-  function openDetail(note, { sourceTarget = null } = {}) {
+  function openDetail(note, { sourceTarget = null, notify = true } = {}) {
     setActiveReadingTarget(sourceTarget);
+    setMissingNoteId(null);
+    setReadingNotice("");
     if (sourceTarget) pendingViewFocus.current = null;
     else queueViewFocus("detail");
     setSelectedNoteId(note.id);
     setViewState("detail");
     setIsEditing(false);
+    if (notify !== false) onSelectedNoteChange?.(note.id);
   }
 
   function openFromList(note) {
@@ -331,9 +370,12 @@ export function WorkspaceNotesView({
 
   function startNewNote() {
     setListNotice("");
+    setMissingNoteId(null);
+    setReadingNotice("");
     rememberListPosition();
     queueViewFocus("editor");
     setViewState("create");
+    onSelectedNoteChange?.(null);
   }
 
   function handleStartEdit() {
@@ -663,7 +705,26 @@ export function WorkspaceNotesView({
   // ========== 列表视图 (默认) ==========
   return (
     <div ref={surfaceRef} {...navigationGuardProps} className="workspace-notes-view mx-auto flex min-h-full w-full max-w-3xl flex-col gap-3 @[480px]:gap-5">
-      {readingNotice ? <p role="status" className="text-xs leading-relaxed text-warning">{readingNotice}</p> : null}
+      {missingNoteId ? (
+        <section role="status" aria-label="未找到链接指向的笔记" className="flex flex-col items-center gap-3 rounded-[10px] border border-line bg-surface px-6 py-10 text-center">
+          <FileX size={20} strokeWidth={1.6} aria-hidden="true" className="text-faint" />
+          <div className="space-y-1">
+            <h3 className="text-[15px] font-medium text-strong">这条笔记已删除或不在当前课节</h3>
+            <p className="text-[13px] leading-relaxed text-subtle">{readingNotice || "来源笔记已删除或不属于当前课节，请重新读取后再定位。"}没有自动打开其他笔记或写入内容。</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setMissingNoteId(null);
+              setReadingNotice("");
+              onDismissMissingNote?.();
+            }}
+            className="mt-1 inline-flex min-h-9 items-center justify-center rounded-lg border border-line px-3.5 py-1.5 text-[13px] font-medium text-strong transition-colors duration-150 hover:border-line-strong hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          >
+            返回笔记列表
+          </button>
+        </section>
+      ) : readingNotice ? <p role="status" className="text-xs leading-relaxed text-warning">{readingNotice}</p> : null}
       <div className="workspace-notes-list-controls">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
