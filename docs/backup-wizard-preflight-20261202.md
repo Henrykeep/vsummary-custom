@@ -96,7 +96,16 @@
 
 ## 全量后端回归
 
-（待并发 agent 的后端改动全部落进 `main` 后，以干净工作区运行并填写真实数字。）
+并发 agent 的改动已全部落进本地 `main` 后才执行最终回归。运行条件：
+
+- HEAD：**`81d65af4d29be34b7e40dc753566ba6da41be8e4`**（`docs: record full-stack integration acceptance for 20261202`）。
+- 工作区：**干净**，`git status --porcelain` 输出为空。
+- 范围：`tests/test_*.py` 共 **124 个模块**。
+- 结果：**1913 项，全部通过，0 failures、0 errors；耗时 1032.625 秒**（约 17.2 分钟）。
+- 原始结果：`Ran 1913 tests in 1032.625s` → `OK`。
+- 日志：`.cache/tests/backup-preflight-20261202/backend-full-clean-head.log`。
+
+本次回归包含本轮备份 preflight、上一轮学习证据时间线、并发 agent 的 AI summary pipeline / class_notes / 前端契约改动。没有在未提交工作区上宣称干净基线。
 
 ## 未覆盖项
 
