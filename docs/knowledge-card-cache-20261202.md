@@ -61,12 +61,10 @@
 
 ### 全量后端回归
 
-使用项目内 `runtime/python.exe`（Python 3.11.18）与 `unittest discover -s tests -p 'test_*.py'`：
+使用项目内 `runtime/python.exe`（Python 3.11.18）与 `unittest discover -s tests -p 'test_*.py'`，共跑两轮（第二轮未重跑同一进程，而是等待已启动进程跑完）：
 
-- 共运行 **1,857 项**，**1 项报错**。
-- 报错用例：`test_generation_markdown_body.GenerationMarkdownBodyTests.test_real_gateway_empty_body_failure_is_safe_and_never_regenerates`，堆栈为真实网关流式响应得到 `dict` 而非异步迭代器。
-- 该文件按字母序先于本轮新增测试执行，且单独运行该用例（通过）与整个 `test_generation_markdown_body` 模块（5/5 通过）均复现不到；判定为既有顺序/共享状态干扰，未修改产品迁就测试。
-- 完整日志：`.cache/tests/knowledge-card-cache-20261202/backend-full.log`。
+- 第一轮（缓存测试合入后、并发修复尚未完成）：运行 **1,857 项**，**1 项报错**。报错用例为 `test_generation_markdown_body.GenerationMarkdownBodyTests.test_real_gateway_empty_body_failure_is_safe_and_never_regenerates`，堆栈为真实网关流式响应得到 `dict` 而非异步迭代器。该文件按字母序先于本轮新增测试执行，单独运行该用例与整个 `test_generation_markdown_body` 模块（5/5）均通过，当时判定为既有顺序/共享状态干扰，未修改产品迁就测试。日志：`.cache/tests/knowledge-card-cache-20261202/backend-full.log`。
+- 第二轮（并发 agent 修复该测试的流式桩并随 `44f4766` 合入，另新增 4 项测试）：运行 **1,861 项**，结果 **OK**，0 failures、0 errors；上述用例未再复现。日志：`.cache/tests/knowledge-card-cache-20261202/backend-full-2.log`。
 
 ### 服务与预览
 
