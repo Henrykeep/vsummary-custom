@@ -56,7 +56,7 @@ export function WorkspaceToolbar({
   );
 
   return (
-    <header className="workspace-toolbar-surface workspace-app-toolbar workspace-course-toolbar sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-2 px-3 md:px-5" data-has-course={Boolean(activeSeries)}>
+    <header className="workspace-toolbar-surface workspace-app-toolbar workspace-course-toolbar sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line-soft px-4 md:px-6" data-has-course={Boolean(activeSeries)}>
       <div className="workspace-product-group">
         {onToggleSidebar ? (
           <button
@@ -66,7 +66,7 @@ export function WorkspaceToolbar({
             aria-label={isSidebarOpen ? "收起视频列表" : "展开视频列表"}
             aria-expanded={isSidebarOpen}
           >
-            {isSidebarOpen ? <PanelLeftClose size={17} strokeWidth={1.6} /> : <PanelLeftOpen size={17} strokeWidth={1.6} />}
+            {isSidebarOpen ? <PanelLeftClose size={16} strokeWidth={1.6} /> : <PanelLeftOpen size={16} strokeWidth={1.6} />}
           </button>
         ) : null}
 
@@ -90,7 +90,7 @@ export function WorkspaceToolbar({
           <button
             ref={assistantButtonRef}
             type="button"
-            className={`workspace-toolbar-action workspace-toolbar-labeled-action inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors lg:h-8 lg:w-8 ${chatDrawerOpen ? "bg-surface text-strong shadow-sm" : "text-subtle hover:bg-soft/80 hover:text-strong"}`}
+            className={`workspace-toolbar-action workspace-toolbar-labeled-action inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors lg:h-8 lg:w-8 ${chatDrawerOpen ? "bg-surface text-strong " : "text-subtle hover:bg-soft/80 hover:text-strong"}`}
             onClick={onToggleChatDrawer}
             title={toolbarButtons?.assistant?.label ?? "打开分析助手"}
             aria-label={toolbarButtons?.assistant?.label ?? "打开分析助手"}
@@ -106,7 +106,7 @@ export function WorkspaceToolbar({
         {toolbarTrailing}
         {onToggleSettingsPanel ? <button type="button" aria-label={toolbarButtons?.settings?.label ?? "设置"}
           title={toolbarButtons?.settings?.label ?? "设置"} aria-expanded={Boolean(settingsOpen)}
-          className={`workspace-toolbar-action workspace-toolbar-labeled-action inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors lg:h-8 lg:w-8 ${settingsOpen ? "bg-surface text-strong shadow-sm" : "text-subtle hover:bg-soft/80 hover:text-strong"}`}
+          className={`workspace-toolbar-action workspace-toolbar-labeled-action inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors lg:h-8 lg:w-8 ${settingsOpen ? "bg-surface text-strong " : "text-subtle hover:bg-soft/80 hover:text-strong"}`}
           onClick={(event) => { event.currentTarget.focus(); onToggleSettingsPanel(); }}>
           {toolbarButtons?.settings?.icon ?? <Settings2 size={16} aria-hidden="true" />}
           <span className="workspace-toolbar-action-label">{toolbarButtons?.settings?.label ?? "设置"}</span>
@@ -119,8 +119,8 @@ export function WorkspaceToolbar({
             placement="bottom"
             menuClassName="workspace-toolbar-app-menu"
             triggerRef={appMenuTrigger}
-            triggerContent={<MoreHorizontal size={17} strokeWidth={1.7} />}
-            triggerClassName={`workspace-toolbar-action inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors lg:h-8 lg:w-8 ${settingsOpen ? "bg-surface text-strong shadow-sm" : "text-subtle hover:bg-soft/80 hover:text-strong"}`}
+            triggerContent={<MoreHorizontal size={16} strokeWidth={1.6} />}
+            triggerClassName={`workspace-toolbar-action inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors lg:h-8 lg:w-8 ${settingsOpen ? "bg-surface text-strong " : "text-subtle hover:bg-soft/80 hover:text-strong"}`}
           >
             {hasLearningMenu ? (
               <div role="group" aria-label="学习记录与复习">

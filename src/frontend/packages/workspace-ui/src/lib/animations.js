@@ -1,37 +1,33 @@
 /**
- * Framer Motion Variants Collection
- * Physics-based animations tailored for a "soft bouncy" iOS-like feel.
+ * Restrained motion variants.
+ * Allows only:
+ * - Page/section fade: 160ms ease-out
+ * - Panel/popover expand: 200ms cubic-bezier(0.2, 0.8, 0.2, 1) with <= 6px travel
+ * - Hover feedback: 120ms ease-out (handled in CSS; no scale bounce)
  */
 
-// Soft spring configuration for layout and enter transitions
 export const springTransition = {
-  type: "spring",
-  stiffness: 400,
-  damping: 28,
-  mass: 1,
+  duration: 0.2,
+  ease: [0.2, 0.8, 0.2, 1],
 };
 
-// Even softer, bouncy spring for interactive elements (hover, tap)
-// Adjusted for a cleaner, tighter iOS feel instead of overly rubbery
 export const bouncySpring = {
-  type: "spring",
-  stiffness: 350,
-  damping: 25, // Increased damping = less rubber-banding, stops cleaner
-  mass: 0.8,
+  duration: 0.12,
+  ease: "easeOut",
 };
 
 export const staggerContainer = {
   initial: {},
   animate: {
     transition: {
-      staggerChildren: 0.05,
-      delayChildren: 0.05,
+      staggerChildren: 0.02,
+      delayChildren: 0,
     },
   },
   exit: {
     transition: {
-      staggerChildren: 0.03,
-      staggerDirection: -1,
+      duration: 0.14,
+      ease: "easeOut",
     },
   },
 };
@@ -39,73 +35,43 @@ export const staggerContainer = {
 export const fadeUpVariant = {
   initial: {
     opacity: 0,
-    y: 20,
-    scale: 0.98,
+    y: 6,
   },
   animate: {
     opacity: 1,
     y: 0,
-    scale: 1,
     transition: springTransition,
   },
   exit: {
     opacity: 0,
-    y: -10,
-    scale: 0.98,
-    transition: { duration: 0.2 },
-  },
-  hover: {
-    scale: 1.015,
-    y: -2,
-    transition: bouncySpring,
-  },
-  tap: {
-    scale: 0.97,
-    transition: bouncySpring,
+    y: -4,
+    transition: { duration: 0.14, ease: "easeOut" },
   },
 };
 
-// Just pure hover scale effects for simpler cards
 export const cardPopVariant = {
-  hover: {
-    scale: 1.01,
-    transition: bouncySpring,
-  },
-  tap: {
-    scale: 0.98,
-    transition: bouncySpring,
-  },
+  hover: {},
+  tap: {},
 };
 
 export const popScaleVariant = {
-  initial: { opacity: 0, scale: 0.9 },
+  initial: { opacity: 0, y: 4 },
   animate: {
     opacity: 1,
-    scale: 1,
-    transition: springTransition
+    y: 0,
+    transition: springTransition,
   },
-  exit: { opacity: 0, scale: 0.9, transition: { duration: 0.15 } }
+  exit: { opacity: 0, y: 4, transition: { duration: 0.14, ease: "easeOut" } },
 };
 
 export const blurVariant = {
-  initial: { opacity: 0, filter: "blur(8px)" },
+  initial: { opacity: 0 },
   animate: {
     opacity: 1,
-    filter: "blur(0px)",
-    transition: { duration: 0.25, ease: "easeInOut" }
+    transition: { duration: 0.16, ease: "easeOut" },
   },
   exit: {
     opacity: 0,
-    filter: "blur(4px)",
-    transition: { duration: 0.15, ease: "easeIn" }
+    transition: { duration: 0.14, ease: "easeOut" },
   },
-  hover: {
-    scale: 1.015,
-    filter: "blur(0px)",
-    transition: bouncySpring,
-  },
-  tap: {
-    scale: 0.98,
-    transition: bouncySpring,
-  }
 };

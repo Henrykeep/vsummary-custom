@@ -156,7 +156,15 @@ class GenerationMarkdownBodyTests(unittest.IsolatedAsyncioTestCase):
         for asynchronous in (False, True):
             with self.subTest(asynchronous=asynchronous):
                 completion = Mock(return_value=response)
-                acompletion = AsyncMock(return_value=response)
+
+                async def streamed_completion(**kwargs):
+                    async def chunks():
+                        yield {"choices": [{"delta": {"content": raw}, "finish_reason": None}]}
+                        yield {"choices": [{"delta": {}, "finish_reason": "stop"}]}
+
+                    return chunks()
+
+                acompletion = AsyncMock(side_effect=streamed_completion)
                 gateway = LiteLLMCompletionGateway(provider="openai", model="offline-body-guard",
                     base_url="https://invalid.example/v1", api_key="synthetic-not-secret", reasoning_effort="high",
                     completion_fn=completion, acompletion_fn=acompletion)

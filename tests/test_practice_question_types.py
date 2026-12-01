@@ -2,6 +2,7 @@ import asyncio
 from copy import deepcopy
 import json
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -12,6 +13,7 @@ from pydantic import ValidationError
 from backend.core.errors import UserVisibleError
 from backend.shared.llm.litellm_gateway import StructuredOutputValidationError
 from backend.video_summary.generation.usecases.generate_summary import GenerateCancelledError
+from backend.video_summary.generation.checkpoints import bind_generation_checkpoints
 from backend.video_summary.infrastructure.llm.practice_generator import (
     CHOICE_REVIEW_INSTRUCTIONS,
     ConfiguredPracticeGenerator,
@@ -27,7 +29,14 @@ from backend.video_summary.infrastructure.llm.practice_generator import (
 from backend.video_summary.infrastructure.persistence.execution_context import ContentVersionConflictError, JobLeaseLostError
 from backend.video_summary.infrastructure.persistence.job_worker import _classified_error, _is_retryable, _retry_delay_seconds
 from backend.video_summary.practice.contracts import GeneratedPractice, PracticeGenerationRequest, ReviewedPracticeChoices, build_question_plan
-from backend.video_summary.practice.service import PracticeService, normalize_practice_answer, review_result, validate_grades, validate_questions
+from backend.video_summary.practice.service import (
+    PracticeService,
+    _find_evidence_span,
+    normalize_practice_answer,
+    review_result,
+    validate_grades,
+    validate_questions,
+)
 
 
 QUESTION_TYPES = ["single_choice", "short_answer", "multiple_choice"]
@@ -132,6 +141,14 @@ def _practice_router(generated, *, blind=None, blind_error=None, choice=None, ch
         return value(payload) if callable(value) else value
 
     return route
+
+
+def _cache_settings(model="offline-practice-model"):
+    return SimpleNamespace(
+        openai=SimpleNamespace(provider="openai", base_url="https://invalid.example/v1", model=model),
+        agent_context=SimpleNamespace(window_tokens=100000, reserved_output_tokens=1000,
+            reasoning_effort="high"),
+    )
 
 
 class PracticeQuestionTypeContractTests(unittest.TestCase):
@@ -487,6 +504,123 @@ class PracticeMixedServiceTests(unittest.IsolatedAsyncioTestCase):
             await self.service.generate(object(), self.reporter)
         generator._complete.assert_awaited_once()
         self.repository.save_questions.assert_not_called()
+
+
+class PracticeGenerationCacheTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.data = _source_data(QUESTION_TYPES)
+        self.payload = _generation_payload(self.data)
+        target = Path(__file__).resolve().parents[1] / ".cache/tests"
+        target.mkdir(parents=True, exist_ok=True)
+        directory = tempfile.TemporaryDirectory(dir=target, prefix="practice-cache-")
+        self.addCleanup(directory.cleanup)
+        self.cache = Path(directory.name)
+
+    def _router(self):
+        return _practice_router(
+            self.payload, blind=_blind_review_payload(self.payload),
+            choice=_review_payload(self.payload), short=_short_review_payload(self.payload))
+
+    async def test_validated_result_is_reused_and_invalidated_by_tamper_and_model(self):
+        settings = _cache_settings()
+        first = ConfiguredPracticeGenerator(Path("D:/event/vsummary"), response_cache_dir=self.cache)
+        first._complete = AsyncMock(side_effect=self._router())
+        with patch("backend.video_summary.infrastructure.llm.practice_generator.load_effective_settings",
+                return_value=settings):
+            original = await first.generate(self.data)
+        self.assertEqual(first._complete.await_count, 4)
+
+        second = ConfiguredPracticeGenerator(Path("D:/event/vsummary"), response_cache_dir=self.cache)
+        second._complete = AsyncMock(side_effect=AssertionError("cache hit must not call model"))
+        with patch("backend.video_summary.infrastructure.llm.practice_generator.load_effective_settings",
+                return_value=settings):
+            self.assertEqual(await second.generate(self.data), original)
+        self.assertEqual(second._complete.await_count, 0)
+
+        cache_file = next((self.cache / "llm-response-cache" / "practice").glob("*.json"))
+        envelope = json.loads(cache_file.read_text(encoding="utf-8"))
+        envelope["payload"]["responses"]["practice"]["questions"] = []
+        cache_file.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
+        third = ConfiguredPracticeGenerator(Path("D:/event/vsummary"), response_cache_dir=self.cache)
+        third._complete = AsyncMock(side_effect=self._router())
+        with patch("backend.video_summary.infrastructure.llm.practice_generator.load_effective_settings",
+                return_value=settings):
+            repaired = await third.generate(self.data)
+        self.assertGreater(third._complete.await_count, 0)
+        self.assertEqual(len(repaired["questions"]), 3)
+
+        fourth = ConfiguredPracticeGenerator(Path("D:/event/vsummary"), response_cache_dir=self.cache)
+        fourth._complete = AsyncMock(side_effect=self._router())
+        with patch("backend.video_summary.infrastructure.llm.practice_generator.load_effective_settings",
+                return_value=_cache_settings("other-practice-model")):
+            await fourth.generate(self.data)
+        self.assertGreater(fourth._complete.await_count, 0)
+
+    async def test_bound_job_checkpoint_reuses_the_fully_reviewed_result(self):
+        settings = _cache_settings()
+        with bind_generation_checkpoints(self.cache, "practice-job"):
+            first = ConfiguredPracticeGenerator(Path("D:/event/vsummary"))
+            first._complete = AsyncMock(side_effect=self._router())
+            with patch("backend.video_summary.infrastructure.llm.practice_generator.load_effective_settings",
+                    return_value=settings):
+                original = await first.generate(self.data)
+            second = ConfiguredPracticeGenerator(Path("D:/event/vsummary"))
+            second._complete = AsyncMock(side_effect=AssertionError("checkpoint hit must not call model"))
+            with patch("backend.video_summary.infrastructure.llm.practice_generator.load_effective_settings",
+                    return_value=settings):
+                self.assertEqual(await second.generate(self.data), original)
+            self.assertEqual(second._complete.await_count, 0)
+
+
+class PracticeReviewConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reference_choice_review_does_not_wait_for_short_answer_review(self):
+        data = _source_data(QUESTION_TYPES)
+        payload = _generation_payload(data)
+        short_started = asyncio.Event()
+        release_short = asyncio.Event()
+        choice_started = asyncio.Event()
+
+        async def route(instructions, review_payload, response_model, **kwargs):
+            if instructions.startswith(GENERATION_INSTRUCTIONS):
+                return payload
+            if instructions == INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS:
+                return _blind_review_payload(payload)
+            if instructions == SHORT_ANSWER_REVIEW_INSTRUCTIONS:
+                short_started.set()
+                await release_short.wait()
+                return _short_review_payload(payload)
+            if instructions == CHOICE_REVIEW_INSTRUCTIONS:
+                choice_started.set()
+                return _review_payload(payload)
+            raise AssertionError(f"unexpected practice request: {instructions[:40]}")
+
+        generator = ConfiguredPracticeGenerator(Path("D:/event/vsummary"))
+        generator._complete = AsyncMock(side_effect=route)
+        with patch("backend.video_summary.infrastructure.llm.practice_generator.load_effective_settings",
+                return_value=_cache_settings()):
+            generation = asyncio.create_task(generator.generate(data))
+            await asyncio.wait_for(short_started.wait(), timeout=1)
+            await asyncio.wait_for(choice_started.wait(), timeout=1)
+            self.assertFalse(release_short.is_set())
+            release_short.set()
+            self.assertEqual(await asyncio.wait_for(generation, timeout=1), payload)
+
+
+class PracticeEvidenceSpanTests(unittest.TestCase):
+    def test_short_exact_and_cross_segment_quotes_are_verified(self):
+        source = {"segments": [
+            {"id": "segment-1", "start_seconds": 0, "end_seconds": 1, "text": "每次通信时"},
+            {"id": "segment-2", "start_seconds": 1, "end_seconds": 2, "text": "双方建立连接。"},
+        ]}
+        self.assertEqual(
+            _find_evidence_span({"segment_id": "segment-1", "quote": "每次通信时"}, source),
+            (source["segments"][0], source["segments"][0]),
+        )
+        self.assertEqual(
+            _find_evidence_span({"segment_id": "segment-1", "quote": "每次通信时双方建立连接"}, source),
+            (source["segments"][0], source["segments"][1]),
+        )
+        self.assertIsNone(_find_evidence_span({"segment_id": "segment-1", "quote": "通信"}, source))
 
 
 class PracticeChoiceReviewTests(unittest.TestCase):

@@ -1,50 +1,56 @@
 .workspace-reading-toolbar { flex-shrink: 0; min-width: 0; }
 .workspace-reading-toolbar--footer {
-  margin-top: 2px;
-  padding: 6px 0 2px;
-  border-top: 1px solid rgb(var(--line) / 0.62);
+  margin-top: 0;
+  padding: 8px 0;
+  border-top: 1px solid rgb(var(--line-soft));
   background: rgb(var(--surface));
 }
 .workspace-reading-toolbar--footer .workspace-learning-progress { padding: 0; border: 0; }
-.workspace-reading-toolbar .workspace-learning-progress-row { column-gap: 1rem; row-gap: .35rem; }
+.workspace-reading-toolbar .workspace-learning-progress-row { column-gap: 16px; row-gap: 6px; }
 .workspace-reading-toolbar .workspace-learning-progress-actions { margin-left: auto; }
 .workspace-learning-progress-row > .workspace-reading-actions { margin-left: auto; }
-.workspace-reading-actions { display: flex; align-items: center; gap: .2rem; }
-.workspace-reading-actions > button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2rem; padding: .35rem .5rem; border-radius: .45rem; white-space: nowrap; color: rgb(var(--subtle)); font-size: .75rem; }
-.workspace-reading-actions > button:hover, .workspace-reading-actions > button[aria-expanded="true"] { color: rgb(var(--strong)); background: rgb(var(--sunken)); }
+.workspace-reading-actions { display: flex; align-items: center; gap: 4px; }
+.workspace-reading-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+  color: rgb(var(--subtle));
+  font-size: 13px;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.workspace-reading-actions > button:hover,
+.workspace-reading-actions > button[aria-expanded="true"] {
+  color: rgb(var(--strong));
+  background: rgb(var(--raised));
+}
 .workspace-reading-actions > button:focus-visible { outline: 2px solid rgb(var(--workspace-accent-color)); outline-offset: 2px; }
-.workspace-reading-toolbar-notice, .workspace-reading-toolbar-error { font-size: .75rem; line-height: 1.7; padding: .25rem 0 .5rem; }
+.workspace-reading-toolbar-notice, .workspace-reading-toolbar-error { font-size: 13px; line-height: 1.6; padding: 4px 0 8px; }
 .workspace-reading-toolbar-notice { color: rgb(var(--subtle)); }
 .workspace-reading-toolbar-error { color: rgb(var(--warning)); }
-.workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer { padding: 7px 40px 9px; }
-@media (min-width: 1640px) {
-  .workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer { padding-inline: 52px; }
-}
+.workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer { padding: 8px 32px; }
 @media (min-width: 860px) {
   .workspace-learning-sheet[data-reading-layout="immersive"] .workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer {
     width: fit-content;
     max-width: calc(100% - 48px);
-    margin: 0 auto 14px;
+    margin: 0 auto 16px;
     padding: 6px 16px;
-    border: 1px solid rgb(var(--line) / 0.85);
-    border-radius: 999px;
-    background: rgb(var(--surface) / 0.88);
-    backdrop-filter: blur(16px) saturate(140%);
-    box-shadow: 0 12px 28px -10px rgb(17 21 30 / 0.25);
-  }
-  .dark .workspace-learning-sheet[data-reading-layout="immersive"] .workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer {
-    background: rgb(var(--canvas) / 0.9);
-    box-shadow: 0 14px 32px -10px rgb(0 0 0 / 0.58);
+    border: 1px solid rgb(var(--line));
+    border-radius: 10px;
+    background: rgb(var(--raised) / 0.92);
+    backdrop-filter: blur(14px);
+    box-shadow: var(--workspace-elevated-shadow);
   }
 }
 @media (max-width: 1023px) {
   .workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer { padding-inline: 20px; }
 }
-@media (max-width: 639px) {
-  .workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer { padding-inline: 16px; }
-}
 @container (max-width: 480px) {
   .workspace-reading-toolbar .workspace-learning-progress-row > [role="status"] { font-size: 11px; }
-  .workspace-reading-toolbar .workspace-learning-progress-actions { margin-left: 0; width: 100%; justify-content: space-between; gap: .25rem; }
-  .workspace-reading-actions > button { min-height: 2.5rem; padding-inline: .4rem; }
+  .workspace-reading-toolbar .workspace-learning-progress-actions { margin-left: 0; width: 100%; justify-content: space-between; gap: 4px; }
+  .workspace-reading-actions > button { min-height: 36px; padding-inline: 8px; }
 }

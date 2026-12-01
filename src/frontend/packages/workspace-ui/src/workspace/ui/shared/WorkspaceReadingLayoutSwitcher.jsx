@@ -68,7 +68,7 @@ export function WorkspaceReadingLayoutSwitcher({ variant = "segmented", value, o
                 className={`workspace-reading-layout-card${active ? " is-active" : ""}`}
               >
                 <span className="workspace-reading-layout-card-top">
-                  <Icon size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
                   <strong>{item.fullLabel}</strong>
                 </span>
                 <span className="workspace-reading-layout-card-desc">{item.description}</span>
@@ -95,7 +95,7 @@ export function WorkspaceReadingLayoutSwitcher({ variant = "segmented", value, o
             onClick={() => selectMode(item.id)}
             className={active ? "is-active" : ""}
           >
-            <Icon size={13} strokeWidth={1.8} aria-hidden="true" />
+            <Icon size={14} strokeWidth={1.6} aria-hidden="true" />
             <span>{item.label}</span>
           </button>
         );
@@ -124,12 +124,12 @@ export function WorkspaceStudyCompanionRail({
 
   return (
     <aside className="workspace-study-companion" aria-label="学习工作室伴随栏">
-      <section className="workspace-study-companion-card" aria-label="学习工具箱">
+      <section className="workspace-study-companion-section" aria-label="学习工具箱">
         <div className="workspace-study-companion-head">
           <h2>学习工具箱</h2>
           <span>{companionTools.length} 项</span>
         </div>
-        <div className="workspace-study-companion-grid">
+        <div className="workspace-study-companion-list">
           {companionTools.map(({ id, label, name, icon: Icon }) => {
             const active = toolId === id;
             return (
@@ -139,9 +139,9 @@ export function WorkspaceStudyCompanionRail({
                 aria-label={name}
                 aria-pressed={active}
                 onClick={() => onSelectTool?.(id)}
-                className={`workspace-study-companion-tile${active ? " is-active" : ""}`}
+                className={`workspace-study-companion-row${active ? " is-active" : ""}`}
               >
-                <Icon size={15} strokeWidth={active ? 1.9 : 1.65} aria-hidden="true" />
+                <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
                 <span>{name === "AI 整理逐字稿" ? label : name === "视频工具" ? "全部工具" : name}</span>
               </button>
             );
@@ -150,7 +150,7 @@ export function WorkspaceStudyCompanionRail({
       </section>
 
       <section
-        className={`workspace-study-companion-card workspace-study-companion-outline-card${hasOutline ? "" : " is-empty"}`}
+        className={`workspace-study-companion-section workspace-study-companion-outline-section${hasOutline ? "" : " is-empty"}`}
         aria-label="当前页面目录"
       >
         <div ref={outlineSlotRef} className="workspace-study-companion-outline-slot" />

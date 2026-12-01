@@ -524,18 +524,23 @@
   line-height: 1.6;
 }
 
-/* Directory controls use the same quiet rows as the lesson list. */
+/* Three-section restrained sidebar: Course Info -> Discovery/Filter -> Directory Tree */
+.workspace-course-directory {
+  border-right: 1px solid rgb(var(--line-soft));
+}
+
 .workspace-course-directory .workspace-course-header {
-  padding: 10px 16px 4px;
+  padding: 16px 20px 0;
 }
 
 .workspace-course-directory .workspace-course-heading {
-  padding: 10px 0 14px;
+  padding: 16px 0 20px;
+  border-bottom: 1px solid rgb(var(--line-soft));
 }
 
 .workspace-course-directory .workspace-course-heading h2 {
   font-family: inherit;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.5;
   -webkit-line-clamp: 2;
@@ -543,10 +548,14 @@
 
 .workspace-course-directory .workspace-course-meta {
   margin-top: 6px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: rgb(var(--faint));
 }
 
 .workspace-course-directory .workspace-course-discovery {
-  gap: 8px;
+  padding-top: 20px;
+  gap: 12px;
 }
 
 .workspace-course-directory .workspace-course-search-row {
@@ -554,10 +563,12 @@
 }
 
 .workspace-course-directory .workspace-course-search .workspace-search-input {
-  height: 36px;
-  border-radius: 7px;
-  background: rgb(var(--surface));
+  height: 34px;
+  border-radius: 8px;
+  border-color: rgb(var(--line-soft));
+  background: rgb(var(--raised));
   font-size: 13px;
+  transition: border-color 120ms ease-out;
 }
 
 .workspace-course-directory .workspace-course-add-trigger {
@@ -566,20 +577,27 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 36px;
-  padding: 0 9px;
+  min-height: 34px;
+  padding: 0 10px;
   border: 1px solid rgb(var(--line));
-  border-radius: 7px;
-  font-size: 12px;
-  color: rgb(var(--body));
-  background: rgb(var(--surface));
+  border-radius: 8px;
+  font-size: 13px;
+  color: rgb(var(--subtle));
+  background: transparent;
+  transition: border-color 120ms ease-out, color 120ms ease-out, background-color 120ms ease-out;
+}
+
+.workspace-course-directory .workspace-course-add-trigger:hover {
+  border-color: rgb(var(--line-strong));
+  background: rgb(var(--raised));
+  color: rgb(var(--strong));
 }
 
 .workspace-course-directory .workspace-course-actions-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 14px;
+  gap: 4px 16px;
   min-width: 0;
 }
 
@@ -588,13 +606,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-height: 32px;
-  padding: 2px 0;
-  color: rgb(var(--subtle));
-  font-size: 12px;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0;
+  color: rgb(var(--faint));
+  font-size: 11px;
+  letter-spacing: 0.04em;
   text-decoration: none;
   white-space: nowrap;
+  transition: color 120ms ease-out;
 }
 
 .workspace-course-directory .workspace-course-actions-row > button:hover,
@@ -612,18 +632,21 @@
 }
 
 .workspace-course-directory .workspace-course-filters {
-  gap: 12px;
-  padding: 0;
-  border-bottom: 1px solid rgb(var(--line));
+  gap: 16px;
+  padding: 4px 0 0;
+  border-bottom: 1px solid rgb(var(--line-soft));
 }
 
 .workspace-course-directory .workspace-course-filter {
-  min-height: 34px;
+  min-height: 32px;
   padding: 4px 0;
   margin: 0;
   border-radius: 0;
-  font-size: 12px;
-  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  font-weight: 500;
+  color: rgb(var(--faint));
+  transition: color 120ms ease-out;
 }
 
 .workspace-course-directory .workspace-course-filter[aria-pressed="true"] {
@@ -633,47 +656,50 @@
 }
 
 .workspace-course-directory .workspace-course-lessons {
-  padding: 6px 12px 16px;
+  padding: 16px 12px 24px;
 }
 
 .workspace-course-directory .workspace-course-list-label {
-  padding: 12px 8px 6px;
-  font-size: 12px;
+  padding: 16px 8px 8px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: rgb(var(--faint));
 }
 
 .workspace-course-directory .workspace-course-overview {
-  min-height: 36px;
+  min-height: 34px;
   padding: 8px;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 .workspace-course-directory .workspace-course-overview[aria-current="true"],
 .workspace-course-directory .workspace-course-lesson.is-active {
-  background: rgb(var(--soft));
+  background: rgb(var(--raised));
   box-shadow: none;
 }
 
 .workspace-course-directory .workspace-course-lesson {
-  border-radius: 6px;
-  margin-block: 1px;
+  border-radius: 8px;
+  margin-block: 2px;
 }
 
 .workspace-course-directory .workspace-course-lesson-open {
-  min-height: 58px;
-  padding: 9px 0 9px 8px;
-  gap: 6px;
-  border-radius: 6px;
+  min-height: 52px;
+  padding: 8px 0 8px 8px;
+  gap: 8px;
+  border-radius: 8px;
 }
 
 .workspace-course-directory .workspace-course-lesson-title {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .workspace-course-directory .workspace-course-lesson-meta,
 .workspace-course-directory .workspace-course-lesson-meta > span {
-  font-size: 12px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
 }
 
 .workspace-course-directory .workspace-course-status {
@@ -691,7 +717,8 @@
 }
 
 .workspace-course-directory .workspace-course-footer {
-  padding: 12px 16px;
+  padding: 16px 20px;
+  border-top: 1px solid rgb(var(--line-soft));
   max-height: min(42dvh, 300px);
 }
 

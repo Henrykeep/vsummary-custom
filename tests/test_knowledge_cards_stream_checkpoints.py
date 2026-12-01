@@ -200,6 +200,38 @@ class CardCheckpointTests(unittest.IsolatedAsyncioTestCase):
         with patch(MODULE + ".implementation_fingerprint", return_value="new-implementation"):
             self.assertNotEqual(original, self.generator._checkpoint_identity(self.arguments))
 
+    async def test_persistent_response_cache_reuses_only_validated_cards(self):
+        generator = LiteLLMKnowledgeCardGenerator(self.gateway, context_window_tokens=50000,
+            reserved_output_tokens=4096, response_cache_dir=self.cache)
+        cards = await generator.arun(**self.arguments)
+        self.assertGreater(len(self.gateway.calls), 0)
+
+        cached_gateway = FakeGateway()
+        cached_generator = LiteLLMKnowledgeCardGenerator(cached_gateway, context_window_tokens=50000,
+            reserved_output_tokens=4096, response_cache_dir=self.cache)
+        self.assertEqual(await cached_generator.arun(**self.arguments), cards)
+        self.assertEqual(len(cached_gateway.calls), 0)
+
+        identity = generator._checkpoint_identity(self.arguments)
+        cache_file = self.cache / "llm-response-cache" / "knowledge-cards" / f"{identity}.json"
+        envelope = json.loads(cache_file.read_text(encoding="utf-8"))
+        for response in envelope["payload"]["responses"].values():
+            if "cards" in response:
+                response["cards"] = []
+        cache_file.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
+        replay_gateway = FakeGateway()
+        replay_generator = LiteLLMKnowledgeCardGenerator(replay_gateway, context_window_tokens=50000,
+            reserved_output_tokens=4096, response_cache_dir=self.cache)
+        await replay_generator.arun(**self.arguments)
+        self.assertGreater(len(replay_gateway.calls), 0)
+
+        changed_gateway = FakeGateway()
+        changed_gateway.cache_identity = "offline|other-model|low"
+        changed_generator = LiteLLMKnowledgeCardGenerator(changed_gateway, context_window_tokens=50000,
+            reserved_output_tokens=4096, response_cache_dir=self.cache)
+        await changed_generator.arun(**self.arguments)
+        self.assertGreater(len(changed_gateway.calls), 0)
+
     async def test_without_job_or_gateway_identity_does_not_cache(self):
         await self.generator.arun(**self.arguments)
         self.assertFalse((self.cache / "llm-checkpoints").exists())

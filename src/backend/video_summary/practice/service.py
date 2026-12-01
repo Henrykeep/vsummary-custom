@@ -66,7 +66,7 @@ def _find_evidence_span(evidence, source):
     segment_id = _evidence_field(evidence, "segment_id")
     quote = _evidence_field(evidence, "quote")
     quote_characters = _evidence_text_characters(quote)
-    if not isinstance(segment_id, str) or len(quote_characters) < 6:
+    if not isinstance(segment_id, str) or len(quote_characters) < 3:
         return None
     segments = source.get("segments") if isinstance(source, dict) else None
     if not isinstance(segments, list):

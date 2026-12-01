@@ -4,6 +4,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, List } from "lucide-react";
 import { useReadingLayoutOutlineContext } from "./WorkspaceReadingLayoutSwitcher";
 
+const PANEL_EASE = [0.2, 0.8, 0.2, 1];
+
 export function WorkspaceContentOutline({ label = "正文目录", items = [], activeItemId = null, progress = null, onSelect, children }) {
   const [open, setOpen] = useState(false);
   const [minimapHovered, setMinimapHovered] = useState(false);
@@ -112,13 +114,13 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
     <div className={`workspace-content-outline @container w-full${isImmersive ? " is-immersive" : ""}${isStudioPortal ? " is-studio-portaled" : ""}`}>
       <div className={`workspace-content-outline-layout flex flex-col ${
         singleColumnDesktop
-          ? "@[820px]:mx-auto @[820px]:max-w-[48rem]"
-          : "@[820px]:mx-auto @[820px]:grid @[820px]:max-w-[60rem] @[820px]:grid-cols-[minmax(0,45rem)_12.5rem] @[820px]:items-start @[820px]:gap-x-12"
+          ? "@[820px]:mx-auto @[820px]:max-w-[68ch]"
+          : "@[820px]:mx-auto @[820px]:grid @[820px]:max-w-[58rem] @[820px]:grid-cols-[minmax(0,68ch)_12.5rem] @[820px]:items-start @[820px]:justify-center @[820px]:gap-x-12"
       }`}>
         {!isStudioPortal ? (
           <div ref={menuRef} onKeyDown={closeOnEscape} onBlur={(event) => {
             if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-          }} className={`sticky top-0 z-20 mb-3 bg-surface/95 py-1 backdrop-blur ${isImmersive ? "lg:hidden" : "@[820px]:hidden"}`}>
+          }} className={`sticky top-0 z-20 mb-4 bg-surface py-1 ${isImmersive ? "lg:hidden" : "@[820px]:hidden"}`}>
             <button
               ref={triggerRef}
               type="button"
@@ -126,22 +128,22 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
               aria-label="打开正文目录"
               aria-expanded={open}
               aria-controls={panelId}
-              className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-line bg-canvas px-3 text-left text-xs font-medium text-body transition-colors hover:bg-soft"
+              className="flex min-h-9 w-full items-center gap-2 rounded-[8px] border border-line bg-raised px-3 text-left text-[13px] font-medium text-body transition-colors duration-[120ms] ease-out hover:border-line-strong"
             >
-              <List size={15} className="shrink-0 text-faint" aria-hidden="true" />
+              <List size={16} strokeWidth={1.6} className="shrink-0 text-faint" aria-hidden="true" />
               <span className="truncate">{activeItem?.label ?? label}</span>
-              <ChevronDown size={15} className={`ml-auto shrink-0 text-faint transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+              <ChevronDown size={16} strokeWidth={1.6} className={`ml-auto shrink-0 text-faint transition-transform duration-[120ms] ease-out ${open ? "rotate-180" : ""}`} aria-hidden="true" />
             </button>
             <AnimatePresence initial={false}>
               {open ? (
                 <motion.div
                   id={panelId}
-                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                  transition={{ duration: 0.16, ease: "easeOut" }}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2, ease: PANEL_EASE }}
                   style={{ maxHeight: menuMaxHeight ?? undefined }}
-                  className="workspace-elevated-panel absolute inset-x-0 top-full z-30 mt-2 max-h-72 overflow-y-auto rounded-xl border p-2 shadow-xl"
+                  className="workspace-elevated-panel absolute inset-x-0 top-full z-30 mt-2 max-h-72 overflow-y-auto rounded-[10px] border p-2"
                 >
                   <OutlineList items={items} activeItemId={activeItemId} onSelect={(item) => selectItem(item, true)} />
                 </motion.div>
@@ -151,7 +153,7 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
         ) : null}
 
         {!singleColumnDesktop ? (
-          <aside ref={desktopAsideRef} className="hidden @[820px]:sticky @[820px]:top-4 @[820px]:col-start-2 @[820px]:row-start-1 @[820px]:block @[820px]:max-h-[calc(100dvh-11rem)] @[820px]:overflow-y-auto @[820px]:pr-1">
+          <aside ref={desktopAsideRef} className="workspace-outline-scroll-mask hidden @[820px]:sticky @[820px]:top-4 @[820px]:col-start-2 @[820px]:row-start-1 @[820px]:block @[820px]:max-h-[calc(100dvh-11rem)] @[820px]:overflow-y-auto @[820px]:pr-1">
             <OutlineList label={label} items={items} activeItemId={activeItemId} progress={progress} onSelect={selectItem} scrollContainerRef={desktopAsideRef} />
           </aside>
         ) : null}
@@ -192,10 +194,10 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
                   <motion.div
                     ref={minimapPopoverRef}
                     id={minimapPanelId}
-                    initial={{ opacity: 0, x: 8, scale: 0.98 }}
-                    animate={{ opacity: 1, x: 0, scale: 1 }}
-                    exit={{ opacity: 0, x: 8, scale: 0.98 }}
-                    transition={{ duration: 0.16, ease: "easeOut" }}
+                    initial={{ opacity: 0, x: 6 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 6 }}
+                    transition={{ duration: 0.2, ease: PANEL_EASE }}
                     className="workspace-outline-minimap-popover"
                   >
                     <OutlineList label={label} items={items} activeItemId={activeItemId} progress={progress} onSelect={selectItem} scrollContainerRef={minimapPopoverRef} />
@@ -213,7 +215,7 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
           )
           : null}
 
-        <div className={`workspace-content-outline-content min-w-0 w-full ${singleColumnDesktop ? "max-w-[48rem]" : "max-w-3xl @[820px]:col-start-1 @[820px]:row-start-1"}`}>{children}</div>
+        <div className={`workspace-content-outline-content min-w-0 w-full max-w-[68ch] ${singleColumnDesktop ? "" : "@[820px]:col-start-1 @[820px]:row-start-1"}`}>{children}</div>
       </div>
     </div>
   );
@@ -259,16 +261,16 @@ function OutlineList({ label, items, activeItemId, progress = null, onSelect, sc
   }, [activeItemId, scrollContainerRef]);
 
   return (
-    <nav ref={navRef} aria-label={label ?? "正文目录"} className="border-l border-line/85 pl-3.5">
+    <nav ref={navRef} aria-label={label ?? "正文目录"} className="border-l border-line-soft pl-3.5 pb-4">
       {label ? (
-        <div ref={headerRef} className="workspace-outline-sticky-head sticky top-0 z-10 mb-1.5 -ml-3.5 bg-surface pb-2.5 pl-5 pr-2 pt-0.5">
+        <div ref={headerRef} className="workspace-outline-sticky-head sticky top-0 z-10 mb-2 -ml-3.5 bg-surface pb-2.5 pl-4 pr-1 pt-0.5">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[10.5px] font-semibold tracking-[0.06em] text-faint">{label}</p>
-            {showProgress ? <span className="font-mono text-[10px] font-medium tabular-nums text-accent">{progress}%</span> : null}
+            <p className="text-[11px] font-medium tracking-[0.04em] text-faint">{label}</p>
+            {showProgress ? <span className="font-mono text-[11px] font-medium tabular-nums text-subtle">{progress}%</span> : null}
           </div>
           {showProgress ? (
-            <div className="mt-2 h-[2px] w-full overflow-hidden rounded-full bg-soft" aria-hidden="true">
-              <div className="h-full rounded-full bg-accent/85 transition-[width] duration-150" style={{ width: `${progress}%` }} />
+            <div className="mt-2 h-px w-full overflow-hidden bg-line-soft" aria-hidden="true">
+              <div className="h-full bg-accent transition-[width] duration-[120ms] ease-out" style={{ width: `${progress}%` }} />
             </div>
           ) : null}
         </div>
@@ -283,13 +285,13 @@ function OutlineList({ label, items, activeItemId, progress = null, onSelect, sc
               onClick={() => onSelect(item)}
               title={item.label}
               aria-current={active ? "location" : undefined}
-              className={`relative flex min-h-8 w-full items-center rounded-lg px-2 py-1.5 text-left text-[12px] transition-all duration-150 ${
+              className={`relative flex min-h-7 w-full items-center py-1 pr-1 text-left text-[13px] transition-colors duration-[120ms] ease-out ${
                 active
-                  ? "bg-accent/[0.08] font-medium text-accent before:absolute before:-left-[15px] before:bottom-1.5 before:top-1.5 before:w-[2px] before:rounded-full before:bg-accent"
-                  : "text-subtle hover:translate-x-[1px] hover:bg-soft/55 hover:text-strong"
-              } ${item.depth === 3 ? "pl-4 text-[11.5px]" : ""}`}
+                  ? "font-medium text-strong before:absolute before:-left-[15px] before:bottom-1 before:top-1 before:w-[2px] before:bg-accent"
+                  : "text-faint hover:text-body"
+              } ${item.depth === 3 ? "pl-3 text-[11px]" : "pl-0"}`}
             >
-              <span className="line-clamp-2 leading-relaxed">{item.label}</span>
+              <span className="line-clamp-2 leading-[1.55]">{item.label}</span>
             </button>
           );
         })}

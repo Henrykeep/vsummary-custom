@@ -129,7 +129,7 @@ function AddBar({ onAdd, secondary = false }) {
       aria-label="添加系列：贴链接、选本地文件或导入课程"
       className={`bookshelf-import-button${secondary ? " is-secondary" : ""}`}
     >
-      <Plus size={17} aria-hidden="true" />
+      <Plus size={16} strokeWidth={1.6} aria-hidden="true" />
       导入课程
     </button>
   );
@@ -147,6 +147,7 @@ function StartFromLink({ onStart, onUpload, hint, extra }) {
   };
   return (
     <motion.section variants={blurVariant} className="bookshelf-empty">
+      <BookOpen size={20} strokeWidth={1.6} className="bookshelf-empty-icon" aria-hidden="true" />
       <h2>添加第一门课程</h2>
       <p className="bookshelf-empty-description">粘贴视频或合集链接，预览并选择要导入的课节。</p>
       <form onSubmit={submit} className="mt-7 flex w-full flex-col gap-2.5 sm:flex-row">
@@ -164,6 +165,7 @@ function StartFromLink({ onStart, onUpload, hint, extra }) {
 function StartWithoutLink({ onAdd }) {
   return (
     <motion.section variants={blurVariant} className="bookshelf-empty">
+      <BookOpen size={20} strokeWidth={1.6} className="bookshelf-empty-icon" aria-hidden="true" />
       <h2>添加第一门课程</h2>
       <p className="bookshelf-empty-description">选择本地视频、音频，或粘贴课程链接。</p>
       <div className="mt-7"><AddBar onAdd={onAdd} /></div>
@@ -230,7 +232,7 @@ function SeriesCard({ series, jobStates, selecting, selected, onOpen, onToggle, 
           <button type="button" onClick={() => onSelectVideo ? onSelectVideo(series.id, video.id) : onOpen(series.id)} aria-label={`打开章节 ${video.title}`}>
             <span className="collection-chapter-title">{video.title}</span>
             {formatDuration(video.durationSeconds) ? <span className="collection-chapter-duration">{formatDuration(video.durationSeconds)}</span> : null}
-            <ArrowRight size={14} aria-hidden="true" />
+            <ArrowRight size={16} strokeWidth={1.6} aria-hidden="true" />
           </button>
         </li>)}
       </ol> : null}
@@ -265,7 +267,7 @@ function ResumeLearning({ resume, loading, error, onResume, onRetry, videoIndex,
       {duration ? <span className="collection-cover-badge">{duration}</span> : null}
     </div> : null}
     <div className="bookshelf-resume-copy">
-      <span className="bookshelf-resume-eyebrow"><BookOpen size={14} aria-hidden="true" />上次学习{courseTitle ? ` · ${courseTitle}` : ""}</span>
+      <span className="bookshelf-resume-eyebrow"><BookOpen size={16} strokeWidth={1.6} aria-hidden="true" />上次学习{courseTitle ? ` · ${courseTitle}` : ""}</span>
       <strong title={resume.video_title}>{resume.video_title}</strong>
       {summaryMeta ? <p>{summaryMeta}</p> : null}
       {error ? <p role="alert" className="text-warning">{error}</p> : null}
@@ -349,10 +351,10 @@ function SelectionBar({ selectedCount, totalCount, onSelectAll, onClear, onDelet
     <AnimatePresence>
       {selectedCount > 0 ? (
         <motion.div
-          initial={{ y: 16, opacity: 0 }}
+          initial={{ y: 6, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
-          exit={{ y: 16, opacity: 0 }}
-          transition={{ type: "spring", stiffness: 400, damping: 28 }}
+          exit={{ y: 6, opacity: 0 }}
+          transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
           className="sticky bottom-4 z-20 mx-auto w-full max-w-md"
         >
           <WorkspaceSelectionBar
