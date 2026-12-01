@@ -110,19 +110,35 @@ class PracticeGroundingValidationTests(unittest.TestCase):
 
     def test_prompt_reference_and_every_point_need_supported_verified_source_evidence(self):
         for target in ("prompt_conditions", "reference_answer", "rubric"):
-            for kind in ("contradicted", "insufficient", "empty_sources", "fake_quote", "fake_segment"):
+            for kind in ("contradicted", "insufficient", "fake_quote", "fake_segment"):
                 review = _short_review(self.payload)
                 assessment = review["questions"][0][target] if target != "rubric" else review["questions"][0]["rubric_reviews"][0]["grounding"]
                 if kind in ("contradicted", "insufficient"):
                     assessment["assessment"] = kind
-                elif kind == "empty_sources":
-                    assessment["sources"] = []
                 elif kind == "fake_quote":
                     assessment["sources"][0]["quote"] = "原文没有说的条件"
                 else:
                     assessment["sources"][0]["segment_id"] = "imaginary-source"
                 with self.subTest(target=target, kind=kind), self.assertRaises(ValueError):
                     validate_short_answer_review(review, self.questions, self.data["source"])
+        for target in ("reference_answer", "rubric"):
+            review = _short_review(self.payload)
+            assessment = review["questions"][0][target] if target != "rubric" else review["questions"][0]["rubric_reviews"][0]["grounding"]
+            assessment["sources"] = []
+            with self.subTest(target=target, kind="empty_sources"), self.assertRaises(ValueError):
+                validate_short_answer_review(review, self.questions, self.data["source"])
+
+    def test_self_contained_prompt_conditions_can_omit_course_sources(self):
+        review = _short_review(self.payload)
+        review["questions"][0]["prompt_conditions"]["sources"] = []
+        validate_short_answer_review(review, self.questions, self.data["source"])
+
+        invalid = _short_review(self.payload)
+        invalid["questions"][0]["prompt_conditions"]["sources"] = [
+            {"segment_id": "imaginary-source", "quote": "原文没有说的条件"}
+        ]
+        with self.assertRaises(ValueError):
+            validate_short_answer_review(invalid, self.questions, self.data["source"])
 
     def test_assessment_cannot_be_truthy_bool_or_unknown_status(self):
         for assessment in (True, 1, "approved", "SUPPORTED", None):
@@ -141,6 +157,27 @@ class PracticeGroundingValidationTests(unittest.TestCase):
             assessment.update(given_assumptions=[assumption], sources=[{"segment_id": "source-application", "quote": APPLICATION_RULE}])
         validate_short_answer_review(review, GeneratedPractice.model_validate(payload).questions, self.data["source"])
         self.assertNotIn(assumption, str(self.data["source"]))
+
+    def test_listed_compound_assumption_covers_its_exact_subclauses(self):
+        payload = deepcopy(self.payload)
+        payload["questions"][0]["prompt"] = (
+            "网络较差时，遥控器要发送运动指令，同时无人机要传回图像。"
+            "请解释反馈控制中的比较作用。"
+        )
+        questions = GeneratedPractice.model_validate(payload).questions
+        review = _short_review(payload)
+        reviewed = review["questions"][0]
+        reviewed["given_assumptions"] = [
+            "网络较差时",
+            "遥控器要发送运动指令，同时无人机要传回图像",
+        ]
+        for assessment in (
+            reviewed["prompt_conditions"],
+            reviewed["reference_answer"],
+            reviewed["rubric_reviews"][0]["grounding"],
+        ):
+            assessment["given_assumptions"] = ["遥控器要发送运动指令"]
+        validate_short_answer_review(review, questions, self.data["source"])
 
     def test_reviewer_cannot_invent_or_hide_application_assumptions(self):
         for kind in ("invented", "unlisted", "duplicate"):

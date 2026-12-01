@@ -620,6 +620,10 @@ class PracticeEvidenceSpanTests(unittest.TestCase):
             _find_evidence_span({"segment_id": "segment-1", "quote": "每次通信时双方建立连接"}, source),
             (source["segments"][0], source["segments"][1]),
         )
+        self.assertEqual(
+            _find_evidence_span({"segment_id": "segment-1", "quote": "双方建立连接"}, source),
+            (source["segments"][1], source["segments"][1]),
+        )
         self.assertIsNone(_find_evidence_span({"segment_id": "segment-1", "quote": "通信"}, source))
 
 

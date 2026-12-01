@@ -92,6 +92,13 @@ class NoteQualityProgressTests(unittest.IsolatedAsyncioTestCase):
         module = ast.parse((ROOT / "src/backend/api/di/bootstrap.py").read_text(encoding="utf-8"))
         handler_node = next(node for node in ast.walk(module) if isinstance(node, ast.AsyncFunctionDef) and node.name == "run_video_ai_summary_job")
         reporter = Mock()
+        checkpoint_scope = Mock()
+        checkpoint_scope.__enter__ = Mock(return_value=None)
+        checkpoint_scope.__exit__ = Mock(return_value=False)
+        bind_checkpoints = Mock(return_value=checkpoint_scope)
+        clear_checkpoints = Mock()
+        checkpoint_repository = Mock()
+        checkpoint_repository.checkpoint_job_id_for.return_value = "checkpoint-job"
         async def generate(*arguments, **kwargs):
             report_note_generation_progress(
                 "generate_ai_summary",
@@ -107,8 +114,12 @@ class NoteQualityProgressTests(unittest.IsolatedAsyncioTestCase):
             return object()
         namespace = {
             "ai_summary_use_case": SimpleNamespace(arun=generate),
+            "job_repository": checkpoint_repository,
+            "workspace": SimpleNamespace(cache_root=ROOT / ".cache" / "unused-note-checkpoints"),
+            "bind_generation_checkpoints": bind_checkpoints,
             "bind_note_generation_progress": bind_note_generation_progress,
             "bind_note_quality_progress": bind_note_quality_progress,
+            "clear_generation_checkpoints": clear_checkpoints,
         }
         exec(compile(ast.Module(body=[handler_node], type_ignores=[]), "manual-summary-job", "exec"), namespace)
         claim = SimpleNamespace(request_payload={"series_id": "series", "template": "detailed"}, resource_id="video")
@@ -134,6 +145,9 @@ class NoteQualityProgressTests(unittest.IsolatedAsyncioTestCase):
         report_note_quality_progress("rechecking_ai_summary", "解绑后")
         report_note_generation_progress("generate_ai_summary", "解绑后", 50.0)
         self.assertEqual(reporter.update.call_count, 4)
+        checkpoint_repository.checkpoint_job_id_for.assert_called_once_with(claim)
+        bind_checkpoints.assert_called_once_with(ROOT / ".cache" / "unused-note-checkpoints", "checkpoint-job")
+        clear_checkpoints.assert_called_once_with(ROOT / ".cache" / "unused-note-checkpoints", "checkpoint-job")
 
     async def test_review_stages_remain_unquantified_and_do_not_complete_parallel_lane(self):
         for stage in ("reviewing_ai_summary", "rechecking_ai_summary"):

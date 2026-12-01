@@ -62,6 +62,9 @@ def _find_evidence_span(evidence, source):
     quote a continuous sentence across a fragment boundary and add punctuation
     at that boundary.  Matching ignores whitespace and punctuation, but still
     requires every non-punctuation character to occur in order in the transcript.
+    A model may also anchor the quote to the fragment immediately before or after
+    its true start, so the anchor gets a one-fragment tolerance while the quote
+    itself remains exact.
     """
     segment_id = _evidence_field(evidence, "segment_id")
     quote = _evidence_field(evidence, "quote")
@@ -80,7 +83,7 @@ def _find_evidence_span(evidence, source):
     if anchor is None:
         return None
     for width in range(1, 9):
-        for start in range(max(0, anchor - width + 1), anchor + 1):
+        for start in range(max(0, anchor - width + 1), min(len(segments), anchor + 2)):
             end = start + width - 1
             if end >= len(segments):
                 continue
@@ -163,12 +166,13 @@ def _rubric_result(point, *, feedback):
         "acceptable_equivalents": deepcopy(point.get("acceptable_equivalents", []))}
 
 
-def grounding_is_supported(grounding, source, prompt):
-    return grounding is not None and grounding.assessment == "supported" and grounding_is_verified(grounding, source, prompt)
+def grounding_is_supported(grounding, source, prompt, *, allow_empty_sources=False):
+    return (grounding is not None and grounding.assessment == "supported"
+        and grounding_is_verified(grounding, source, prompt, allow_empty_sources=allow_empty_sources))
 
 
-def grounding_is_verified(grounding, source, prompt):
-    if grounding is None or not grounding.sources:
+def grounding_is_verified(grounding, source, prompt, *, allow_empty_sources=False):
+    if grounding is None or (not grounding.sources and not allow_empty_sources):
         return False
     if (len(set(grounding.given_assumptions)) != len(grounding.given_assumptions)
             or any(assumption not in prompt for assumption in grounding.given_assumptions)):
