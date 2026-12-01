@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 import re
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -156,6 +155,18 @@ class ResponseCacheTests(unittest.IsolatedAsyncioTestCase):
         with patch(MODULE + ".implementation_fingerprint", return_value="new-implementation"):
             await self.generate("job-five")
         self.assertEqual(len(self.gateway.calls), calls + 3)
+
+        from PIL import Image
+        frame = self.cache / "frame.jpg"
+        Image.new("RGB", (32, 24), (10, 20, 30)).save(frame)
+        frame_arguments = {"visual_mode": "frames", "visual_frame_paths": [frame]}
+        await self.generate("job-six", **frame_arguments)
+        self.assertEqual(len(self.gateway.calls), calls + 4)
+        await self.generate("job-seven", **frame_arguments)
+        self.assertEqual(len(self.gateway.calls), calls + 4)
+        Image.new("RGB", (32, 24), (200, 210, 220)).save(frame)
+        await self.generate("job-eight", **frame_arguments)
+        self.assertEqual(len(self.gateway.calls), calls + 5)
 
     async def test_corrupt_expired_or_mismatched_cache_envelopes_are_ignored_and_replaced(self):
         await self.generate()
