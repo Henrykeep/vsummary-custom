@@ -5,6 +5,7 @@ from copy import deepcopy
 from difflib import SequenceMatcher
 from math import isfinite
 import re
+import unicodedata
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -40,6 +41,58 @@ def normalize_practice_answer(question, answer) -> str:
     return ",".join(option_id for option_id in option_ids if option_id in selected)
 
 
+def _evidence_field(evidence, key):
+    return evidence.get(key) if isinstance(evidence, dict) else getattr(evidence, key, None)
+
+
+def _evidence_text_characters(value):
+    if not isinstance(value, str):
+        return ""
+    return "".join(
+        character
+        for character in value
+        if not character.isspace() and not unicodedata.category(character).startswith("P")
+    )
+
+
+def _find_evidence_span(evidence, source):
+    """Locate an exact quote that may cross up to eight adjacent ASR segments.
+
+    ASR transcripts are stored as short consecutive fragments, while a model may
+    quote a continuous sentence across a fragment boundary and add punctuation
+    at that boundary.  Matching ignores whitespace and punctuation, but still
+    requires every non-punctuation character to occur in order in the transcript.
+    """
+    segment_id = _evidence_field(evidence, "segment_id")
+    quote = _evidence_field(evidence, "quote")
+    quote_characters = _evidence_text_characters(quote)
+    if not isinstance(segment_id, str) or len(quote_characters) < 6:
+        return None
+    segments = source.get("segments") if isinstance(source, dict) else None
+    if not isinstance(segments, list):
+        return None
+    index_by_id = {
+        segment.get("id"): index
+        for index, segment in enumerate(segments)
+        if isinstance(segment, dict) and isinstance(segment.get("id"), str)
+    }
+    anchor = index_by_id.get(segment_id)
+    if anchor is None:
+        return None
+    for width in range(1, 9):
+        for start in range(max(0, anchor - width + 1), anchor + 1):
+            end = start + width - 1
+            if end >= len(segments):
+                continue
+            window = segments[start : end + 1]
+            combined = _evidence_text_characters("".join(
+                segment.get("text", "") for segment in window if isinstance(segment, dict)
+            ))
+            if quote_characters in combined:
+                return window[0], window[-1]
+    return None
+
+
 def validate_questions(payload, data):
     generated = GeneratedPractice.model_validate(payload)
     validate_learner_facing_questions(generated.questions)
@@ -68,21 +121,21 @@ def validate_questions(payload, data):
             raise ValueError("变式练习没有覆盖全部所选薄弱点。")
     elif any(question.variant is not None for question in generated.questions):
         raise ValueError("普通练习不能自行声称关联不存在的薄弱点。")
-    segments = {segment["id"]: segment for segment in data["source"]["segments"]}
     questions = []
     for question in sorted(generated.questions, key=lambda item: int(item.id[1:])):
         if len({point.id for point in question.rubric}) != len(question.rubric) or sum(point.points for point in question.rubric) != 10:
             raise ValueError("评分细则必须唯一且总计10分。")
         citations = []
         for index, evidence in enumerate(question.sources, 1):
-            segment = segments.get(evidence.segment_id)
-            if segment is None or not evidence.quote.strip() or evidence.quote.strip() not in segment["text"]:
+            span = _find_evidence_span(evidence, data["source"])
+            if span is None:
                 raise ValueError("题目引用无法在所选原字幕中核验。")
-            citations.append(CitationReference(id=str(index), label=f"原字幕 {segment['start_seconds']:.1f} 秒",
+            first_segment, last_segment = span
+            citations.append(CitationReference(id=str(index), label=f"原字幕 {first_segment['start_seconds']:.1f} 秒",
                 source_type="transcript", search_scope="video", slots=[CitationSlot(slot=1,
                     target_type="video", series_id=data["source"]["series_id"], video_id=data["source"]["video_id"],
-                    video_title=data["source"]["title"], start_seconds=segment["start_seconds"],
-                    end_seconds=segment["end_seconds"], text=evidence.quote.strip())]).model_dump(mode="json"))
+                    video_title=data["source"]["title"], start_seconds=first_segment["start_seconds"],
+                    end_seconds=last_segment["end_seconds"], text=evidence.quote.strip())]).model_dump(mode="json"))
         citation_ids = {citation["id"] for citation in citations}
         if any(len(set(point.citation_ids)) != len(point.citation_ids) or not set(point.citation_ids) <= citation_ids for point in question.rubric):
             raise ValueError("评分点引用编号无法对应本题的原字幕引文。")
@@ -120,32 +173,32 @@ def grounding_is_verified(grounding, source, prompt):
     if (len(set(grounding.given_assumptions)) != len(grounding.given_assumptions)
             or any(assumption not in prompt for assumption in grounding.given_assumptions)):
         return False
-    segments = {segment["id"]: segment for segment in source.get("segments", [])}
-    return all(evidence.segment_id in segments and evidence.quote in segments[evidence.segment_id]["text"]
-        for evidence in grounding.sources)
+    return all(_find_evidence_span(evidence, source) is not None for evidence in grounding.sources)
 
 
 def _grounding_result(grounding, source, prompt):
     if grounding is None:
         return None
     result = grounding.model_dump(mode="json")
-    segments = {segment["id"]: segment for segment in source.get("segments", [])}
     result["sources"] = [evidence for evidence in result["sources"]
-        if evidence["segment_id"] in segments and evidence["quote"] in segments[evidence["segment_id"]]["text"]]
-    result["citations"] = _grounding_citations(result["sources"], source, segments)
+        if _find_evidence_span(evidence, source) is not None]
+    result["citations"] = _grounding_citations(result["sources"], source)
     result["given_assumptions"] = [assumption for assumption in result["given_assumptions"] if assumption in prompt]
     if grounding.assessment == "supported" and not grounding_is_supported(grounding, source, prompt):
         result.update(assessment="insufficient", reason="课程依据或题面条件无法核验，不能据此确认分数。")
     return result
 
 
-def _grounding_citations(evidence_sources, source, segments):
+def _grounding_citations(evidence_sources, source):
     citations = []
     if any(not isinstance(source.get(key), str) or not source[key].strip() for key in ("series_id", "video_id")):
         return citations
     for evidence in evidence_sources:
-        segment = segments[evidence["segment_id"]]
-        start_seconds, end_seconds = segment.get("start_seconds"), segment.get("end_seconds")
+        span = _find_evidence_span(evidence, source)
+        if span is None:
+            continue
+        first_segment, last_segment = span
+        start_seconds, end_seconds = first_segment.get("start_seconds"), last_segment.get("end_seconds")
         try:
             if (any(type(timestamp) not in (int, float) or not isfinite(timestamp) or timestamp < 0
                     for timestamp in (start_seconds, end_seconds)) or end_seconds < start_seconds):

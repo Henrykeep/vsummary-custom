@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from backend.video_summary.library.markdown_citations import markdown_protected_spans
+from backend.video_summary.library.markdown_citations import follows_index_expression, markdown_protected_spans
 
 
 # 匹配回答正文中的 inline 数字引用 `[N]` 或 transcript segment anchor `[N.M]`。
@@ -146,7 +146,7 @@ def _ordinary_markers(text: str, pattern: re.Pattern[str]):
             continue
         preceding = text[start - 1] if start else ""
         following = text[end] if end < len(text) else ""
-        if _follows_index_expression(text, start) or preceding in ("[", "!"):
+        if follows_index_expression(text, start) or preceding in ("[", "!"):
             continue
         if following and (following == "]" or following.isascii() and (following.isalnum() or following == "_")):
             continue
@@ -154,24 +154,6 @@ def _ordinary_markers(text: str, pattern: re.Pattern[str]):
         if (len(before) - len(before.rstrip("\\"))) % 2:
             continue
         yield match
-
-
-def _follows_index_expression(text: str, position: int) -> bool:
-    """Trace adjacent index groups back to their identifier/call, not prose [1][2]."""
-    cursor = position
-    while cursor and text[cursor - 1] == "]":
-        depth = 1
-        cursor -= 1
-        while cursor and depth:
-            cursor -= 1
-            if text[cursor] == "]":
-                depth += 1
-            elif text[cursor] == "[":
-                depth -= 1
-        if depth:
-            return False
-    preceding = text[cursor - 1] if cursor else ""
-    return bool(preceding and (preceding == ")" or preceding.isascii() and (preceding.isalnum() or preceding == "_")))
 
 
 def _remove_internal_markers(text: str) -> str:

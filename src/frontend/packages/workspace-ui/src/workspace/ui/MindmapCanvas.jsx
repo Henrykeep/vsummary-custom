@@ -175,7 +175,13 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
       if (["ArrowLeft", "ArrowRight"].includes(event.key) && data?.children?.length) {
         event.preventDefault();
         event.stopPropagation();
-        if ((event.key === "ArrowLeft") !== Boolean(data.payload?.fold)) mm.toggleNode(data).then(syncAccessibleNodes);
+        if ((event.key === "ArrowLeft") !== Boolean(data.payload?.fold)) {
+          // A quick re-open must cancel the previous collapse's delayed removal.
+          mm.g.selectAll("*").interrupt();
+          mm.toggleNode(data).then(() => {
+            if (mmRef.current === mm && element.isConnected) syncAccessibleNodes();
+          });
+        }
         return;
       }
       if (event.key !== "Enter" && event.key !== " ") return;

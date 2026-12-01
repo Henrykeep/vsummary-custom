@@ -22,6 +22,7 @@ from time import monotonic
 from backend.agent.context.budget import fits_context_budget
 from backend.agent.memory.context import AgentContext
 from backend.agent.schemas.messages import AgentChatMessage
+from backend.agent_graph.actions.video_action_planner import requires_video_action
 from backend.agent_graph.runtime.evidence_compaction import compact_transcript_evidence
 from backend.agent_graph.runtime.state import AgentGraphState
 from backend.video_summary.library.usecases.series_synopsis_generation import build_series_catalog_payload
@@ -125,6 +126,12 @@ def build_plan_and_execute_video_actions_node(
     def plan_and_execute_video_actions(state: AgentGraphState) -> AgentGraphState:
         if video_action_planner is None or tool_executor is None:
             return dict(state)
+        if not requires_video_action(str(state["user_message"])):
+            next_state = dict(state)
+            next_state["tool_calls"] = []
+            next_state["tool_results"] = []
+            next_state["action_summary"] = ""
+            return next_state
         context = AgentContext(
             session_id=str(state["session_id"]),
             scope_type="video",

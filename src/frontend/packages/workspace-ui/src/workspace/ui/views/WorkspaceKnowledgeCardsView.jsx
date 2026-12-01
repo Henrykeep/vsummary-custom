@@ -105,6 +105,7 @@ function KnowledgeCardDetails({ card, onOpenCitationReference }) {
   const body = hasSources ? card.details.slice(0, sourceStart) : card.details;
   const sourceContent = hasSources ? card.details.slice(sourceStart + sourceMarker.length) : "";
   const sourceCount = Array.isArray(card.citations) ? card.citations.length : 0;
+  const sourcesMissing = !hasSources && sourceCount === 0;
   return <>
     <WorkspaceMarkdownMessage content={body} citations={card.citations} onOpenCitationReference={onOpenCitationReference} />
     {hasSources ? <div className="workspace-knowledge-sources mt-4 border-t border-line-soft pt-2">
@@ -112,6 +113,9 @@ function KnowledgeCardDetails({ card, onOpenCitationReference }) {
         <span>回看依据{sourceCount ? ` · ${sourceCount} 处` : " · 来源待核验"}</span><span>{sourcesOpen ? "收起" : "查看"}</span>
       </button>
       <div id={sourcesId} hidden={!sourcesOpen} className="mt-2 text-xs"><WorkspaceMarkdownMessage content={sourceContent} citations={card.citations} onOpenCitationReference={onOpenCitationReference} /></div>
+    </div> : sourcesMissing ? <div className="workspace-knowledge-sources mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-soft pt-2 text-xs text-subtle">
+      <span className="font-medium text-warning">来源待核验</span>
+      <span>生成时未记录可回看的原文位置</span>
     </div> : null}
   </>;
 }

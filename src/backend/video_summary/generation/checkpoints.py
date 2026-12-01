@@ -24,6 +24,8 @@ _STAGES = {
     "ai-summary",
     "ai-summary-visual-fragments",
     "transcript-enhance",
+    "knowledge-cards",
+    "practice",
 }
 _JOB_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 _scope: ContextVar[tuple[Path, str] | None] = ContextVar("generation_checkpoints", default=None)
@@ -110,7 +112,7 @@ def load_checkpoint(stage: str, identity: str | Sequence[str]) -> dict | None:
 
 def store_checkpoint(stage: str, identity: str, payload: dict) -> None:
     scope = _scope.get()
-    if scope is None or stage not in _STAGES:
+    if scope is None or stage not in _STAGES or not isinstance(identity, str) or not identity:
         return
     root, job_id = scope
     try:

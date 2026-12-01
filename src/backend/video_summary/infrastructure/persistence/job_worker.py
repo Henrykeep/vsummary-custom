@@ -723,7 +723,7 @@ def _failure_code(error: BaseException) -> str:
     if _has_tls_error(error):
         return "provider_tls_error"
     if _is_permanent_dns_error(error):
-        return "provider_request_rejected"
+        return "provider_dns_error"
     if _http_status(error) is not None or isinstance(error, (requests.exceptions.RequestException, URLError, httpx.TransportError)):
         return "provider_request_rejected"
     if isinstance(error, PermissionError):
@@ -752,6 +752,7 @@ def _public_failure_detail(error: BaseException) -> str:
         "local_resource_missing": "本地文件或执行程序不存在，请检查配置路径后重试。",
         "local_io_error": "本地文件读写失败，请检查磁盘和目录状态后重试。",
         "provider_request_rejected": "服务拒绝了请求，请检查 API Key、访问权限和请求参数。",
+        "provider_dns_error": "模型或外部服务的域名解析失败（DNS），请求未能建立连接，本次结果未发布；请检查服务地址、网络或代理，恢复后再重试。",
         "provider_tls_error": "服务连接的证书或 TLS 配置有误，请检查代理、系统时间和证书配置后重试。",
         "llm_output_invalid": "模型返回的内容格式未通过校验，本次结果未发布；可手动重试或检查模型服务。",
     }

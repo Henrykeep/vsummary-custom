@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
+from dataclasses import dataclass
 import json
 from pathlib import Path
 
@@ -11,6 +13,10 @@ from backend.core.errors import UserVisibleError
 from backend.shared.llm.litellm_gateway import StructuredOutputValidationError, _build_structured_request_modes
 from backend.shared.llm.usage import LlmUsageCategory
 from backend.video_summary.generation.usecases.generate_summary import GenerateCancelledError
+from backend.video_summary.generation.checkpoints import (
+    checkpoint_enabled, checkpoint_identity, implementation_fingerprint, load_checkpoint, store_checkpoint,
+)
+from backend.video_summary.generation.response_cache import load_response_cache, store_response_cache
 from backend.video_summary.infrastructure.config.user_preferences import load_effective_settings
 from backend.video_summary.infrastructure.persistence.execution_context import ContentVersionConflictError, JobLeaseLostError
 from backend.video_summary.infrastructure.video_summary_runtime import build_litellm_completion_gateway
@@ -25,9 +31,10 @@ GENERATION_INSTRUCTIONS = """你是一位严谨的课程教练。基于提供的
 题干和公开的learning_objective必须面向学习者、可直接理解且自包含。明确学习对象、已知条件、任务和必要边界，禁止出现“结合字幕”“依据字幕评价”“根据视频讲解”“字幕提出的思路”等提示阅读来源的元话语；来源仅用于sources、解析和评分依据。若课程本身讲解字幕编辑、时间轴或转写，可把字幕作为技术对象出题，但不能让学习者去评价资料载体。
 每题有learning_objective、reference_answer和rubric；评分点id=point-1等且每题总分严格为10。题干不能直接泄露参考答案。
 选择题options必须有3至6个编号A-F且文本不同的选项，每项含text和explanation，解释选项为什么成立或不成立；correct_option_ids必须完全来自本题选项且不重复。
+选择题的每个正确项都必须有原文的直接支持，每个错误项都必须能被原文明确否定；原文未提及、只能靠常识猜测或只能判断“不一定成立”的说法不能做成选项。不要用原文没有建立的因果关系构造干扰项。
 single_choice恰好一个正确选项；multiple_choice至少两个正确选项且至少一个错误选项，采用全对10分、少选多选错选0分。选项要具有区分度，不得用模糊条件、文字游戏或字幕外知识制造错误项。
 short_answer的options和correct_option_ids均为空列表；可设置课程情景的应用题，题面明确给定的假设可用于应用原文已讲规则，但不得把题面假设谎称课程事实，不得引入解题所需却未讲授的规则或未给定条件。
-每题sources必须引用资料中真实segment_id与其text中逐字连续的quote，不得编造时间或引文。覆盖所选字幕的不同核心知识点，避免重复。
+每题sources必须引用资料中真实segment_id与其text中逐字连续的quote，不得编造时间或引文。quote可跨相邻ASR分段，但最多八段，且segment_id填quote起始的分段。覆盖所选字幕的不同核心知识点，避免重复。
 不要只更改题号重复同一题；优先用不同核心知识点或不同推理任务检验理解，不为凑数引入字幕外的事实。
 每个rubric评分点尽量提供citation_ids，对应本题sources数组从1开始的字符串编号；逐字真实的引文不等于自动支持结论，须核对引文是否支持该评分点。
 acceptable_equivalents可列出有依据的等价表达、替代解法及成立条件；它只是非穷尽示例，不是必须命中的关键词。reference_answer是示范答案，不是唯一正确表述。
@@ -100,21 +107,48 @@ substantive_scenario_change要求新情景、约束关系、决策或推理任�
 grounding独立核验新题用到的规则和边界，必须含assessment、reason、sources和given_assumptions。sources引用完整source中真实segment_id和逐字连续quote；新情景的假设只能逐字摘自题面。只出现相关术语不能视为支持。
 不得因为参考答案或variant解释这么写就认定它成立。任何外部规则、隐藏前提、没有实质变化或偏离薄弱点的题均不能通过。返回结构化数据。"""
 
+REPAIR_GENERATION_INSTRUCTIONS = """上一轮整套题目未通过独立质量复核。请基于完整source重新出题，不要修改或复用失败题目。
+题干必须描述待解决的情景或问题，不能复述正确选项的结论，也不能与任一选项使用相同的完整判断句。每个错误选项都必须能被原文明确否定；原文未提及、含糊或只能推断为“不一定”的说法不能作为选项。
+每个正确项都要有直接、逐字的原文依据；每道题仍须保持独立自足、来源可核验和评分点完整。"""
+
+
+def _discard_unrequested_variant_metadata(payload):
+    """Drop optional variant labels a model may add to an ordinary question."""
+    questions = payload.get("questions") if isinstance(payload, dict) else None
+    if not isinstance(questions, list):
+        return payload
+    cleaned = []
+    for question in questions:
+        if isinstance(question, dict) and question.get("variant") is not None:
+            question = {**question, "variant": None}
+        cleaned.append(question)
+    return {**payload, "questions": cleaned}
+
+
+@dataclass(frozen=True)
+class _PlannedReview:
+    instructions: str
+    payload: dict
+    response_model: type
+    kind: str
+
 
 class ConfiguredPracticeGenerator:
-    def __init__(self, root_dir: Path, usage_recorder=None):
+    def __init__(self, root_dir: Path, usage_recorder=None, response_cache_dir: Path | None = None):
         self.root_dir = root_dir
         self.usage_recorder = usage_recorder
+        self.response_cache_dir = response_cache_dir
 
     def _settings(self):
         return load_effective_settings(self.root_dir / "config" / "settings.toml", self.root_dir)
 
-    async def _complete(self, instructions, payload, response_model, *, settings=None):
+    async def _complete(self, instructions, payload, response_model, *, settings=None, gateway=None):
         settings = self._settings() if settings is None else settings
         messages = _practice_messages(instructions, payload)
         _ensure_practice_request_fits(messages, response_model, settings)
-        gateway = build_litellm_completion_gateway(settings, usage_recorder=self.usage_recorder,
-            usage_category=LlmUsageCategory.GENERATION if self.usage_recorder is not None else None)
+        if gateway is None:
+            gateway = build_litellm_completion_gateway(settings, usage_recorder=self.usage_recorder,
+                usage_category=LlmUsageCategory.GENERATION if self.usage_recorder is not None else None)
 
         def validate_request(structured_messages, response_format):
             if _practice_request_tokens(structured_messages, response_format) > _practice_input_budget(settings):
@@ -127,13 +161,60 @@ class ConfiguredPracticeGenerator:
     async def generate(self, data, *, before_review=None):
         settings = self._settings()
         variant_origin = data["options"].get("variant_origin")
+        cache_identity = self._cache_identity(data, settings)
+        cached = self._cached_payload(cache_identity, data)
+        if cached is not None:
+            return cached
+        for attempt in range(2):
+            try:
+                result = await self._generate_attempt(
+                    data,
+                    settings=settings,
+                    variant_origin=variant_origin,
+                    before_review=before_review,
+                    repair=attempt == 1,
+                )
+                self._remember_payload(cache_identity, result)
+                return result
+            except UserVisibleError as error:
+                if attempt == 0 and error.code in {
+                    "practice_choice_review_rejected",
+                    "practice_grounding_review_rejected",
+                    "practice_variant_review_rejected",
+                } and any(
+                    marker in str(error.__cause__ or "")
+                    for marker in (
+                        "题干不明确",
+                        "公开内容透露答案",
+                        "选项存在无法由完整课程判定",
+                        "评分依据无法核验",
+                    )
+                ):
+                    continue
+                raise
+
+    async def _generate_attempt(
+        self,
+        data,
+        *,
+        settings,
+        variant_origin,
+        before_review,
+        repair,
+        gateway=None,
+    ):
         generation_instructions = GENERATION_INSTRUCTIONS + ("\n" + VARIANT_GENERATION_INSTRUCTIONS if variant_origin else "")
+        if repair:
+            generation_instructions += "\n" + REPAIR_GENERATION_INSTRUCTIONS
         generation_input = {"question_count": data["options"]["question_count"], "difficulty": data["options"]["difficulty"],
              "question_plan": build_question_plan(data["options"]["question_count"], data["options"].get("question_types")),
               "source": data["source"]}
         if variant_origin:
             generation_input["variant_origin"] = variant_origin
-        payload = await self._complete(generation_instructions, generation_input, GeneratedPractice, settings=settings)
+        payload = await self._complete(generation_instructions, generation_input, GeneratedPractice,
+            settings=settings, gateway=gateway)
+        if not variant_origin:
+            payload = _discard_unrequested_variant_metadata(payload)
         try:
             validate_questions(payload, data)
         except (ValidationError, ValueError) as error:
@@ -142,7 +223,7 @@ class ConfiguredPracticeGenerator:
         validate_learner_facing_questions(generated.questions)
         choices = [question for question in generated.questions if question.type != "short_answer"]
         short_answers = [question for question in generated.questions if question.type == "short_answer"]
-        planned_reviews = []
+        planned_reviews = {}
         if choices:
             independent_questions = [question.model_dump(mode="json",
                 exclude={"correct_option_ids", "reference_answer", "rubric", "sources", "variant"}) for question in choices]
@@ -150,52 +231,171 @@ class ConfiguredPracticeGenerator:
                 question["options"] = [{"id": option["id"], "text": option["text"]} for option in question["options"]]
             independent_batches = _practice_question_batches(INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS,
                 {"source": data["source"]}, "questions", independent_questions, IndependentPracticeChoices, settings)
-            planned_reviews.extend((INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS, review_payload,
-                IndependentPracticeChoices, "choice_independent") for review_payload in independent_batches)
+            planned_reviews["choice_independent"] = [
+                _PlannedReview(INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS, review_payload,
+                    IndependentPracticeChoices, "choice_independent")
+                for review_payload in independent_batches
+            ]
             review_questions = [question.model_dump(mode="json", exclude={"correct_option_ids", "rubric", "sources"}) for question in choices]
             review_batches = _practice_question_batches(CHOICE_REVIEW_INSTRUCTIONS, {"source": data["source"]},
                 "questions", review_questions, ReviewedPracticeChoices, settings)
-            planned_reviews.extend((CHOICE_REVIEW_INSTRUCTIONS, review_payload, ReviewedPracticeChoices, "choice") for review_payload in review_batches)
+            planned_reviews["choice"] = [
+                _PlannedReview(CHOICE_REVIEW_INSTRUCTIONS, review_payload, ReviewedPracticeChoices, "choice")
+                for review_payload in review_batches
+            ]
         if short_answers:
             review_questions = [question.model_dump(mode="json") for question in short_answers]
             review_batches = _practice_question_batches(SHORT_ANSWER_REVIEW_INSTRUCTIONS, {"source": data["source"]},
                 "questions", review_questions, ReviewedPracticeShortAnswers, settings)
-            planned_reviews.extend((SHORT_ANSWER_REVIEW_INSTRUCTIONS, review_payload, ReviewedPracticeShortAnswers, "short_answer") for review_payload in review_batches)
+            planned_reviews["short_answer"] = [
+                _PlannedReview(SHORT_ANSWER_REVIEW_INSTRUCTIONS, review_payload, ReviewedPracticeShortAnswers, "short_answer")
+                for review_payload in review_batches
+            ]
         if variant_origin:
             review_questions = [question.model_dump(mode="json") for question in generated.questions]
             review_batches = _practice_question_batches(VARIANT_REVIEW_INSTRUCTIONS,
                 {"source": data["source"], "variant_origin": variant_origin}, "questions", review_questions, ReviewedPracticeVariants, settings)
-            planned_reviews.extend((VARIANT_REVIEW_INSTRUCTIONS, review_payload, ReviewedPracticeVariants, "variant") for review_payload in review_batches)
+            planned_reviews["variant"] = [
+                _PlannedReview(VARIANT_REVIEW_INSTRUCTIONS, review_payload, ReviewedPracticeVariants, "variant")
+                for review_payload in review_batches
+            ]
         questions_by_id = {question.id: question for question in generated.questions}
         independent_choices = {}
-        for instructions, review_payload, response_model, review_kind in planned_reviews:
+
+        async def run_group(review_kind, plans):
+            validated = []
+            for plan in plans:
+                try:
+                    if before_review is not None:
+                        await before_review()
+                    review = await self._complete(
+                        plan.instructions, plan.payload, plan.response_model,
+                        settings=settings, gateway=gateway)
+                except (GenerateCancelledError, JobLeaseLostError, ContentVersionConflictError,
+                        UserVisibleError, ValueError):
+                    raise
+                except Exception as error:
+                    code = {
+                        "choice_independent": "practice_choice_review_failed",
+                        "choice": "practice_choice_review_failed",
+                        "short_answer": "practice_grounding_review_failed",
+                        "variant": "practice_variant_review_failed",
+                    }[review_kind]
+                    raise UserVisibleError(code, "题目独立复核未完成，未保存题目，也不会自动重新生成；请检查模型服务后手动重试。") from error
+                try:
+                    questions = [questions_by_id[question["id"]] for question in plan.payload["questions"]]
+                    if review_kind == "choice_independent":
+                        validated.append(validate_independent_choice_review(review, questions, data["source"]))
+                    elif review_kind == "choice":
+                        independent_payload = {"questions": [independent_choices[question.id] for question in questions]}
+                        validate_choice_review(review, questions, data["source"], independent_payload=independent_payload)
+                    elif review_kind == "variant":
+                        validate_variant_review(review, questions, data["source"], variant_origin)
+                    else:
+                        validate_short_answer_review(review, questions, data["source"])
+                except (ValidationError, ValueError) as error:
+                    code = {
+                        "choice_independent": "practice_choice_review_rejected",
+                        "choice": "practice_choice_review_rejected",
+                        "short_answer": "practice_grounding_review_rejected",
+                        "variant": "practice_variant_review_rejected",
+                    }[review_kind]
+                    raise UserVisibleError(code, "题干条件、参考答案或评分依据未通过独立复核，未保存不可靠题目；请调整范围后重新出题。") from error
+            return review_kind, validated
+
+        async def run_stage(kinds):
+            tasks = [asyncio.create_task(run_group(kind, planned_reviews[kind]))
+                for kind in kinds if planned_reviews.get(kind)]
+            if not tasks:
+                return {}
             try:
-                if before_review is not None:
-                    await before_review()
-                review = await self._complete(instructions, review_payload, response_model, settings=settings)
-            except (GenerateCancelledError, JobLeaseLostError, ContentVersionConflictError, UserVisibleError, ValueError):
+                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            except asyncio.CancelledError:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
                 raise
-            except Exception as error:
-                code = {"choice_independent": "practice_choice_review_failed", "choice": "practice_choice_review_failed", "short_answer": "practice_grounding_review_failed",
-                    "variant": "practice_variant_review_failed"}[review_kind]
-                raise UserVisibleError(code, "题目独立复核未完成，未保存题目，也不会自动重新生成；请检查模型服务后手动重试。") from error
-            try:
-                questions = [questions_by_id[question["id"]] for question in review_payload["questions"]]
-                if review_kind == "choice_independent":
-                    independent = validate_independent_choice_review(review, questions, data["source"])
-                    independent_choices.update({question.question_id: question.model_dump(mode="json") for question in independent.questions})
-                elif review_kind == "choice":
-                    independent_payload = {"questions": [independent_choices[question.id] for question in questions]}
-                    validate_choice_review(review, questions, data["source"], independent_payload=independent_payload)
-                elif review_kind == "variant":
-                    validate_variant_review(review, questions, data["source"], variant_origin)
-                else:
-                    validate_short_answer_review(review, questions, data["source"])
-            except (ValidationError, ValueError) as error:
-                code = {"choice_independent": "practice_choice_review_rejected", "choice": "practice_choice_review_rejected", "short_answer": "practice_grounding_review_rejected",
-                    "variant": "practice_variant_review_rejected"}[review_kind]
-                raise UserVisibleError(code, "题干条件、参考答案或评分依据未通过独立复核，未保存不可靠题目；请调整范围后重新出题。") from error
+            failure = None
+            for task in done:
+                if task.cancelled():
+                    failure = asyncio.CancelledError()
+                    break
+                error = task.exception()
+                if error is not None:
+                    failure = error
+                    break
+            if failure is not None:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise failure
+            return {kind: value for kind, value in (task.result() for task in tasks)}
+
+        stage_one = await run_stage(("choice_independent", "short_answer", "variant"))
+        for independent in stage_one.get("choice_independent", []):
+            independent_choices.update({
+                question.question_id: question.model_dump(mode="json") for question in independent.questions
+            })
+        await run_stage(("choice",))
         return payload
+
+    def _cache_identity(self, data, settings):
+        try:
+            options = data["options"]
+            return checkpoint_identity({
+                "version": 1,
+                "model": {
+                    "provider": settings.openai.provider,
+                    "base_url": settings.openai.base_url.rstrip("/"),
+                    "model": settings.openai.model,
+                    "reasoning_effort": settings.agent_context.reasoning_effort or "",
+                },
+                "source_version": data.get("source_version"),
+                "source": data["source"],
+                "question_count": options["question_count"],
+                "difficulty": options["difficulty"],
+                "question_types": options.get("question_types"),
+                "variant_origin": options.get("variant_origin"),
+                "implementation": implementation_fingerprint(tuple(str(path) for path in (
+                    Path(__file__),
+                    Path(__file__).parents[2] / "practice/contracts.py",
+                    Path(__file__).parents[2] / "practice/service.py",
+                    Path(__file__).parents[2] / "practice/question_quality.py",
+                    Path(__file__).parents[3] / "shared/llm/litellm_gateway.py",
+                ))),
+            })
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _valid_payload(payload, data):
+        if not isinstance(payload, dict):
+            return False
+        try:
+            validate_questions(payload, data)
+            generated = GeneratedPractice.model_validate(payload)
+            validate_learner_facing_questions(generated.questions)
+        except (ValidationError, ValueError, TypeError):
+            return False
+        return True
+
+    def _cached_payload(self, identity, data):
+        if not identity:
+            return None
+        if checkpoint_enabled():
+            stored = load_checkpoint("practice", identity)
+            if isinstance(stored, dict) and stored.get("version") == 1 \
+                    and self._valid_payload(stored.get("payload"), data):
+                return stored["payload"]
+        cached = load_response_cache(self.response_cache_dir, "practice", identity)
+        candidate = cached.get("practice") if isinstance(cached, dict) else None
+        return candidate if self._valid_payload(candidate, data) else None
+
+    def _remember_payload(self, identity, payload):
+        if not identity:
+            return
+        store_checkpoint("practice", identity, {"version": 1, "payload": payload})
+        store_response_cache(self.response_cache_dir, "practice", identity, {"practice": payload})
 
     async def grade(self, data, *, before_grade=None):
         answers = {answer["question_id"]: answer["answer"] for answer in data["answers"] if answer["answer"].strip()}

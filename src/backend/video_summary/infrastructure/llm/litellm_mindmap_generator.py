@@ -15,6 +15,7 @@ from backend.agent.context.budget import estimate_tokens
 from backend.core.errors import UserVisibleError
 from backend.shared.llm import LiteLLMCompletionGateway, build_multimodal_user_content
 from backend.video_summary.generation.ports import MindmapGenerator
+from backend.video_summary.generation.artifact_generation_progress import report_artifact_generation_progress
 from backend.video_summary.infrastructure.llm.prompts import MINDMAP_PROMPT_TEMPLATE
 from backend.video_summary.generation import FlatMindmapPayload, MindmapNodePayload
 from backend.video_summary.infrastructure.visual_frame_pool import prepare_model_input_image
@@ -96,7 +97,7 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
         frames = list(visual_frame_paths or [])
         input_limit = self._input_limit()
         if self._request_tokens(prompt, frames) <= input_limit and len(frames) <= _MAX_IMAGES_PER_REQUEST:
-            return await self._generate_part(prompt, frames, duration_seconds)
+            return await self._generate_part(prompt, frames, duration_seconds, progress_label="课程材料")
 
         source = (
             "完整概况 JSON：\n" + json.dumps(summary_data, ensure_ascii=False, indent=2)
@@ -112,7 +113,8 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
         branches = []
         for index, part in enumerate(parts, start=1):
             part_prompt = self._part_prompt(title, duration_seconds, part, part_depth, index)
-            branches.append(await self._generate_part(part_prompt, [], duration_seconds))
+            branches.append(await self._generate_part(part_prompt, [], duration_seconds,
+                progress_label=f"文字材料 {index}/{len(parts)}"))
         if frames:
             image_prompt = self._part_prompt(
                 title, duration_seconds,
@@ -126,7 +128,10 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
             if images_per_request < 1:
                 raise UserVisibleError("mindmap_context_too_small", "模型窗口不足以容纳导图图片输入，请增大窗口或改用文字视觉证据。")
             for offset in range(0, len(frames), images_per_request):
-                branches.append(await self._generate_part(image_prompt, frames[offset:offset + images_per_request], duration_seconds))
+                batch = offset // images_per_request + 1
+                batches = math.ceil(len(frames) / images_per_request)
+                branches.append(await self._generate_part(image_prompt, frames[offset:offset + images_per_request], duration_seconds,
+                    progress_label=f"画面材料 {batch}/{batches}"))
         return _merge_complete_maps(title, duration_seconds, branches)
 
     def _input_limit(self) -> int:
@@ -149,23 +154,36 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
             prompt += "本部分只输出一个根节点，无子节点；在 summary 中完整保留要点、条件与步骤，不限制正文长度。\n"
         return prompt
 
-    async def _generate_part(self, prompt: str, frames: list[Path], duration: float) -> dict[str, object]:
+    async def _generate_part(self, prompt: str, frames: list[Path], duration: float, *, progress_label: str = "课程材料") -> dict[str, object]:
         if self._request_tokens(prompt, frames) > self._input_limit():
             raise UserVisibleError("mindmap_context_too_small", "导图输入超过模型窗口，请检查窗口设置；未截断课程材料。")
         response_model = FlatMindmapPayload if self._output_encoding == "flat" else MindmapNodePayload
         prepared_frames = self._prepare_model_images(frames)
         message_content = build_multimodal_user_content(text=prompt, image_paths=prepared_frames) if prepared_frames else prompt
+        report_artifact_generation_progress("generate", f"正在整理{progress_label}，等待模型响应。")
+
+        def report_phase(phase: str) -> None:
+            if phase == "first_reasoning":
+                report_artifact_generation_progress("generate", f"模型正在梳理{progress_label}的知识关系。")
+            elif phase == "first_content":
+                report_artifact_generation_progress("generate", f"正在接收{progress_label}的导图节点，完整校验后保存。")
+
         payload = await self._gateway.acomplete_structured(
             [{"role": "user", "content": message_content}],
             response_model=response_model,
             retries=3,
-            timeout=_REQUEST_TIMEOUT_SECONDS,
+            stream=True,
+            timeout=600,
+            first_chunk_timeout=180,
+            first_content_timeout=360,
+            stream_phase_callback=report_phase,
         )
         if isinstance(payload, FlatMindmapPayload):
             result = payload.to_tree().model_dump()
         else:
             result = payload.model_dump()
         _validate_map_times(result, duration)
+        report_artifact_generation_progress("generate", f"{progress_label}的导图节点已接收并校验。")
         return result
 
     @staticmethod

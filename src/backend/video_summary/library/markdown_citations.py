@@ -286,6 +286,24 @@ def strip_markdown_image_links(markdown: str) -> str:
     return "".join(pieces)
 
 
+def follows_index_expression(text: str, position: int) -> bool:
+    """Trace adjacent index groups to their identifier/call, not prose [1][2]."""
+    cursor = position
+    while cursor and text[cursor - 1] == "]":
+        depth = 1
+        cursor -= 1
+        while cursor and depth:
+            cursor -= 1
+            if text[cursor] == "]":
+                depth += 1
+            elif text[cursor] == "[":
+                depth -= 1
+        if depth:
+            return False
+    preceding = text[cursor - 1] if cursor else ""
+    return bool(preceding and (preceding == ")" or preceding.isascii() and (preceding.isalnum() or preceding == "_")))
+
+
 def numeric_citation_markers(markdown: str, declared_ids: set[int] | None = None) -> list[NumericCitationMarker]:
     """Return ordinary-text references only; ambiguous indexing remains literal."""
     protected = markdown_protected_spans(markdown)
@@ -301,7 +319,7 @@ def numeric_citation_markers(markdown: str, declared_ids: set[int] | None = None
             continue
         preceding = markdown[start - 1] if start else ""
         following = markdown[end] if end < len(markdown) else ""
-        if preceding and (preceding in "[)!" or preceding.isascii() and (preceding.isalnum() or preceding == "_")):
+        if follows_index_expression(markdown, start) or preceding in ("[", "!"):
             continue
         if following and (following in "]" or following.isascii() and (following.isalnum() or following == "_")):
             continue

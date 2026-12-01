@@ -9,6 +9,7 @@ video scope 应该执行哪些工具调用；规划结果会被 `ActionDispatche
 from __future__ import annotations
 
 import json
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
@@ -81,6 +82,20 @@ VIDEO_ACTION_TOOL_MODELS = {
 }
 ALLOWED_VIDEO_ACTIONS = frozenset(VIDEO_ACTION_TOOL_MODELS)
 _TOOL_CALL_ADAPTER = TypeAdapter(ToolCall)
+_VIDEO_ACTION_INTENT = re.compile(
+    r"(?:打开|跳转|跳到|定位到|回到|返回上一页|播放|暂停|继续播放|停止播放|拖到|"
+    r"记一下|记下来|记到|记入|记录到|写入|保存|整理|添加|加入)"
+)
+
+
+def requires_video_action(user_message: str) -> bool:
+    """Return whether a message explicitly asks to change video workspace state.
+
+    Information-only questions are answered from the already assembled
+    evidence.  A planner round for those questions adds latency without
+    changing the answer, so only explicit action wording pays that cost.
+    """
+    return bool(_VIDEO_ACTION_INTENT.search(user_message))
 
 
 class VideoActionPlanner:

@@ -62,4 +62,10 @@ describe("knowledge cards teach with readable complete content", () => {
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ seconds: 12.5 }));
     expect(buildCardMarkdown({ ...card, details })).toContain(details);
   });
+
+  it("marks legacy cards without recorded sources instead of presenting them as verified", () => {
+    render(<WorkspaceKnowledgeCardsView tools={tools} knowledgeCards={{ cards: [{ ...card, citations: [] }] }} />);
+    expect(screen.getByText("来源待核验")).toBeVisible();
+    expect(screen.getByText("生成时未记录可回看的原文位置")).toBeVisible();
+  });
 });

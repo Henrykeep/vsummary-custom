@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from backend.video_summary.generation.artifact_generation_progress import bind_artifact_generation_progress
 
 from backend.video_summary.generation.ports import (
     GenerationArtifactStore,
@@ -57,12 +58,17 @@ class GenerateSeriesMindmap:
         """
         if progress_reporter is not None:
             progress_reporter.update("generate", None, "正在生成系列思维导图")
-        mindmap = await self._generator.generate(
-            series_title=series_title,
-            catalog=catalog,
-            video_summaries=video_summaries,
-            max_depth=max_depth,
-        )
+        def report(stage: str, detail: str, progress: float | None) -> None:
+            if progress_reporter is not None:
+                progress_reporter.update(stage, progress, detail)
+
+        with bind_artifact_generation_progress(report):
+            mindmap = await self._generator.generate(
+                series_title=series_title,
+                catalog=catalog,
+                video_summaries=video_summaries,
+                max_depth=max_depth,
+            )
         if progress_reporter is not None:
             progress_reporter.update("generate", 100.0, "系列思维导图生成完成")
             progress_reporter.update("save", None, "正在保存系列思维导图")

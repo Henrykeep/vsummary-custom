@@ -46,6 +46,14 @@ class MarkdownCitationRewriteTests(unittest.TestCase):
         protected = r'\[7] \[7\] arr[7] A[7] value_1[7] [7]bytes ![7] [[7]] <code>arr[7]</code> <!-- [7] --> <a data-index="[7]">链接[7]</a>'
         self.assertEqual(rewrite_numeric_citations(protected + "正文[7]。", {7: 1}), protected + "正文[1]。")
 
+    def test_preserves_multidimensional_indices_but_rewrites_adjacent_prose_citations(self):
+        code = "matrix[0][1]、arr[0][1][2]、std::array[0][12]、factory()[0][2]、matrix[i + size[0]][12]"
+        source = code + "。正文[1][2]，再引用[12]。"
+        markers = numeric_citation_markers(source)
+        self.assertEqual([marker.citation_id for marker in markers], [1, 2, 12])
+        self.assertEqual(rewrite_numeric_citations(source, {1: 7, 2: None, 12: 8}), code + "。正文[7]，再引用[8]。")
+        self.assertEqual(numeric_citation_markers(code), [])
+
     def test_preserves_all_non_marker_characters_and_offsets(self):
         source = "🙂标题\r\n中文[17]。\n\n- 条件[18]\n\t代码[17]\n"
         markers = numeric_citation_markers(source)

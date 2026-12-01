@@ -52,6 +52,17 @@ class AiSummaryMarkdownExportTests(unittest.TestCase):
         self.assertEqual(text.count("> 首句"), 1)
         self.assertIn("/preview#t=0,3>", text)
 
+    def test_plain_multidimensional_indices_do_not_require_sources_or_turn_into_source_links(self):
+        code = "matrix[0][1]、arr[0][1][2]、std::array[0][12]、factory()[0][2]"
+        body = code + "。正文 [1][2]。"
+        text = render_ai_summary_markdown(lecture(body, [source("1"), source("2")]), base_url="http://localhost/")
+        self.assertIn(code + "。正文 [1][vsummary-citation-1][2][vsummary-citation-2]。", text)
+        self.assertEqual(text.count("[1][vsummary-citation-1]"), 1)
+        self.assertEqual(text.count("[2][vsummary-citation-2]"), 1)
+        without_references = render_ai_summary_markdown(lecture(code, []), base_url="http://localhost/")
+        self.assertIn(code, without_references)
+        self.assertNotIn("## 来源与回看", without_references)
+
     def test_preserves_fenced_inline_indented_code_math_html_links_and_escaped_literals_exactly(self):
         protected = (
             "````md\r\n# not a title\r\n```c\r\narray[1]; [[IMG:12.5]]\r\n```\r\n````\r\n\r\n"

@@ -19,6 +19,8 @@ from backend.video_summary.infrastructure.config.user_preferences import load_ef
 from backend.core.metering import ResourceBudget
 from backend.core.chat_queue import SqlChatQueue
 from backend.video_summary.generation.errors import MediaSourceUnavailableError
+from backend.video_summary.generation.artifact_generation_progress import bind_artifact_generation_progress
+from backend.video_summary.generation.checkpoints import bind_generation_checkpoints, clear_generation_checkpoints
 from backend.api.adapters.agent_runtime_provider import LazyAgentRuntimeProvider
 from backend.api.adapters.linked_video_downloader import ProviderLinkedVideoDownloader
 from backend.api.adapters.legacy_generation_progress import LegacyGenerationProgressAdapter
@@ -375,6 +377,7 @@ def build_workspace_services(
     resolved_knowledge_card_generator = knowledge_card_generator or ConfiguredKnowledgeCardGenerator(
         root_dir,
         usage_recorder=usage_store,
+        response_cache_dir=workspace.cache_root,
     )
     resolved_note_generator = ConfiguredNoteGenerator(root_dir, usage_recorder=usage_store)
     agent_runtime = LazyAgentRuntimeProvider(
@@ -404,16 +407,22 @@ def build_workspace_services(
     )
 
     async def run_video_knowledge_cards_job(claim, reporter) -> None:
-        cards = await GenerateVideoKnowledgeCards(
-            workspace,
-            resolved_knowledge_card_generator,
-            index_refresher,
-            visual_settings_policy=cards_visual_settings,
-            frame_pool_builder=build_or_load_visual_frame_pool,
-            saved_visual_paths=workspace.get_saved_visual_paths,
-        ).arun(str(claim.request_payload["series_id"]), claim.resource_id)
+        with bind_generation_checkpoints(workspace.cache_root, claim.id), bind_artifact_generation_progress(
+            lambda stage, detail, progress: reporter.update(stage, progress, detail),
+        ):
+            reporter.update("knowledge_cards_prepare", None, "正在准备完整原文和知识卡片画面。")
+            cards = await GenerateVideoKnowledgeCards(
+                workspace,
+                resolved_knowledge_card_generator,
+                index_refresher,
+                visual_settings_policy=cards_visual_settings,
+                frame_pool_builder=build_or_load_visual_frame_pool,
+                saved_visual_paths=workspace.get_saved_visual_paths,
+            ).arun(str(claim.request_payload["series_id"]), claim.resource_id)
         if cards is None:
             raise LookupError("Summary does not exist; cannot generate knowledge cards.")
+        reporter.update("knowledge_cards_completed", 100.0, "知识卡片已完整保存。")
+        clear_generation_checkpoints(workspace.cache_root, claim.id)
 
     async def run_video_ai_summary_job(claim, reporter) -> None:
         template = claim.request_payload.get("template", "general")
@@ -699,7 +708,8 @@ def build_workspace_services(
     practice_repository = SqlPracticeRepository(workspace.session_factory, workspace_id=workspace.workspace_id, job_repository=job_repository)
     practice_service = PracticeService(
         practice_repository,
-        ConfiguredPracticeGenerator(root_dir, usage_recorder=usage_store),
+        ConfiguredPracticeGenerator(root_dir, usage_recorder=usage_store,
+            response_cache_dir=workspace.cache_root),
     )
     review_service = ReviewService(SqlReviewRepository(workspace.session_factory,
         workspace_id=workspace.workspace_id, practice_repository=practice_repository))
@@ -713,7 +723,12 @@ def build_workspace_services(
         workspace_id=workspace.workspace_id))
     reader_preference_service = ReaderPreferenceService(SqlReaderPreferenceRepository(workspace.session_factory,
         workspace_id=workspace.workspace_id))
-    operation_handlers["generate_video_practice"] = practice_service.generate
+    async def run_video_practice_job(claim, reporter) -> None:
+        with bind_generation_checkpoints(workspace.cache_root, claim.id):
+            await practice_service.generate(claim, reporter)
+        clear_generation_checkpoints(workspace.cache_root, claim.id)
+
+    operation_handlers["generate_video_practice"] = run_video_practice_job
     operation_handlers["grade_video_practice"] = practice_service.grade
     workspace_services = WorkspaceServices(
         workspace_id=workspace.workspace_id,

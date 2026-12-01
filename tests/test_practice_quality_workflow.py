@@ -364,7 +364,12 @@ class PracticeIndependentWorkflowTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(case=case_id):
                 self.assertFalse(observed["production_accepted"])
                 self.assertEqual(observed["rejection"]["code"], "practice_choice_review_rejected")
-                self.assertEqual([call["stage"] for call in observed["calls"]], ["generate", "choice_independent"])
+                self.assertNotIn("choice_review", [call["stage"] for call in observed["calls"]])
+                self.assertEqual([call["stage"] for call in observed["calls"][-2:]],
+                    ["generate", "choice_independent"])
+                expected_generation_calls = 2 if case_id == "ros-ambiguous-choice-review" else 1
+                self.assertEqual([call["stage"] for call in observed["calls"]].count("generate"),
+                    expected_generation_calls)
 
     async def test_multiple_choice_preserves_both_equivalent_correct_options(self):
         case = deepcopy(self.cases["python-two-semantic-correct-options"])

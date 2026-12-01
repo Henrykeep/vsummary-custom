@@ -13,6 +13,7 @@ from backend.shared.llm import LiteLLMCompletionGateway
 from backend.video_summary.generation.ports import SeriesMindmapGenerator
 from backend.video_summary.generation.prompts import SERIES_MINDMAP_PROMPT_TEMPLATE
 from backend.video_summary.generation import FlatMindmapPayload, MindmapNodePayload
+from backend.video_summary.generation.artifact_generation_progress import report_artifact_generation_progress
 
 
 MindmapOutputEncoding = Literal["tree", "flat"]
@@ -79,11 +80,23 @@ class LiteLLMSeriesMindmapGenerator(SeriesMindmapGenerator):
             max_depth=max_depth,
         )
         response_model = FlatMindmapPayload if self._output_encoding == "flat" else MindmapNodePayload
+        report_artifact_generation_progress("generate", "正在整理系列知识关系，等待模型响应。")
+
+        def report_phase(phase: str) -> None:
+            if phase == "first_reasoning":
+                report_artifact_generation_progress("generate", "模型正在梳理跨课节的知识关系。")
+            elif phase == "first_content":
+                report_artifact_generation_progress("generate", "正在接收系列导图节点，完整校验后保存。")
+
         payload = await self._gateway.acomplete_structured(
             [{"role": "user", "content": prompt}],
             response_model=response_model,
             retries=3,
-            timeout=300,
+            stream=True,
+            timeout=600,
+            first_chunk_timeout=180,
+            first_content_timeout=360,
+            stream_phase_callback=report_phase,
         )
         if isinstance(payload, FlatMindmapPayload):
             return payload.to_tree().model_dump()

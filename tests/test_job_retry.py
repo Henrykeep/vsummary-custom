@@ -178,7 +178,32 @@ class JobRetryClassificationTests(unittest.TestCase):
             with self.subTest(error=type(error).__name__, text=str(error)):
                 wrapped = _wrapped(error)
                 self.assertIsNone(_retry_delay_seconds(wrapped))
-                self.assertEqual(_failure_code(wrapped), "provider_request_rejected")
+                self.assertEqual(_failure_code(wrapped), "provider_dns_error")
+                self.assertIn("域名解析失败（DNS）", _public_failure_detail(wrapped))
+                self.assertNotIn("API Key", _public_failure_detail(wrapped))
+
+    def test_provider_500_wrapping_dns_failure_reports_connection_not_credentials(self):
+        # Match the observed SDK chain: provider 500 -> HTTP client connection
+        # error -> resolver failure. The outer status is not an HTTP rejection.
+        resolver = socket.gaierror(11001, "getaddrinfo failed private-host")
+        client = httpx.ConnectError("private-provider-url")
+        client.__cause__ = resolver
+        provider = RuntimeError("OpenAIException - Connection error. private-token")
+        provider.status_code = 500
+        provider.__cause__ = client
+        for error in (provider, _wrapped(provider)):
+            with self.subTest(wrapped=error is not provider):
+                self.assertEqual(_failure_code(error), "provider_dns_error")
+                self.assertIsNone(_retry_delay_seconds(error))
+                detail = _public_failure_detail(error)
+                self.assertIn("DNS", detail)
+                self.assertNotIn("API Key", detail)
+                self.assertNotIn("private-", detail)
+
+        temporary = socket.gaierror(socket.EAI_AGAIN, "temporary failure in name resolution")
+        client.__cause__ = temporary
+        self.assertEqual(_failure_code(provider), "provider_unavailable")
+        self.assertEqual(_retry_delay_seconds(provider), 15)
 
     def test_timeout_with_technical_cancelled_cause_is_provider_retry_not_user_cancel(self):
         timeout = TimeoutError("model stream timed out")

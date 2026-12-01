@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from backend.video_summary.generation.artifact_generation_progress import bind_artifact_generation_progress
 
 from backend.video_summary.generation.ports import (
     GenerationArtifactStore,
@@ -68,7 +69,12 @@ class GenerateMindmap:
             arguments["visual_evidence_text"] = visual_evidence_text
         if visual_frame_paths:
             arguments["visual_frame_paths"] = visual_frame_paths
-        mindmap = await self._generator.generate(**arguments)
+        def report(stage: str, detail: str, progress: float | None) -> None:
+            if progress_reporter is not None:
+                progress_reporter.update(stage, progress, detail)
+
+        with bind_artifact_generation_progress(report):
+            mindmap = await self._generator.generate(**arguments)
         if generation_warnings:
             mindmap = {**mindmap, "generation_warnings": list(generation_warnings)}
         if progress_reporter is not None:

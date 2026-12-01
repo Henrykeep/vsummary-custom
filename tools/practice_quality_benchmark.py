@@ -697,7 +697,7 @@ async def replay_production_workflow(case, source, independent_reviews, *, respo
         data = {"source": source, "source_version": source["source_version"], "stale": False, "questions": [],
             "options": {"question_count": 3, "difficulty": "intermediate", "question_types": [question.type]}}
         async def complete(instructions, payload, response_model, **options):
-            if instructions == generator.GENERATION_INSTRUCTIONS:
+            if instructions.startswith(generator.GENERATION_INSTRUCTIONS):
                 returned = deepcopy(generated)
             else:
                 reviewed_response = independent_reviews["choices"][case["case_id"]] if instructions == generator.INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS else initial_response
@@ -707,7 +707,8 @@ async def replay_production_workflow(case, source, independent_reviews, *, respo
                     review["question_id"] = reviewed_question["id"]
                     reviews.append(review)
                 returned = {"questions": reviews}
-            calls.append({"stage": stages[instructions], "payload": deepcopy(payload), "response": deepcopy(returned)})
+            stage = "generate" if instructions.startswith(generator.GENERATION_INSTRUCTIONS) else stages[instructions]
+            calls.append({"stage": stage, "payload": deepcopy(payload), "response": deepcopy(returned)})
             return returned
     configured._complete = complete
     repository.execution_data.return_value = data

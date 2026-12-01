@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from backend.core.errors import UserVisibleError
+from backend.video_summary.generation.artifact_generation_progress import report_artifact_generation_progress
 from backend.video_summary.library.models import VideoKnowledgeCardsDTO
 from backend.video_summary.library.ports import KnowledgeCardGenerator, VideoKnowledgeCardStore, VisualFramePoolBuilder, WorkspaceIndexRefresher
 
@@ -123,6 +124,7 @@ class GenerateVideoKnowledgeCards:
         if visual_evidence_text:
             arguments["visual_evidence_text"] = visual_evidence_text
         cards = yield arguments
+        report_artifact_generation_progress("knowledge_cards_save", "全部知识卡片已通过校验，正在保存。")
         self._workspace.save_video_knowledge_cards(
             series_id,
             video_id,

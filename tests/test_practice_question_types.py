@@ -18,6 +18,8 @@ from backend.video_summary.infrastructure.llm.practice_generator import (
     GENERATION_INSTRUCTIONS,
     INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS,
     INDEPENDENT_GRADING_INSTRUCTIONS,
+    SHORT_ANSWER_REVIEW_INSTRUCTIONS,
+    VARIANT_REVIEW_INSTRUCTIONS,
     _practice_complete_request_tokens,
     _practice_messages,
     validate_choice_review,
@@ -112,6 +114,26 @@ def _short_review_payload(generated):
         for question in generated["questions"] if question["type"] == "short_answer"]}
 
 
+def _practice_router(generated, *, blind=None, blind_error=None, choice=None, choice_error=None,
+                     short=None, short_error=None, variant=None, variant_error=None):
+    def route(instructions, payload, response_model, **kwargs):
+        if instructions.startswith(GENERATION_INSTRUCTIONS):
+            return generated
+        value, error = {
+            INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS: (blind, blind_error),
+            CHOICE_REVIEW_INSTRUCTIONS: (choice, choice_error),
+            SHORT_ANSWER_REVIEW_INSTRUCTIONS: (short, short_error),
+            VARIANT_REVIEW_INSTRUCTIONS: (variant, variant_error),
+        }.get(instructions, (None, None))
+        if error is not None:
+            raise error
+        if value is None:
+            raise AssertionError(f"unexpected practice request: {instructions[:40]}")
+        return value(payload) if callable(value) else value
+
+    return route
+
+
 class PracticeQuestionTypeContractTests(unittest.TestCase):
     def test_legacy_default_and_none_remain_short_answer(self):
         for extra in ({}, {"question_types": None}):
@@ -204,6 +226,19 @@ class PracticeQuestionTypeContractTests(unittest.TestCase):
                 payload["questions"][0]["rubric"][0]["citation_ids"] = ["2"]
             with self.subTest(name=name), self.assertRaises(ValueError):
                 validate_questions(payload, data)
+
+    def test_source_quote_can_span_adjacent_asr_segments(self):
+        data = _source_data(QUESTION_TYPES)
+        first, second = data["source"]["segments"][:2]
+        payload = _generation_payload(data)
+        payload["questions"][0]["sources"][0] = {
+            "segment_id": first["id"],
+            "quote": first["text"][-8:] + "，" + second["text"][:8],
+        }
+        _, questions = validate_questions(payload, data)
+        citation = questions[0]["citations"][0]["slots"][0]
+        self.assertEqual(citation["start_seconds"], first["start_seconds"])
+        self.assertEqual(citation["end_seconds"], second["end_seconds"])
 
 
 class PracticeAnswerNormalizationTests(unittest.TestCase):
@@ -411,11 +446,20 @@ class PracticeMixedServiceTests(unittest.IsolatedAsyncioTestCase):
                 review["questions"][0]["option_reviews"][0]["sources"][0]["quote"] = "虚构的原文"
             else:
                 review = TimeoutError("review unavailable")
-            generator._complete = AsyncMock(side_effect=[payload, _blind_review_payload(payload), review])
+            if failure_kind == "timeout":
+                router = _practice_router(payload, blind_error=review,
+                    short=_short_review_payload(payload))
+                expected_calls = 3
+            else:
+                router = _practice_router(payload, blind=_blind_review_payload(payload),
+                    short=_short_review_payload(payload), choice=review)
+                expected_calls = 4
+            generator._complete = AsyncMock(side_effect=router)
             with self.subTest(failure_kind=failure_kind), self.assertRaises(UserVisibleError) as raised:
                 await self.service.generate(object(), self.reporter)
             self.assertIsNone(_retry_delay_seconds(raised.exception))
-            self.assertEqual(generator._complete.await_count, 3)
+            self.assertLessEqual(generator._complete.await_count, expected_calls)
+            self.assertGreaterEqual(generator._complete.await_count, 2)
         self.repository.save_questions.assert_not_called()
 
     async def test_real_generator_checks_new_staleness_before_paying_for_review(self):
@@ -423,7 +467,8 @@ class PracticeMixedServiceTests(unittest.IsolatedAsyncioTestCase):
         generator = ConfiguredPracticeGenerator(Path("D:/event/vsummary"))
         generator._complete = AsyncMock(return_value=_generation_payload(source_data))
         self.service.generator = generator
-        self.repository.execution_data.side_effect = [source_data, {**source_data, "stale": True}]
+        self.repository.execution_data.side_effect = [source_data, {**source_data, "stale": True},
+            {**source_data, "stale": True}]
         with self.assertRaises(ContentVersionConflictError):
             await self.service.generate(object(), self.reporter)
         generator._complete.assert_awaited_once()
@@ -435,7 +480,9 @@ class PracticeMixedServiceTests(unittest.IsolatedAsyncioTestCase):
         generator = ConfiguredPracticeGenerator(Path("D:/event/vsummary"))
         generator._complete = AsyncMock(return_value=_generation_payload(source_data))
         self.service.generator = generator
-        self.reporter.raise_if_cancelled.side_effect = [None, GenerateCancelledError("cancelled before review")]
+        self.reporter.raise_if_cancelled.side_effect = [None, GenerateCancelledError("cancelled before review"),
+            GenerateCancelledError("cancelled before review"), GenerateCancelledError("cancelled before review"),
+            GenerateCancelledError("cancelled before review")]
         with self.assertRaises(GenerateCancelledError):
             await self.service.generate(object(), self.reporter)
         generator._complete.assert_awaited_once()
@@ -498,13 +545,19 @@ class PracticeMixedGeneratorTests(unittest.IsolatedAsyncioTestCase):
         self.payload = _generation_payload(self.data)
 
     async def test_generation_uses_explicit_plan_then_source_complete_choice_and_short_reviews(self):
-        self.generator._complete = AsyncMock(side_effect=[self.payload, _blind_review_payload(self.payload), _review_payload(self.payload), _short_review_payload(self.payload)])
+        self.generator._complete = AsyncMock(side_effect=_practice_router(
+            self.payload, blind=_blind_review_payload(self.payload),
+            choice=_review_payload(self.payload), short=_short_review_payload(self.payload)))
         before_review = AsyncMock()
         result = await self.generator.generate(self.data, before_review=before_review)
         self.assertEqual(result, self.payload)
         self.assertEqual(self.generator._complete.await_count, 4)
         self.assertEqual(before_review.await_count, 3)
-        generation_call, blind_call, review_call, short_review_call = self.generator._complete.call_args_list
+        calls = self.generator._complete.call_args_list
+        generation_call = next(call for call in calls if call.args[0].startswith(GENERATION_INSTRUCTIONS))
+        blind_call = next(call for call in calls if call.args[0] == INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS)
+        review_call = next(call for call in calls if call.args[0] == CHOICE_REVIEW_INSTRUCTIONS)
+        short_review_call = next(call for call in calls if call.args[0] == SHORT_ANSWER_REVIEW_INSTRUCTIONS)
         self.assertEqual(blind_call.args[0], INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS)
         self.assertEqual(blind_call.args[1]["source"], self.data["source"])
         for question in blind_call.args[1]["questions"]:
@@ -536,6 +589,23 @@ class PracticeMixedGeneratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.generator._complete.await_count, 2)
         before_review.assert_awaited_once()
 
+    async def test_ordinary_generation_discards_spurious_variant_labels(self):
+        payload = deepcopy(self.payload)
+        payload["questions"][1]["variant"] = {
+            "focus_ids": ["segment-1"],
+            "scenario": "模型自行添加的普通题目情景",
+            "reasoning_task": "模型自行添加的普通题目任务",
+            "scenario_changes": ["模型自行添加"],
+        }
+        self.generator._complete = AsyncMock(side_effect=_practice_router(
+            payload, blind=_blind_review_payload(payload),
+            choice=_review_payload(payload), short=_short_review_payload(payload)))
+
+        result = await self.generator.generate(self.data)
+
+        self.assertIsNone(result["questions"][1]["variant"])
+        self.assertEqual(result["questions"][1]["type"], "short_answer")
+
     async def test_invalid_generation_stops_before_additional_paid_review(self):
         self.payload["questions"][0]["sources"][0]["quote"] = "无法在原文核验的内容"
         self.generator._complete = AsyncMock(return_value=self.payload)
@@ -548,28 +618,64 @@ class PracticeMixedGeneratorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_review_does_not_retry_generation_or_return_unchecked_questions(self):
         for failure in (TimeoutError("timeout"), ConnectionError("connection"), StructuredOutputValidationError("schema invalid")):
-            self.generator._complete = AsyncMock(side_effect=[self.payload, failure])
+            self.generator._complete = AsyncMock(side_effect=_practice_router(
+                self.payload, blind_error=failure, short=_short_review_payload(self.payload)))
             with self.subTest(failure=type(failure)), self.assertRaises(UserVisibleError) as raised:
                 await self.generator.generate(self.data)
             self.assertEqual(raised.exception.code, "practice_choice_review_failed")
             self.assertIs(raised.exception.__cause__, failure)
             self.assertFalse(_is_retryable(_classified_error(raised.exception)))
             self.assertIsNone(_retry_delay_seconds(raised.exception))
-            self.assertEqual(self.generator._complete.await_count, 2)
+            self.assertLessEqual(self.generator._complete.await_count, 3)
+            self.assertGreaterEqual(self.generator._complete.await_count, 2)
 
     async def test_review_rejects_disagreement_without_auto_correcting_key(self):
         review = _blind_review_payload(self.payload)
         review["questions"][0]["independently_correct_option_ids"] = ["B"]
-        self.generator._complete = AsyncMock(side_effect=[self.payload, review])
+        self.generator._complete = AsyncMock(side_effect=_practice_router(
+            self.payload, blind=review, short=_short_review_payload(self.payload)))
         with self.assertRaises(UserVisibleError) as raised:
             await self.generator.generate(self.data)
         self.assertEqual(raised.exception.code, "practice_choice_review_rejected")
         self.assertEqual(self.payload["questions"][0]["correct_option_ids"], ["A"])
-        self.assertEqual(self.generator._complete.await_count, 2)
+        self.assertLessEqual(self.generator._complete.await_count, 3)
+        self.assertGreaterEqual(self.generator._complete.await_count, 2)
+
+    async def test_review_rejection_triggers_one_clean_regeneration(self):
+        rejected = _blind_review_payload(self.payload)
+        rejected["questions"][0]["prompt_unambiguous"] = False
+        blind_calls = []
+
+        def route(instructions, payload, response_model, **kwargs):
+            if instructions.startswith(GENERATION_INSTRUCTIONS):
+                return self.payload
+            if instructions == INDEPENDENT_CHOICE_REVIEW_INSTRUCTIONS:
+                blind_calls.append(instructions)
+                return rejected if len(blind_calls) == 1 else _blind_review_payload(self.payload)
+            if instructions == CHOICE_REVIEW_INSTRUCTIONS:
+                return _review_payload(self.payload)
+            if instructions == SHORT_ANSWER_REVIEW_INSTRUCTIONS:
+                return _short_review_payload(self.payload)
+            raise AssertionError(f"unexpected practice request: {instructions[:40]}")
+
+        self.generator._complete = AsyncMock(side_effect=route)
+
+        result = await self.generator.generate(self.data)
+
+        self.assertEqual(result, self.payload)
+        self.assertGreaterEqual(self.generator._complete.await_count, 6)
+        self.assertLessEqual(self.generator._complete.await_count, 7)
+        generation_calls = [call for call in self.generator._complete.call_args_list
+            if call.args[0].startswith(GENERATION_INSTRUCTIONS)]
+        self.assertEqual(len(generation_calls), 2)
+        retry_instructions = generation_calls[-1].args[0]
+        self.assertIn("重新出题", retry_instructions)
+        self.assertIn("不能复述正确选项", retry_instructions)
 
     async def test_review_configuration_cancellation_and_lease_errors_propagate(self):
         for failure in (ValueError("configuration invalid"), GenerateCancelledError("cancelled"), JobLeaseLostError("lost lease"), ContentVersionConflictError("source changed"), asyncio.CancelledError()):
-            self.generator._complete = AsyncMock(side_effect=[self.payload, failure])
+            self.generator._complete = AsyncMock(side_effect=_practice_router(
+                self.payload, blind_error=failure, short=_short_review_payload(self.payload)))
             with self.subTest(failure=type(failure)), self.assertRaises(type(failure)):
                 await self.generator.generate(self.data)
 
