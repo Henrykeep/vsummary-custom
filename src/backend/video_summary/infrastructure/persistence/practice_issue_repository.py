@@ -343,8 +343,6 @@ class SqlPracticeIssueRepository:
             if generation.status != "succeeded":
                 raise ControlPlaneConflictError("题目尚未生成完成，请稍后读取。")
             practices[practice.id] = (practice, series_title, video_title)
-        if set(practices) != identifiers:
-            raise LookupError("未找到原始练习或课程。")
         return practices
 
     @staticmethod
@@ -361,8 +359,6 @@ class SqlPracticeIssueRepository:
                 load_only(Job.id, Job.workspace_id, Job.actor_id, Job.resource_type, Job.resource_id,
                     Job.operation, Job.status, Job.request_payload, raiseload=True))
         attempts = {attempt.id: (attempt, job) for attempt, job in session.execute(query).all()}
-        if set(attempts) != identifiers:
-            raise LookupError("未找到原始作答或评阅任务。")
         return attempts
 
     @staticmethod
@@ -385,7 +381,10 @@ class SqlPracticeIssueRepository:
         return events
 
     def _collection_navigation(self, context, item, practices, attempts):
-        practice, series_title, video_title = practices[item.set_id]
+        original = practices.get(item.set_id)
+        if original is None:
+            return None
+        practice, series_title, video_title = original
         if (item.series_id != practice.series_id or item.video_id != practice.video_id
                 or type(item.source_version) is not int or item.source_version < 1):
             raise LookupError("未找到该来源版本的原始题目。")
@@ -398,8 +397,12 @@ class SqlPracticeIssueRepository:
                 if not valid:
                     raise LookupError("未找到有效的原始核对记录。")
         question = self._question(practice, item)
+        answer_status = "unsubmitted" if item.attempt_id is None else "submitted"
         if item.attempt_id is not None:
-            attempt, job = attempts[item.attempt_id]
+            original_attempt = attempts.get(item.attempt_id)
+            if original_attempt is None:
+                return None
+            attempt, job = original_attempt
             if (attempt.set_id != practice.id or job.resource_id != practice.video_id
                     or not _job_payload_matches(job, practice.series_id, practice.video_id, practice.id, attempt.id)):
                 raise LookupError("未找到该原始练习的作答与评阅任务。")
@@ -419,7 +422,8 @@ class SqlPracticeIssueRepository:
         excerpt = " ".join(prompt.split())
         if len(excerpt) > 240:
             excerpt = excerpt[:239] + "…"
-        return {"series_title": series_title, "video_title": video_title, "practice_title": practice.title,
+        return {"navigation_status": "available", "answer_status": answer_status,
+            "series_title": series_title, "video_title": video_title, "practice_title": practice.title,
             "question_excerpt": excerpt, "question_type": question_type, "question_number": number}
 
     def list_collection(self, context, query):
@@ -453,11 +457,18 @@ class SqlPracticeIssueRepository:
             items, next_cursor = [], None
             has_more = len(rows) > query.limit
             if rows:
+                returned = rows[:query.limit]
                 practices = self._collection_practices(session, context, rows)
                 attempts = self._collection_attempts(session, context, rows)
                 events = self._collection_events(session, context, rows)
-                navigation = {item.id: self._collection_navigation(context, item, practices, attempts) for item in rows}
-                returned = rows[:query.limit]
+                navigation = {}
+                for item in returned:
+                    try:
+                        value = self._collection_navigation(context, item, practices, attempts)
+                    except (LookupError, ControlPlaneConflictError):
+                        value = None
+                    navigation[item.id] = value or {"navigation_status": "unavailable",
+                        "answer_status": "unsubmitted" if item.attempt_id is None else "unavailable"}
                 items = [{**self._summary(item, events[item.id]), **navigation[item.id]} for item in returned]
                 if has_more:
                     fence = page.fence if page is not None else PracticeIssueCursorPosition(rows[0].created_at, rows[0].id)

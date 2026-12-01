@@ -36,7 +36,8 @@ NOW = datetime(2026, 11, 22, 8, 0, 0, 987654, tzinfo=timezone.utc)
 PRIVATE_MARKER = "COLLECTION_PRIVATE_REFERENCE_RUBRIC_SOURCE_ANSWER_RESULT"
 SUMMARY_FIELDS = {"id", "set_id", "series_id", "video_id", "question_id", "attempt_id", "source_version",
     "target", "state", "version", "reason", "created_at", "updated_at", "resolution_authority", "reference_visible"}
-NAVIGATION_FIELDS = {"series_title", "video_title", "practice_title", "question_excerpt", "question_type", "question_number"}
+NAVIGATION_FIELDS = {"series_title", "video_title", "practice_title", "question_excerpt", "question_type", "question_number",
+    "navigation_status", "answer_status"}
 
 
 def _query(context=None, **changes):
@@ -318,7 +319,13 @@ class PracticeIssueCollectionApiTests(unittest.TestCase):
         self.assertEqual(set(result), {"scope", "items", "limit", "has_more", "next_cursor"})
         self.assertEqual(result["scope"], {"workspace_id": self.context.workspace_id, "actor_id": self.context.actor_id})
         for item in result["items"]:
-            self.assertEqual(set(item), SUMMARY_FIELDS | NAVIGATION_FIELDS)
+            if item["navigation_status"] == "available":
+                self.assertEqual(set(item), SUMMARY_FIELDS | NAVIGATION_FIELDS)
+                self.assertIn(item["answer_status"], {"submitted", "unsubmitted"})
+            else:
+                self.assertEqual(set(item), SUMMARY_FIELDS | {"navigation_status", "answer_status"})
+                self.assertEqual(item["navigation_status"], "unavailable")
+                self.assertIn(item["answer_status"], {"unsubmitted", "unavailable"})
             self.assertEqual(item["resolution_authority"], "self")
         serialized = json.dumps(result, ensure_ascii=False)
         for private in (PRIVATE_MARKER, "snapshot", "events", "answers", "result", "source_snapshot", "reference_answer", "rubric", "receipt"):
@@ -367,6 +374,9 @@ class PracticeIssueCollectionApiTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["id"], issue["id"])
         self.assertEqual(result["items"][0]["practice_title"], practice["title"])
         self.assertEqual(result["items"][0]["question_number"], 1)
+        self.assertEqual(result["items"][0]["navigation_status"], "available")
+        self.assertEqual(result["items"][0]["answer_status"], "unsubmitted")
+        self.assertIsNone(result["items"][0]["attempt_id"])
         self.assertFalse(result["items"][0]["reference_visible"])
         self.assertEqual(self._all_counts(), before)
         self.assertEqual((self.generator.generate.await_count, self.generator.grade.await_count), model_calls)
@@ -488,6 +498,7 @@ class PracticeIssueCollectionApiTests(unittest.TestCase):
                 result = self._items(limit=50)
                 selected = next(item for item in result["items"] if item["id"] == issue["id"])
                 self.assertEqual(selected["attempt_id"], attempt["id"])
+                self.assertEqual(selected["answer_status"], "submitted")
                 self.assertFalse(selected["reference_visible"])
                 self._assert_safe(result)
 
@@ -577,7 +588,12 @@ class PracticeIssueCollectionApiTests(unittest.TestCase):
         for model, identifier, changes in cases:
             with self.subTest(model=model.__name__, changes=changes), self._tamper(model, identifier, **changes), self._read_statements() as statements:
                 response = self._list()
-            self.assertIn(response.status_code, {404, 409}, response.text)
+            if response.status_code == 200:
+                item = response.json()["items"][0]
+                self.assertEqual(item["navigation_status"], "unavailable")
+                self.assertNotIn("question_excerpt", item)
+            else:
+                self.assertIn(response.status_code, {404, 409}, response.text)
             self.assertNotIn(PRIVATE_MARKER, response.text)
             self.assertTrue(all(statement.lstrip().upper().startswith("SELECT") for statement in statements))
         self.assertEqual(self._list().status_code, 200)
@@ -602,11 +618,14 @@ class PracticeIssueCollectionApiTests(unittest.TestCase):
         for model, identifier, changes in cases:
             with self.subTest(model=model.__name__, changes=changes), self._tamper(model, identifier, **changes), self._read_statements() as statements:
                 response = self._list()
-            self.assertEqual(response.status_code, 404, response.text)
+            self.assertEqual(response.status_code, 200, response.text)
+            item = response.json()["items"][0]
+            self.assertEqual(item["navigation_status"], "unavailable")
+            self.assertEqual(item["answer_status"], "unavailable")
             self.assertNotIn(PRIVATE_MARKER, response.text)
             self.assertTrue(all(statement.lstrip().upper().startswith("SELECT") for statement in statements))
 
-    def test_missing_original_set_generation_attempt_and_grade_references_fail_closed(self):
+    def test_missing_original_set_generation_attempt_and_grade_references_are_unavailable_without_fallback(self):
         practice = self._seed_practice()
         attempt = self._seed_attempt(practice)
         issue = self._seed_issue(practice, attempt_id=attempt["id"])
@@ -623,7 +642,17 @@ class PracticeIssueCollectionApiTests(unittest.TestCase):
                     connection.exec_driver_sql("PRAGMA foreign_keys=ON")
                 try:
                     response = self._list()
-                    self.assertEqual(response.status_code, 404, response.text)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    item = response.json()["items"][0]
+                    self.assertEqual(item["id"], issue["id"])
+                    self.assertEqual(item["set_id"], replacement if name == "set_id" else issue["set_id"])
+                    self.assertEqual(item["question_id"], issue["question_id"])
+                    self.assertEqual(item["attempt_id"], replacement if name == "attempt_id" else attempt["id"])
+                    self.assertEqual(item["source_version"], practice["source_version"])
+                    self.assertEqual(item["navigation_status"], "unavailable")
+                    self.assertEqual(item["answer_status"], "unavailable")
+                    self.assertNotIn("question_excerpt", item)
+                    self._assert_safe(response.json())
                 finally:
                     with self.sessions.begin() as session:
                         session.execute(update(model).where(model.id == identifier).values({name: original}))
@@ -645,7 +674,10 @@ class PracticeIssueCollectionApiTests(unittest.TestCase):
         for model, identifier, changes in cases:
             with self.subTest(model=model.__name__, changes=changes), self._tamper(model, identifier, **changes):
                 response = self._list(state="all")
-            self.assertIn(response.status_code, {404, 409}, response.text)
+            self.assertEqual(response.status_code, 200, response.text)
+            item = response.json()["items"][0]
+            self.assertEqual(item["navigation_status"], "unavailable")
+            self.assertNotIn("question_excerpt", item)
             self.assertNotIn(PRIVATE_MARKER, response.text)
 
     def test_full_event_chain_rejects_gaps_owner_splices_illegal_actions_and_wrong_tail(self):
