@@ -11,7 +11,7 @@ from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from backend.api.dependencies import get_job_repository, get_workspace_context
+from backend.api.dependencies import get_job_repository, get_workspace_context, get_workspace_services
 from backend.api.routes.jobs import router, stream_job_events
 from backend.core.context import WorkspaceContext
 from backend.core.quota import UsageRecord
@@ -47,6 +47,8 @@ class JobAccessCancellationTests(unittest.TestCase):
         app.include_router(router)
         app.dependency_overrides[get_job_repository] = lambda: self.repository
         app.dependency_overrides[get_workspace_context] = lambda: self.context
+        # GET /api/jobs/{id} reads optional pipeline context from workspace services.
+        app.dependency_overrides[get_workspace_services] = lambda: Mock(linked_series_workspace=None)
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
 
