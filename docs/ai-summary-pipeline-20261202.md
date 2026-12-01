@@ -1,10 +1,10 @@
-# AI 概括统一流水线（后端）
+# AI 概括统一流水线（后端与前端合同）
 
 日期：2026-12-02
 
 ## 范围
 
-本次只改后端。`summary -> mindmap -> knowledge_cards` 作为同一条持久化流水线执行，新增 `class_notes`（课堂笔记）summary 模式及结构化内容，不修改前端 JSX/CSS。
+后端将 `summary -> mindmap -> knowledge_cards` 作为同一条持久化流水线执行，新增 `class_notes`（课堂笔记）summary 模式及结构化内容。本轮前端只改 `aiSummaryPipeline.js` 的数据归一化与对应测试，不修改前端 JSX/CSS 或布局文件。
 
 ## 接口合同
 
@@ -132,15 +132,31 @@
 
 - 本次新增测试：13 passed, 8 subtests passed（`tests/test_ai_summary_pipeline.py`、`tests/test_classroom_notes_contract.py`）
 - 核心回归 10 个模块：133 passed, 138 subtests passed（提交后 HEAD 重跑）
+- 前端定向测试：3 files / 28 tests passed（`tests/frontend/ai-summary-pipeline-contract.test.jsx`、`tests/frontend/workspace-ai-summary-pipeline-and-resume.test.jsx`、`tests/frontend/workspace-summary-modes.test.jsx`），其中新增契约测试 4 项。
+- 全量 Vitest：149 files / 2764 tests；本轮两次运行分别为 2754 passed / 10 failed 与 2759 passed / 5 failed（其它 agent 并行改动期间结果有波动），失败均来自 `workspace-location-sharing`、`workspace-reading-*`、`workspace-saved-content-navigation`、`workspace-summary-style-scope` 等在途页面/布局用例，不涉及 `aiSummaryPipeline.js` 及本次新增用例。
+- 前端构建：`npm run build` 成功；`http://127.0.0.1:4173/` 返回 HTTP 200，并引用本次构建的 `index-VsxJ0X-L.js`。
+- 截图：`docs/ai-summary-pipeline-progress-20261202.png`、`docs/ai-summary-pipeline-retry-20261202.png`。
 - 覆盖：阶段顺序与结果持久化、跨进程续跑、失败阶段重试、取消后续跑、统一状态 payload、`class_notes` prompt/结构化内容/迁移、摘要持久化与读取、发布工作流、Markdown 导出、图片合同等。
+
+## 前端合同
+
+- `normalizeAiSummaryPipeline(snapshot)` 同时接受：
+  - 旧后端的数组形式 `snapshot.pipeline.stages`，阶段 id 为 `ai_summary | mindmap | knowledge_cards`，保持原行为不变；
+  - 新后端的对象键形式 `snapshot.pipeline.stages`，键为 `summary | mindmap | knowledge_cards`；
+  - 新状态接口的扁平形式 `snapshot.stages`（对象键或数组均可）。
+- 新对象键形式归一化后的阶段 id 为 `summary | mindmap | knowledge_cards`，进度权重为 `summary 60% + mindmap 20% + knowledge_cards 20%`；旧数组形式继续使用 `ai_summary` 作为第一阶段 id。
+- `WorkspacePipelineProgressBar` 的失败阶段重试回调会收到归一化后的阶段 id：新合同为 `summary`，旧合同为 `ai_summary`；`applyPipelineStageUpdate` 同时兼容 `summary` 与 `ai_summary` 别名。
+- `pipeline.complete` 仅在所有阶段均为终态时为真；部分阶段失败时保留失败阶段与可重试按钮，已完成阶段不重复执行。
+- 实现文件为 `src/frontend/packages/workspace-ui/src/workspace/model/aiSummaryPipeline.js`；本轮采用对象键兼容方案，现有 `useAiSummaryJob` 轮询入口保持不变，不依赖 `pipeline_status_url` 改造。
 
 ## 未覆盖项
 
-- 未执行全量 pytest：`tests/test_learning_evidence_timeline.py` 等无关长跑测试不在本次改动域，且全量运行会因无关测试长时间挂起而未纳入。
+- 后端未执行全量 pytest：`tests/test_learning_evidence_timeline.py` 等无关长跑测试不在本次改动域，且全量运行会因无关测试长时间挂起而未纳入。
 - 未验证真实模型供应商网络调用；测试使用离线/模拟 gateway。
-- 未验证前端实际渲染与轮询联调（前端由其它 agent 负责）。
+- 全量 Vitest 的失败用例来自其它 agent 当前在途的页面布局/导航/阅读选区改动，且随并行修改波动；本次定向 AI 概括测试为绿。
+- 截图使用临时未提交的浏览器渲染 harness（真实 `WorkspacePipelineProgressBar` 组件），主应用预览已在 `127.0.0.1:4173` 验证 HTTP 200。
 
 ## 后续需要
 
-- `src/frontend/packages/workspace-ui/src/workspace/model/aiSummaryPipeline.js` 当前仍按数组读取 `pipeline.stages`，元素 id 使用 `ai_summary`、`mindmap`、`knowledge_cards`；后端新合同是对象键 `summary`、`mindmap`、`knowledge_cards`，重试 stage 也使用后者。前端需要改为读取对象，或优先轮询 `pipeline_status_url`。
+- `workspaceContentActions.onRetryPipelineStage` 仍位于其它 agent 负责的 UI 控制器范围内，当前只识别 `ai_summary | mindmap | knowledge_cards`；若后续把新 `summary` 阶段直接接到该回调，需要在控制器中补一个 `summary` 分支（本次按边界未改该文件）。
 - `/api/jobs/{job_id}` 的流水线 `pipeline.results` 为空，前端若要一次性拿全部阶段结果应使用 `/ai-summary/pipeline/status`。

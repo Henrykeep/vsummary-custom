@@ -1,7 +1,17 @@
 const STAGE_LABELS = {
+  summary: "AI 概括",
   ai_summary: "AI 概括",
   mindmap: "思维导图",
   knowledge_cards: "知识卡片",
+};
+
+const STAGE_ORDER = ["summary", "mindmap", "knowledge_cards"];
+const LEGACY_STAGE_ORDER = ["ai_summary", "mindmap", "knowledge_cards"];
+const STAGE_WEIGHTS = {
+  summary: 0.6,
+  ai_summary: 0.6,
+  mindmap: 0.2,
+  knowledge_cards: 0.2,
 };
 
 const TERMINAL_STATUSES = new Set(["succeeded", "completed", "failed", "cancelled", "skipped"]);
@@ -77,17 +87,17 @@ export function normalizeAiSummaryCheckpoint(payload) {
 }
 
 function summarizePipeline(stages, parentJobId = null) {
-  const weights = { ai_summary: 0.6, mindmap: 0.2, knowledge_cards: 0.2 };
-  const totalWeight = stages.reduce((sum, item) => sum + (weights[item.id] ?? 0.2), 0) || 1;
+  const totalWeight = stages.reduce((sum, item) => sum + (STAGE_WEIGHTS[item.id] ?? 0.2), 0) || 1;
   const rawOverall = Math.round(
-    stages.reduce((sum, item) => sum + clampPercent(item.progress) * (weights[item.id] ?? 0.2), 0) / totalWeight,
+    stages.reduce((sum, item) => sum + clampPercent(item.progress) * (STAGE_WEIGHTS[item.id] ?? 0.2), 0) / totalWeight,
   );
   const activeStage = stages.find((item) => ["running", "retrying", "queued", "cancelling"].includes(item.status))?.id ?? null;
   const complete = stages.every((item) => TERMINAL_STATUSES.has(item.status));
   const hasFailedStage = stages.some((item) => item.status === "failed");
-  const currentStage = activeStage ?? (hasFailedStage ? "failed" : complete ? "completed" : "ai_summary");
-  const aiSummaryStage = stages.find((item) => item.id === "ai_summary");
-  const overallProgress = complete && !hasFailedStage && aiSummaryStage?.status === "succeeded" ? 100 : clampPercent(rawOverall);
+  const primaryStageId = stages.some((item) => item.id === "summary") ? "summary" : "ai_summary";
+  const currentStage = activeStage ?? (hasFailedStage ? "failed" : complete ? "completed" : primaryStageId);
+  const summaryStage = stages.find((item) => item.id === "summary" || item.id === "ai_summary");
+  const overallProgress = complete && !hasFailedStage && summaryStage?.status === "succeeded" ? 100 : clampPercent(rawOverall);
   return {
     parentJobId,
     stages,
@@ -98,34 +108,82 @@ function summarizePipeline(stages, parentJobId = null) {
   };
 }
 
+function normalizeStage(key, item, legacy) {
+  const source = item && typeof item === "object" ? item : {};
+  const id = legacy
+    ? (typeof source.id === "string" && source.id ? source.id : key)
+    : key;
+  const detail = typeof source.detail === "string" ? source.detail : "";
+  const parsedFromDetail = id === "summary" || id === "ai_summary" ? extractChapterProgress(detail) : null;
+  const rawCheckpoint = source.checkpoint;
+  const checkpoint = rawCheckpoint
+    ? {
+        completedParts: Math.max(0, Number(rawCheckpoint.completed_parts ?? rawCheckpoint.completedParts ?? 0) || 0),
+        totalParts: Math.max(0, Number(rawCheckpoint.total_parts ?? rawCheckpoint.totalParts ?? 0) || 0),
+        completedVisualBatches: Math.max(0, Number(rawCheckpoint.completed_visual_batches ?? rawCheckpoint.completedVisualBatches ?? 0) || 0),
+        totalVisualBatches: Math.max(0, Number(rawCheckpoint.total_visual_batches ?? rawCheckpoint.totalVisualBatches ?? 0) || 0),
+      }
+    : parsedFromDetail;
+  return {
+    id,
+    label: source.label || STAGE_LABELS[id] || id,
+    jobId: source.job_id ?? source.jobId ?? null,
+    status: normalizeStatus(source.status),
+    progress: clampPercent(source.progress),
+    stage: typeof source.stage === "string" ? source.stage : normalizeStatus(source.status),
+    detail,
+    error: typeof source.error === "string" && source.error.trim() ? source.error.trim() : null,
+    checkpoint,
+  };
+}
+
+function normalizeStages(rawStages) {
+  if (Array.isArray(rawStages)) {
+    return rawStages.map((item, index) => normalizeStage(
+      item?.id ?? LEGACY_STAGE_ORDER[index] ?? `stage-${index}`,
+      item,
+      true,
+    ));
+  }
+  if (!rawStages || typeof rawStages !== "object") return [];
+  const keys = Object.keys(rawStages);
+  const known = STAGE_ORDER.filter((key) => key in rawStages);
+  const extras = keys.filter((key) => !STAGE_ORDER.includes(key));
+  return [...known, ...extras].map((key) => normalizeStage(key, rawStages[key], false));
+}
+
 export function normalizeAiSummaryPipeline(snapshot, previous = null) {
   if (!snapshot || typeof snapshot !== "object") return previous;
-  const rawPipeline = snapshot.pipeline;
-  const parentJobId = snapshot.job_id ?? snapshot.jobId ?? previous?.parentJobId ?? null;
-  if (rawPipeline && Array.isArray(rawPipeline.stages) && rawPipeline.stages.length > 0) {
-    const stages = rawPipeline.stages.map((item) => {
-      const id = item.id;
-      const detail = typeof item.detail === "string" ? item.detail : "";
-      const parsedFromDetail = id === "ai_summary" ? extractChapterProgress(detail) : null;
-      const rawCheckpoint = item.checkpoint;
-      const checkpoint = rawCheckpoint
-        ? {
-            completedParts: Math.max(0, Number(rawCheckpoint.completed_parts ?? rawCheckpoint.completedParts ?? 0) || 0),
-            totalParts: Math.max(0, Number(rawCheckpoint.total_parts ?? rawCheckpoint.totalParts ?? 0) || 0),
-            completedVisualBatches: Math.max(0, Number(rawCheckpoint.completed_visual_batches ?? rawCheckpoint.completedVisualBatches ?? 0) || 0),
-            totalVisualBatches: Math.max(0, Number(rawCheckpoint.total_visual_batches ?? rawCheckpoint.totalVisualBatches ?? 0) || 0),
-          }
-        : parsedFromDetail;
+  const flatStages = snapshot.pipeline == null && (Array.isArray(snapshot.stages) || (
+    snapshot.stages && typeof snapshot.stages === "object"
+  ));
+  const rawPipeline = snapshot.pipeline ?? (flatStages ? snapshot : null);
+  const parentJobId = snapshot.job_id ?? snapshot.jobId ?? rawPipeline?.job_id ?? previous?.parentJobId ?? null;
+  if (rawPipeline && rawPipeline.stages && (
+    Array.isArray(rawPipeline.stages) ? rawPipeline.stages.length > 0 : Object.keys(rawPipeline.stages).length > 0
+  )) {
+    const stages = normalizeStages(rawPipeline.stages);
+    if (stages.length > 0) return summarizePipeline(stages, parentJobId);
+  }
+
+  if (previous?.stages?.length) {
+    const status = normalizeStatus(snapshot.status ?? "running");
+    const event = snapshot.latest_event ?? snapshot;
+    const detail = typeof event.detail === "string" ? event.detail.trim() : "";
+    const progress = status === "succeeded"
+      ? 100
+      : clampPercent(event.stage_progress ?? event.progress ?? snapshot.job_progress ?? (status === "running" ? 15 : 0));
+    const stages = previous.stages.map((item) => {
+      if (item.id !== "summary" && item.id !== "ai_summary") return item;
       return {
-        id,
-        label: item.label || STAGE_LABELS[id] || id,
-        jobId: item.job_id ?? item.jobId ?? null,
-        status: normalizeStatus(item.status),
-        progress: clampPercent(item.progress),
-        stage: typeof item.stage === "string" ? item.stage : normalizeStatus(item.status),
-        detail,
-        error: typeof item.error === "string" && item.error.trim() ? item.error.trim() : null,
-        checkpoint,
+        ...item,
+        jobId: parentJobId ?? item.jobId,
+        status,
+        progress: Math.max(item.progress, progress),
+        stage: typeof event.stage === "string" ? event.stage : status,
+        detail: detail || item.detail,
+        error: status === "failed" ? (snapshot.failure_detail || snapshot.error || detail || "生成失败") : null,
+        checkpoint: extractChapterProgress(detail) ?? item.checkpoint,
       };
     });
     return summarizePipeline(stages, parentJobId);
@@ -139,7 +197,7 @@ export function normalizeAiSummaryPipeline(snapshot, previous = null) {
     ? 100
     : clampPercent(event.stage_progress ?? event.progress ?? snapshot.job_progress ?? (status === "running" ? 15 : 0));
   const chapterProgress = extractChapterProgress(detail);
-  const existingStages = previous?.stages?.length ? previous.stages : [
+  const existingStages = [
     { id: "ai_summary", label: STAGE_LABELS.ai_summary, jobId: parentJobId, status: "running", progress: 0, stage: "running", detail: "", error: null, checkpoint: null },
     { id: "mindmap", label: STAGE_LABELS.mindmap, jobId: null, status: "pending", progress: 0, stage: "pending", detail: "等待 AI 概括完成后自动生成", error: null, checkpoint: null },
     { id: "knowledge_cards", label: STAGE_LABELS.knowledge_cards, jobId: null, status: "pending", progress: 0, stage: "pending", detail: "等待 AI 概括完成后自动生成", error: null, checkpoint: null },
@@ -163,7 +221,7 @@ export function normalizeAiSummaryPipeline(snapshot, previous = null) {
 export function applyPipelineStageUpdate(pipeline, stageId, patch) {
   if (!pipeline || !Array.isArray(pipeline.stages)) return pipeline;
   const stages = pipeline.stages.map((stage) => (
-    stage.id === stageId
+    stage.id === stageId || (stageId === "summary" && stage.id === "ai_summary") || (stageId === "ai_summary" && stage.id === "summary")
       ? {
           ...stage,
           ...patch,
