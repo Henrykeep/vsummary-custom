@@ -129,6 +129,9 @@ export function WorkspaceReadingPane({
   generatingAiSummary,
   aiSummaryNotice,
   aiSummaryOperation,
+  aiSummaryPipeline = null,
+  aiSummaryCheckpoint = null,
+  onRetryPipelineStage = null,
   mindmapLoading,
   mindmapError,
   onRetryMindmap,
@@ -325,6 +328,8 @@ export function WorkspaceReadingPane({
                       onFocusNode={onFocusNode}
                       onGenerateSeriesMindmap={onGenerateSeriesMindmap}
                       mindmapGenerationProgress={mindmapGenerationProgress}
+                      pipeline={aiSummaryPipeline}
+                      onRetryPipelineStage={onRetryPipelineStage}
                       theme={ui?.theme}
                     />
                   ) : null}
@@ -434,6 +439,9 @@ export function WorkspaceReadingPane({
                       generating={generatingAiSummary || tools?.aiSummary?.status === "running"}
                       statusMessage={aiSummaryNotice}
                       operation={aiSummaryOperation}
+                      pipeline={aiSummaryPipeline}
+                      checkpoint={aiSummaryCheckpoint}
+                      onRetryPipelineStage={onRetryPipelineStage}
                       canGenerate={!(selectedVideo?.isLinked === true || selectedVideo?.status === "linked")}
                       canEdit={host.features?.aiSummaryEditing !== false}
                       canRegenerate={host.features?.sourceRegeneration !== false}
@@ -481,6 +489,8 @@ export function WorkspaceReadingPane({
                       onGenerateKnowledgeCards={onGenerateKnowledgeCards}
                       onClearKnowledgeCardsFeedback={onClearKnowledgeCardsFeedback}
                       onOpenCitationReference={openAiSummaryTranscript}
+                      pipeline={aiSummaryPipeline}
+                      onRetryPipelineStage={onRetryPipelineStage}
                     />
                   ) : null}
                   {toolId === "practice" ? (

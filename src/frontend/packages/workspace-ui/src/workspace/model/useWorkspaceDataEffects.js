@@ -4,6 +4,7 @@ import { buildAgentChatContextPayload } from "./workspaceChatRuntime";
 import { BACKEND_HEALTH_RETRY_DELAY_MS } from "./workspaceControllerConstants";
 import { loadSeriesOverview } from "./seriesOverviewLoader";
 import { useAiSummaryJob } from "./useAiSummaryJob";
+import { normalizeAiSummaryCheckpoint } from "./aiSummaryPipeline";
 import { useKnowledgeCardsJob } from "./useKnowledgeCardsJob";
 import { buildVideoKey } from "./workspaceControllerUtils";
 import { getVideoContentReadScope, readVideoContent } from "./videoContentReads";
@@ -293,6 +294,36 @@ function useWorkspaceDataEffects(state, dispatch) {
           });
         })
         .catch(() => {});
+
+      if (typeof api.loadVideoAiSummaryCheckpoint === "function") {
+        const seriesId = state.selectedSeriesId;
+        const videoId = state.selectedVideoId;
+        const videoKey = buildVideoKey(seriesId, videoId);
+        api.loadVideoAiSummaryCheckpoint(seriesId, videoId)
+          .then((raw) => {
+            if (cancelled) return;
+            const checkpoint = normalizeAiSummaryCheckpoint(raw);
+            if (!checkpoint) return;
+            if (checkpoint.hasActiveJob && checkpoint.activeJobId) {
+              if (!latestState.current.aiSummaryJobsByKey?.[videoKey]?.jobId) {
+                dispatch({
+                  type: "ai_summary_job_registered",
+                  videoKey,
+                  seriesId,
+                  videoId,
+                  jobId: checkpoint.activeJobId,
+                  template: checkpoint.template,
+                });
+              }
+              if (checkpoint.pipeline) {
+                dispatch({ type: "ai_summary_pipeline_updated", videoKey, pipeline: checkpoint.pipeline });
+              }
+            } else {
+              dispatch({ type: "ai_summary_checkpoint_loaded", videoKey, checkpoint: checkpoint.resumable ? checkpoint : null });
+            }
+          })
+          .catch(() => {});
+      }
 
       return () => {
         cancelled = true;

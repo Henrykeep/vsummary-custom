@@ -59,6 +59,8 @@ from backend.video_summary.library.markdown_exports import render_knowledge_card
 from backend.video_summary.library.markdown_exports import render_mixed_overview_markdown
 from backend.video_summary.library.markdown_exports import render_notes_markdown
 from backend.video_summary.library.markdown_exports import render_transcript_markdown
+from backend.api.adapters.job_status import build_ai_summary_pipeline_payload
+from backend.video_summary.generation.checkpoints import load_checkpoint_progress
 from backend.video_summary.library.ai_summary_export import AiSummaryExportError, render_ai_summary_markdown
 from backend.video_summary.library.errors import VideoNoteVersionConflictError
 from backend.video_summary.library.subtitle_exports import render_srt, render_webvtt
@@ -645,6 +647,90 @@ def get_video_ai_summary(series_id: str, video_id: str, container: WorkspaceServ
     return VideoAiSummaryResponse.from_model(summary)
 
 
+@router.get("/api/videos/{series_id}/{video_id}/ai-summary/checkpoint")
+def get_video_ai_summary_checkpoint(
+    series_id: str,
+    video_id: str,
+    container: WorkspaceServicesDep,
+    job_repository: JobRepositoryDep,
+    context: WorkspaceContext = Depends(get_workspace_context),
+) -> dict[str, object]:
+    if context.workspace_id != container.workspace_id:
+        raise HTTPException(status_code=404, detail="未找到该视频。")
+    _ensure_video_exists(container, series_id, video_id)
+    cache_root = getattr(getattr(container, "linked_series_workspace", None), "cache_root", None)
+    active, interrupted = job_repository.latest_ai_summary_state(
+        workspace_id=context.workspace_id,
+        actor_id=context.actor_id,
+        video_id=video_id,
+    )
+    if active is not None:
+        active_snapshot = active["snapshot"]
+        parent_event = job_repository.latest_events([active_snapshot.id], workspace_id=context.workspace_id, actor_id=context.actor_id).get(active_snapshot.id)
+        children = job_repository.children(active_snapshot.id, workspace_id=context.workspace_id)
+        child_events = job_repository.latest_events([child.id for child in children], workspace_id=context.workspace_id, actor_id=context.actor_id)
+        checkpoint_job_id = active["checkpoint_job_id"]
+        checkpoint = load_checkpoint_progress(cache_root, checkpoint_job_id)
+        pipeline = build_ai_summary_pipeline_payload(
+            snapshot=active_snapshot,
+            parent_event=parent_event,
+            children=children,
+            child_events=child_events,
+            cache_root=cache_root,
+            request_meta=active,
+        )
+        return {
+            "has_active_job": True,
+            "active_job_id": active_snapshot.id,
+            "status": active_snapshot.status,
+            "template": active.get("template"),
+            "resumable": False,
+            "checkpoint": checkpoint,
+            "completed_parts": checkpoint["completed_parts"] if checkpoint else 0,
+            "total_parts": checkpoint["total_parts"] if checkpoint else 0,
+            "completed_visual_batches": checkpoint["completed_visual_batches"] if checkpoint else 0,
+            "total_visual_batches": checkpoint["total_visual_batches"] if checkpoint else 0,
+            "stage": (checkpoint or {}).get("stage") or (parent_event or {}).get("stage") or active_snapshot.status,
+            "detail": (parent_event or {}).get("detail") or (checkpoint or {}).get("detail") or "",
+            "pipeline": pipeline,
+        }
+    if interrupted is not None:
+        interrupted_snapshot = interrupted["snapshot"]
+        checkpoint_job_id = interrupted["checkpoint_job_id"]
+        checkpoint = load_checkpoint_progress(cache_root, checkpoint_job_id)
+        if checkpoint is not None and (
+            checkpoint["completed_parts"] > 0
+            or checkpoint["completed_visual_batches"] > 0
+            or checkpoint["total_parts"] > 0
+        ):
+            return {
+                "has_active_job": False,
+                "active_job_id": None,
+                "status": interrupted_snapshot.status,
+                "resumable": True,
+                "checkpoint_job_id": checkpoint_job_id,
+                "template": checkpoint.get("template") or interrupted.get("template"),
+                "stage": checkpoint.get("stage") or "generate_ai_summary",
+                "completed_parts": checkpoint["completed_parts"],
+                "total_parts": checkpoint["total_parts"],
+                "completed_visual_batches": checkpoint["completed_visual_batches"],
+                "total_visual_batches": checkpoint["total_visual_batches"],
+                "detail": checkpoint.get("detail") or "",
+                "updated_at": checkpoint.get("updated_at"),
+                "checkpoint": checkpoint,
+            }
+    return {
+        "has_active_job": False,
+        "active_job_id": None,
+        "resumable": False,
+        "completed_parts": 0,
+        "total_parts": 0,
+        "completed_visual_batches": 0,
+        "total_visual_batches": 0,
+        "checkpoint": None,
+    }
+
+
 @router.post("/api/videos/{series_id}/{video_id}/ai-summary/generate")
 def generate_video_ai_summary(
     series_id: str,
@@ -660,6 +746,7 @@ def generate_video_ai_summary(
         submitted = job_repository.submit_video_ai_summary(
             context, series_id=series_id, video_id=video_id, template=request.template,
             request_id=str(request.request_id) if request.request_id is not None else None,
+            include_artifacts=request.include_artifacts,
         )
     except AiSummaryRequestConflictError as error:
         raise HTTPException(status_code=409, detail={"code": "ai_summary_request_conflict", "message": str(error)}) from error

@@ -18,12 +18,15 @@ const memoryStorage = () => { const values = new Map(); return { getItem: key =>
 const requestId = "5ef4ac9b-745d-43e8-8c7b-7bb4755e31b5";
 function stateFor() { return { ...createInitialWorkspaceState({ storage: memoryStorage() }), selectedSeriesId: "series", selectedVideoId: "video", selectedContextType: "video" }; }
 
-describe("two learning modes", () => {
-  it("offers only full lecture notes and quick revision, with detailed as the default", () => {
+describe("three learning modes", () => {
+  it("offers full lecture notes, illustrated class notes, and quick revision, with detailed as the default", () => {
     expect(DEFAULT_AI_SUMMARY_TEMPLATE).toBe("detailed");
     expect(AI_SUMMARY_TEMPLATES.map(({ id, label }) => ({ id, label }))).toEqual([
-      { id: "detailed", label: "课程讲义" }, { id: "minimal", label: "快速回顾" },
+      { id: "detailed", label: "课程讲义" },
+      { id: "class_notes", label: "课堂笔记" },
+      { id: "minimal", label: "快速回顾" },
     ]);
+    expect(isAiSummaryTemplateSelectable("class_notes")).toBe(true);
     expect(isAiSummaryTemplateSelectable("tutorial")).toBe(false);
     expect(getAiSummaryTemplate("tutorial")).toMatchObject({ id: "tutorial", label: "操作教程", legacy: true });
     expect(getAiSummaryTemplate("external-legacy")).toMatchObject({ id: "external-legacy", legacy: true });
@@ -33,36 +36,43 @@ describe("two learning modes", () => {
     const onGenerate = vi.fn().mockResolvedValue(true);
     render(<WorkspaceAiSummaryView onGenerate={onGenerate} />);
     expect(screen.getByRole("combobox", { name: "AI 概括生成模式" })).toHaveValue("detailed");
-    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(screen.getAllByRole("option")).toHaveLength(3);
     expect(onGenerate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "生成 AI 概括" }));
     await waitFor(() => expect(onGenerate).toHaveBeenCalledExactlyOnceWith("detailed"));
   });
 
-  it("keeps both radio choices visible and keyboard-selectable without a recommendation or extra categories", async () => {
+  it("keeps all three radio choices visible and keyboard-selectable without a recommendation or extra categories", async () => {
     const onChange = vi.fn();
     function Picker() { const [value, setValue] = useState("detailed"); return <WorkspaceGenerationStylePicker value={value} onChange={next => { setValue(next); onChange(next); }} />; }
     render(<Picker />);
     const lecture = screen.getByRole("radio", { name: /^课程讲义/ });
     expect(lecture).toHaveAttribute("aria-checked", "true");
-    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
     expect(screen.queryByRole("region", { name: "写法建议" })).not.toBeInTheDocument();
     expect(screen.queryByText(/更多写作场景|本地场景匹配/)).not.toBeInTheDocument();
     lecture.focus();fireEvent.keyDown(lecture, { key: "ArrowRight" });
+    const classNotes = screen.getByRole("radio", { name: /^课堂笔记/ });
+    await waitFor(() => expect(classNotes).toHaveFocus());
+    expect(classNotes).toHaveAttribute("aria-checked", "true");
+    expect(onChange).toHaveBeenCalledWith("class_notes");
+    fireEvent.keyDown(classNotes, { key: "ArrowRight" });
     const revision = screen.getByRole("radio", { name: /^快速回顾/ });
     await waitFor(() => expect(revision).toHaveFocus());
     expect(revision).toHaveAttribute("aria-checked", "true");
-    expect(onChange).toHaveBeenCalledExactlyOnceWith("minimal");
+    expect(onChange).toHaveBeenLastCalledWith("minimal");
   });
 
-  it("shares the same two choices in the sidebar and sends only after generation is clicked", () => {
+  it("shares the same three choices in the sidebar and sends only after generation is clicked", () => {
     const onGenerateVideo = vi.fn();
     render(<WorkspaceLibraryPanel activeSeries={{ id: "course", title: "课程", videos: [video] }} selectedVideo={video}
       selectedContextType="video" onGenerateVideo={onGenerateVideo} />);
     const trigger = screen.getByRole("button", { name: "选择 AI 概括模式（当前：课程讲义）" });
     fireEvent.click(trigger);const menu = screen.getByRole("menu");
-    expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(2);
+    expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(3);
     expect(within(menu).getByText(/用于完整学习/)).toBeVisible();
+    const classNotes = within(menu).getByRole("menuitemradio", { name: "课堂笔记" });
+    fireEvent.pointerEnter(classNotes);expect(within(menu).getByText(/面向人读的图文笔记/)).toBeVisible();
     const revision = within(menu).getByRole("menuitemradio", { name: "快速回顾" });
     fireEvent.pointerEnter(revision);expect(within(menu).getByText(/用于学完后复习/)).toBeVisible();
     expect(onGenerateVideo).not.toHaveBeenCalled();
@@ -77,7 +87,7 @@ describe("two learning modes", () => {
       selectedContextType="video" onGenerateVideo={onGenerateVideo} />);
     const trigger = screen.getByRole("button", { name: /选择 AI 概括模式/ });fireEvent.click(trigger);
     const lecture = screen.getByRole("menuitemradio", { name: "课程讲义" });lecture.focus();
-    fireEvent.keyDown(lecture, { key: "ArrowRight" });expect(screen.getByRole("menuitemradio", { name: "快速回顾" })).toHaveFocus();
+    fireEvent.keyDown(lecture, { key: "ArrowRight" });expect(screen.getByRole("menuitemradio", { name: "课堂笔记" })).toHaveFocus();
     fireEvent.keyDown(document.activeElement, { key: "Escape" });expect(trigger).toHaveFocus();
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();expect(onGenerateVideo).not.toHaveBeenCalled();
   });
@@ -88,7 +98,7 @@ describe("two learning modes", () => {
     const picker = screen.getByRole("combobox", { name: "AI 概括生成模式" });
     expect(picker).toHaveValue(template);expect(picker).toBeDisabled();
     expect(screen.getByRole("region", { name: "AI 概括恢复" })).toHaveTextContent(getAiSummaryTemplate(template).label);
-    expect(screen.getAllByRole("option").filter(option => !option.disabled).map(option => option.value)).toEqual(["detailed", "minimal"]);
+    expect(screen.getAllByRole("option").filter(option => !option.disabled).map(option => option.value)).toEqual(["detailed", "class_notes", "minimal"]);
     fireEvent.click(screen.getByRole("button", { name: "使用原请求恢复" }));
     await waitFor(() => expect(onResume).toHaveBeenCalledOnce());expect(onGenerate).not.toHaveBeenCalled();
   });

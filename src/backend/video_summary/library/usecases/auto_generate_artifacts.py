@@ -38,9 +38,17 @@ class AutoGenerateVideoArtifacts:
         self._wait_for_visual_evidence = wait_for_visual_evidence
         self._enqueue_artifact = enqueue_artifact
 
-    async def run(self, series_id: str, video_id: str, *, on_progress: Callable[[str, str], None] | None = None) -> list[str]:
+    async def run(
+        self,
+        series_id: str,
+        video_id: str,
+        *,
+        on_progress: Callable[[str, str], None] | None = None,
+        artifacts_override: tuple[str, ...] | None = None,
+    ) -> list[str]:
         """Generate the enabled artifacts side by side; both are LLM-bound, so they overlap fully."""
-        artifacts = [artifact for artifact in self._load_enabled_artifacts() if artifact in _LABELS]
+        source_artifacts = artifacts_override if artifacts_override is not None else self._load_enabled_artifacts()
+        artifacts = [artifact for artifact in source_artifacts if artifact in _LABELS]
         if self._enqueue_artifact is not None:
             return await self._enqueue(series_id, video_id, artifacts, on_progress=on_progress)
         failed: list[str] = []

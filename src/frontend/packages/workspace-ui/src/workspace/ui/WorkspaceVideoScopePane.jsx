@@ -137,6 +137,9 @@ export function WorkspaceVideoScopePane({
       generatingAiSummary={generation.generatingAiSummary}
       aiSummaryNotice={generation.aiSummaryNotice}
       aiSummaryOperation={generation.aiSummaryOperation}
+      aiSummaryPipeline={generation.aiSummaryPipeline}
+      aiSummaryCheckpoint={generation.aiSummaryCheckpoint}
+      onRetryPipelineStage={actions.retryPipelineStage}
       isGeneratingMindmapSelectedVideo={generation.isGeneratingMindmap}
       isGeneratingSelectedVideo={generation.isGeneratingSummary}
       onSelectTool={(toolId) => onPanelSelectTool?.(toolId)}

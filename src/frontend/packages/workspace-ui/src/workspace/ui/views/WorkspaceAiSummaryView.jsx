@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronDown, FileText, LoaderCircle, PencilLine, RefreshCw, Save, SlidersHorizontal, Sparkles } from "lucide-react";
+import { ChevronDown, FileText, LoaderCircle, PencilLine, Printer, RefreshCw, Save, SlidersHorizontal, Sparkles } from "lucide-react";
 
 import { WorkspaceMarkdownMessage } from "../shared/WorkspaceMarkdownMessage";
 import { WorkspaceStateBlock } from "../shared/WorkspaceStateBlock";
@@ -9,6 +9,8 @@ import { useWorkspaceNavigationGuard } from "../shared/useWorkspaceNavigationGua
 import { findContentScrollContainer, WorkspaceContentOutline } from "../shared/WorkspaceContentOutline";
 import { buildMarkdownOutline } from "../../model/markdownOutline";
 import { AI_SUMMARY_TEMPLATES, DEFAULT_AI_SUMMARY_TEMPLATE, getAiSummaryTemplate, isAiSummaryTemplateSelectable } from "../../model/aiSummaryTemplates";
+import { formatCheckpointProgressLabel } from "../../model/aiSummaryPipeline";
+import { WorkspacePipelineProgressBar } from "../shared/WorkspacePipelineProgressBar";
 import { useLearningReadingPosition } from "../../model/useLearningReadingPosition";
 import { useReadingTarget } from "../../model/useReadingTarget";
 import { useReadingSourceVersion } from "../shared/WorkspaceReadingSource";
@@ -23,6 +25,9 @@ export function WorkspaceAiSummaryView({
   generating,
   statusMessage,
   operation,
+  pipeline = null,
+  checkpoint = null,
+  onRetryPipelineStage = null,
   canGenerate = true,
   canEdit = true,
   onGenerate,
@@ -168,14 +173,15 @@ export function WorkspaceAiSummaryView({
     }
   }
 
-  async function generate() {
+  async function generate(overrideTemplate = null) {
     if (busy || actionPending.current || !canGenerate || !onGenerate) return;
+    const chosenTemplate = typeof overrideTemplate === "string" && overrideTemplate ? overrideTemplate : template;
     actionPending.current = true;
     setSubmitting(true);
     setConfirmRegenerate(false);
     setSaveError("");
     try {
-      await onGenerate(template);
+      await onGenerate(chosenTemplate);
     } catch (error) {
       if (mounted.current) setSaveError(error instanceof Error ? error.message : "提交生成请求失败，请检查任务状态后再试。");
     } finally {
@@ -243,17 +249,28 @@ export function WorkspaceAiSummaryView({
   }
 
   if (!aiSummary && !editing) {
+    const resumeLabel = checkpoint?.resumable ? formatCheckpointProgressLabel(checkpoint) : "";
     return (
       <WorkspaceStateBlock
         title="尚未生成 AI 概括"
-        description="默认生成详细图文讲义，保留课程中的解释、推导、步骤和例子，便于直接阅读学习与独立复习。"
+        description="点击生成将依次完成 AI 概括、思维导图与知识卡片；如遇中断，再次点击将从已保存的章节检查点继续。"
       >
         {templatePicker}
+        <div className="mt-3 w-full max-w-2xl">
+          <WorkspacePipelineProgressBar
+            pipeline={pipeline}
+            checkpoint={!paused ? checkpoint : null}
+            onRetryStage={onRetryPipelineStage}
+            onResumeCheckpoint={(savedTemplate) => void generate(savedTemplate || checkpoint?.template)}
+            busy={busy || !canGenerate}
+          />
+        </div>
         {recovery ? <div className="mt-3">{recovery}</div> : null}
-        {statusMessage && !paused ? <p role="status" className="mt-3 text-sm text-subtle">{statusMessage}</p> : null}
+        {statusMessage && !paused && !pipeline ? <p role="status" className="mt-3 text-sm text-subtle">{statusMessage}</p> : null}
         {saveError ? <p role="alert" className="mt-3 text-sm text-danger">{saveError}</p> : null}
-        <button type="button" onClick={generate} disabled={busy || !canGenerate} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent disabled:opacity-50">
-          {(generating || submitting) && !paused ? <LoaderCircle size={16} className="animate-spin" /> : <FileText size={16} />}{paused ? "请先恢复原请求" : generating || submitting ? "正在生成" : "生成 AI 概括"}
+        <button type="button" onClick={() => void generate(checkpoint?.resumable ? checkpoint.template : null)} disabled={busy || !canGenerate} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent disabled:opacity-50">
+          {(generating || submitting) && !paused ? <LoaderCircle size={16} className="animate-spin" /> : <FileText size={16} />}
+          {paused ? "请先恢复原请求" : generating || submitting ? "正在生成" : resumeLabel ? `继续生成（${resumeLabel}）` : "生成 AI 概括"}
         </button>
       </WorkspaceStateBlock>
     );
@@ -279,6 +296,7 @@ export function WorkspaceAiSummaryView({
           ) : (
             <>
               {canRegenerate ? <WorkspaceDisclosure label="生成偏好" icon={SlidersHorizontal} variant="popover" className="workspace-summary-preferences">{templatePicker}</WorkspaceDisclosure> : null}
+              <button type="button" onClick={() => window.print?.()} aria-label="打印或导出 PDF" className="workspace-summary-reading-action" title="打印或导出 PDF"><Printer size={14} aria-hidden="true" /><span className="workspace-summary-reading-action-label">打印</span></button>
               {canEdit ? <button type="button" onClick={startEditing} disabled={busy} aria-label="编辑 AI 概括" className="workspace-summary-reading-action" title="编辑 AI 概括"><PencilLine size={14} aria-hidden="true" /><span className="workspace-summary-reading-action-label">编辑</span></button> : null}
               {canRegenerate ? <button type="button" onClick={() => setConfirmRegenerate(true)} disabled={busy || !canGenerate} aria-label="重新生成 AI 概括" className="workspace-summary-reading-action workspace-summary-reading-action--generate" title="重新生成 AI 概括">{(generating || submitting) && !paused ? <LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}<span className="workspace-summary-reading-action-label">重新生成</span></button> : null}
             </>
@@ -287,8 +305,15 @@ export function WorkspaceAiSummaryView({
       </div>
       {editing && saveError ? <p role="alert" className="workspace-summary-edit-error rounded-lg border border-danger/25 bg-danger-subtle px-3 py-2 text-sm text-danger">{saveError}</p> : null}
       </div>
+      <WorkspacePipelineProgressBar
+        pipeline={pipeline}
+        checkpoint={!paused ? checkpoint : null}
+        onRetryStage={onRetryPipelineStage}
+        onResumeCheckpoint={(savedTemplate) => void generate(savedTemplate || checkpoint?.template)}
+        busy={busy || !canGenerate}
+      />
       {recovery}
-      {statusMessage && !paused ? <p role="status" className="rounded-xl bg-muted px-4 py-3 text-sm text-subtle">{statusMessage}</p> : null}
+      {statusMessage && !paused && !pipeline ? <p role="status" className="rounded-xl bg-muted px-4 py-3 text-sm text-subtle">{statusMessage}</p> : null}
       {!editing && saveError ? <p role="alert" className="rounded-xl border border-danger/25 bg-danger-subtle px-4 py-3 text-sm text-danger">{saveError}</p> : null}
       {reading.notice ? <p role="status" className="text-xs leading-relaxed text-subtle">{reading.notice}</p> : null}
       {targetNotice ? <div className="space-y-1 text-xs leading-relaxed text-subtle"><p role="status">{targetNotice}</p>
@@ -318,7 +343,7 @@ export function WorkspaceAiSummaryView({
           </article>
         </WorkspaceContentOutline>
       )}
-      <WorkspaceConfirmDialog open={confirmRegenerate && !generating} title="重新生成 AI 概括？" description={`将调用 AI 生成“${getAiSummaryTemplate(template).label}”。成功后会替换当前概括，包括你的手动编辑；如需保留，请先导出。切换模式本身不会改写内容。`} confirmLabel={`确认生成${getAiSummaryTemplate(template).label}`} pending={submitting} onConfirm={generate} onCancel={() => setConfirmRegenerate(false)} />
+      <WorkspaceConfirmDialog open={confirmRegenerate && !generating} title="重新生成 AI 概括？" description={`将调用 AI 生成“${getAiSummaryTemplate(template).label}”，并在完成后自动更新思维导图与知识卡片。成功后会替换当前概括，包括你的手动编辑；如需保留，请先导出。切换模式本身不会改写内容。`} confirmLabel={`确认生成${getAiSummaryTemplate(template).label}`} pending={submitting} onConfirm={() => void generate()} onCancel={() => setConfirmRegenerate(false)} />
       <WorkspaceConfirmDialog open={confirmDiscard} title="放弃未保存的概括修改？" description="尚未保存的编辑会丢失，已保存的概括不会改变。可以返回继续编辑并保存。" confirmLabel="放弃修改" cancelLabel="继续编辑" destructive pending={saving} onConfirm={discardEditing} onCancel={() => setConfirmDiscard(false)} />
     </div>
   );

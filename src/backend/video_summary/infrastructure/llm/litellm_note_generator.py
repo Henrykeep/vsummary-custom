@@ -50,7 +50,7 @@ from backend.video_summary.library.markdown_citations import markdown_protected_
 from backend.video_summary.library.markdown_body import has_markdown_body
 from backend.video_summary.library.note_images import format_note_image_timestamp, parse_note_image_markers
 from backend.video_summary.library.usecases.ai_notes import constrain_ai_note_image_markers
-from backend.video_summary.generation.checkpoints import checkpoint_enabled, checkpoint_identity, file_digest, implementation_fingerprint, load_checkpoint, store_checkpoint
+from backend.video_summary.generation.checkpoints import checkpoint_enabled, checkpoint_identity, file_digest, implementation_fingerprint, load_checkpoint, store_checkpoint, store_checkpoint_progress
 from backend.video_summary.generation.prompts.summary import split_text_to_fit
 
 
@@ -165,6 +165,8 @@ class _NoteRequest:
     # identity. The callback is the request's complete business acceptance
     # check, applied before a hedged candidate may displace the primary.
     candidate_validator: Callable[[BaseModel], object] | None = None
+    part_index: int | None = None
+    part_total: int | None = None
 
 
 @dataclass(frozen=True)
@@ -304,6 +306,7 @@ class LiteLLMNoteGenerator:
                     checkpoint_identities=checkpoint_identities,
                     identity=identity,
                     ordinal=ordinal,
+                    template=kwargs.get("template"),
                 )
                 completed_note = None
                 try:
@@ -404,6 +407,21 @@ class LiteLLMNoteGenerator:
                 ordinal = 0
                 continue
             await asyncio.sleep(0)
+            if request.part_index is not None and request.part_total is not None:
+                if restored:
+                    report_note_generation_progress(
+                        "generate_ai_summary",
+                        f"已从断点恢复 {request.part_index}/{request.part_total} 章节，继续生成剩余部分。",
+                        request.part_index / request.part_total * 100.0,
+                    )
+                if identity is not None:
+                    store_checkpoint_progress(
+                        stage="generate_ai_summary",
+                        template=kwargs.get("template") if isinstance(kwargs.get("template"), str) else None,
+                        completed_parts=request.part_index,
+                        total_parts=request.part_total,
+                        detail=f"已完成 {request.part_index}/{request.part_total} 章节",
+                    )
             if step_identity is not None:
                 accepted_steps.append({"identity": step_identity, "response": payload.model_dump(mode="json")})
                 if completed_note is None and not restored:
@@ -423,6 +441,7 @@ class LiteLLMNoteGenerator:
         checkpoint_identities: tuple[str, ...],
         identity: str | None,
         ordinal: int,
+        template: str | None = None,
     ) -> tuple[list[BaseModel], list[dict]]:
         """Resolve an immutable plan with at most two groups in flight.
 
@@ -505,6 +524,14 @@ class LiteLLMNoteGenerator:
                 "只请求尚未完成的批次。",
                 completed_count / len(requests) * 100.0,
             )
+            if identity is not None:
+                store_checkpoint_progress(
+                    stage="understand_frames",
+                    template=template,
+                    completed_visual_batches=completed_count,
+                    total_visual_batches=len(requests),
+                    detail=f"已识别 {completed_count}/{len(requests)} 组画面",
+                )
 
         pending: dict[asyncio.Task, int] = {}
         failure: BaseException | None = None
@@ -602,6 +629,14 @@ class LiteLLMNoteGenerator:
                             ),
                             completed_count / len(requests) * 100.0,
                         )
+                        if identity is not None:
+                            store_checkpoint_progress(
+                                stage="understand_frames",
+                                template=template,
+                                completed_visual_batches=completed_count,
+                                total_visual_batches=len(requests),
+                                detail=f"已完成 {completed_count}/{len(requests)} 组画面识别",
+                            )
                 if failure is not None:
                     break
         except BaseException as error:
@@ -1663,6 +1698,8 @@ class LiteLLMNoteGenerator:
             [{"role": "user", "content": prompt}],
             AiSummaryPayload,
             candidate_validator=validate_body_candidate,
+            part_index=1,
+            part_total=1,
         )
         try:
             note = _to_generated_note(
@@ -1866,6 +1903,8 @@ class LiteLLMNoteGenerator:
                 [{"role": "user", "content": prompt}],
                 AiSummaryPayload,
                 candidate_validator=validate_part_candidate,
+                part_index=index,
+                part_total=len(batches),
             )
             results.append(_note_part_result(payload, batch, transcript))
             report_note_generation_progress(

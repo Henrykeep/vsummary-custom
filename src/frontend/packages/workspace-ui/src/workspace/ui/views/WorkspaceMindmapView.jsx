@@ -7,6 +7,7 @@ import { exportMindmapAsSVG } from "../mindmapSVGExport";
 import { WorkspaceProviderSelect } from "../shared/WorkspaceSettingsControls";
 import { WorkspaceStateBlock } from "../shared/WorkspaceStateBlock";
 import { WorkspaceGenerationStatus } from "../shared/WorkspaceGenerationStatus";
+import { WorkspacePipelineProgressBar } from "../shared/WorkspacePipelineProgressBar";
 import "./workspaceMindmapControls.css";
 
 export function WorkspaceMindmapView({
@@ -22,6 +23,8 @@ export function WorkspaceMindmapView({
   seriesId,
   videoId,
   mindmapGenerationProgress,
+  pipeline = null,
+  onRetryPipelineStage = null,
   theme,
 }) {
   const hasMindmap = Boolean(mindmap);
@@ -76,6 +79,11 @@ export function WorkspaceMindmapView({
         title="导图未生成"
         description="根据完整原文和章节要点梳理知识关系，画面内容按生成设置纳入。生成后可选中知识点阅读解释，并回到对应原文。"
       >
+        {pipeline ? (
+          <div className="mb-3 w-full max-w-2xl">
+            <WorkspacePipelineProgressBar pipeline={pipeline} onRetryStage={onRetryPipelineStage} />
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center justify-center gap-3">
           <label className="inline-flex items-center gap-2 text-sm font-medium text-subtle">
             生成层级
@@ -148,6 +156,11 @@ export function WorkspaceMindmapView({
   );
   return (
     <div className="workspace-mindmap-view">
+      {pipeline && (!pipeline.complete || pipeline.hasFailedStage) ? (
+        <div className="mb-2 shrink-0">
+          <WorkspacePipelineProgressBar pipeline={pipeline} onRetryStage={onRetryPipelineStage} />
+        </div>
+      ) : null}
       {mindmap.generationWarnings?.length ? <div role="status" className="mb-2 shrink-0 rounded-xl border border-warning-border bg-warning-subtle px-3 py-2 text-xs leading-relaxed text-body">
         {mindmap.generationWarnings.map((warning) => <p key={warning}>{warning}</p>)}
       </div> : null}

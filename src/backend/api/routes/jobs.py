@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
-from backend.api.adapters.job_status import JobProgressAccumulator, stage_progress_value
+from backend.api.adapters.job_status import JobProgressAccumulator, build_ai_summary_pipeline_payload, stage_progress_value
 from backend.api.dependencies import JobRepositoryDep, WorkspaceServicesDep, get_workspace_context
 from backend.video_summary.infrastructure.rag.rag_models import rag_index_embedding_required_message
 from backend.core.context import WorkspaceContext
@@ -66,18 +66,38 @@ def job_statistics(job_repository: JobRepositoryDep, context: WorkspaceContext =
 
 
 @router.get("/api/jobs/{job_id}")
-def get_job(job_id: str, job_repository: JobRepositoryDep, context: WorkspaceContext = Depends(get_workspace_context)) -> dict[str, object]:
+def get_job(
+    job_id: str,
+    job_repository: JobRepositoryDep,
+    services: WorkspaceServicesDep,
+    context: WorkspaceContext = Depends(get_workspace_context),
+) -> dict[str, object]:
     snapshot = job_repository.get(job_id, workspace_id=context.workspace_id, actor_id=context.actor_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="job not found")
     payload = job_snapshot_payload(snapshot)
-    payload["latest_event"] = job_repository.latest_events([job_id], workspace_id=context.workspace_id, actor_id=context.actor_id).get(job_id)
+    parent_event = job_repository.latest_events([job_id], workspace_id=context.workspace_id, actor_id=context.actor_id).get(job_id)
+    payload["latest_event"] = parent_event
     if snapshot.operation == "generate_series_batch":
         children = job_repository.children(job_id, workspace_id=context.workspace_id)
         payload["children"] = [job_snapshot_payload(child) for child in children]
         payload["dispatch_complete"] = (snapshot.status in {"waiting_children", "succeeded"}
             or job_repository.series_batch_dispatch_complete(job_id, workspace_id=context.workspace_id))
         payload["batch_complete"] = snapshot.status in _TERMINAL_STATUSES and all(child.status in _TERMINAL_STATUSES for child in children)
+    elif snapshot.operation == "generate_video_ai_summary":
+        children = job_repository.children(job_id, workspace_id=context.workspace_id)
+        child_events = job_repository.latest_events([child.id for child in children], workspace_id=context.workspace_id, actor_id=context.actor_id)
+        payload["children"] = [{**job_snapshot_payload(child), "latest_event": child_events.get(child.id)} for child in children]
+        cache_root = getattr(getattr(services, "linked_series_workspace", None), "cache_root", None)
+        request_meta = job_repository.job_request_meta(job_id, workspace_id=context.workspace_id) if hasattr(job_repository, "job_request_meta") else None
+        payload["pipeline"] = build_ai_summary_pipeline_payload(
+            snapshot=snapshot,
+            parent_event=parent_event,
+            children=children,
+            child_events=child_events,
+            cache_root=cache_root,
+            request_meta=request_meta,
+        )
     return payload
 
 

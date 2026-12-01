@@ -404,3 +404,140 @@ def durable_status(repository, *, workspace_id: str, resource_id: str, operation
             "active_jobs": active_jobs,
         })
     return snapshot
+
+
+def _stage_percent_for_job(status: str, latest_event: dict | None, operation: str) -> int:
+    if status == "succeeded":
+        return 100
+    if status in {"queued", "pending", "skipped"}:
+        return 0
+    if latest_event:
+        raw_progress = latest_event.get("stage_progress")
+        stage = latest_event.get("stage")
+        detail = latest_event.get("detail")
+        local = stage_progress_value(stage, raw_progress, detail)
+        if local is not None:
+            return max(0, min(99, int(round(local))))
+        normalized = normalize_stage_progress(stage, raw_progress, detail)
+        if normalized > 0:
+            return max(0, min(99, int(round(normalized))))
+    return 10 if status == "running" else 0
+
+
+def build_ai_summary_pipeline_payload(
+    *,
+    snapshot,
+    parent_event: dict | None,
+    children: list,
+    child_events: dict[str, dict],
+    cache_root=None,
+    request_meta: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Build a unified 3-stage pipeline view (AI summary -> mindmap -> knowledge cards)."""
+    from backend.video_summary.generation.checkpoints import load_checkpoint_progress
+
+    meta = request_meta or getattr(snapshot, "request_payload", None) or {}
+    include_artifacts = meta.get("include_artifacts", True) is not False
+    checkpoint_job_id = str(meta.get("checkpoint_job_id") or meta.get("_checkpoint_job_id") or snapshot.id)
+    checkpoint = load_checkpoint_progress(cache_root, checkpoint_job_id) if cache_root is not None else None
+
+    parent_status = snapshot.status
+    parent_progress = _stage_percent_for_job(parent_status, parent_event, snapshot.operation)
+    if checkpoint and parent_status not in _TERMINAL_STATUSES and checkpoint.get("total_parts", 0) > 0:
+        part_pct = int(round(checkpoint["completed_parts"] / checkpoint["total_parts"] * 100))
+        parent_progress = max(parent_progress, min(99, part_pct))
+
+    stages: list[dict[str, object]] = [
+        {
+            "id": "ai_summary",
+            "label": "AI 概括",
+            "job_id": snapshot.id,
+            "status": parent_status,
+            "progress": parent_progress,
+            "stage": (parent_event or {}).get("stage") or parent_status,
+            "detail": (parent_event or {}).get("detail") or (checkpoint or {}).get("detail") or "",
+            "error": snapshot.failure_detail if parent_status == "failed" else None,
+            "checkpoint": (
+                {
+                    "completed_parts": checkpoint["completed_parts"],
+                    "total_parts": checkpoint["total_parts"],
+                    "completed_visual_batches": checkpoint["completed_visual_batches"],
+                    "total_visual_batches": checkpoint["total_visual_batches"],
+                }
+                if checkpoint
+                else None
+            ),
+        }
+    ]
+
+    if include_artifacts:
+        by_op: dict[str, object] = {}
+        for child in children:
+            by_op[child.operation] = child
+        artifact_specs = (
+            ("mindmap", "思维导图", "generate_video_mindmap"),
+            ("knowledge_cards", "知识卡片", "generate_video_knowledge_cards"),
+        )
+        for stage_id, label, operation in artifact_specs:
+            child = by_op.get(operation)
+            if child is not None:
+                event = child_events.get(child.id)
+                stages.append(
+                    {
+                        "id": stage_id,
+                        "label": label,
+                        "job_id": child.id,
+                        "status": child.status,
+                        "progress": _stage_percent_for_job(child.status, event, operation),
+                        "stage": (event or {}).get("stage") or child.status,
+                        "detail": (event or {}).get("detail") or "",
+                        "error": child.failure_detail if child.status == "failed" else None,
+                    }
+                )
+            else:
+                inferred_status = "skipped" if parent_status in {"failed", "cancelled"} else (
+                    "failed"
+                    if parent_status == "succeeded" and (parent_event or {}).get("stage") == "auxiliary_failed"
+                    else ("skipped" if parent_status == "succeeded" else "pending")
+                )
+                stages.append(
+                    {
+                        "id": stage_id,
+                        "label": label,
+                        "job_id": None,
+                        "status": inferred_status,
+                        "progress": 0,
+                        "stage": inferred_status,
+                        "detail": (
+                            "等待 AI 概括完成后自动生成"
+                            if inferred_status == "pending"
+                            else ("排队失败，可单独重试" if inferred_status == "failed" else "")
+                        ),
+                        "error": "未能自动加入队列，请单独重试。" if inferred_status == "failed" else None,
+                    }
+                )
+
+    weights = {"ai_summary": 0.6, "mindmap": 0.2, "knowledge_cards": 0.2}
+    total_weight = sum(weights.get(item["id"], 0.2) for item in stages) or 1.0
+    overall = int(
+        round(
+            sum(item["progress"] * weights.get(item["id"], 0.2) for item in stages) / total_weight
+        )
+    )
+    active_stage = next(
+        (item["id"] for item in stages if item["status"] in {"running", "retrying", "queued", "cancelling"}),
+        None,
+    )
+    terminal_set = {"succeeded", "failed", "cancelled", "skipped"}
+    complete = all(item["status"] in terminal_set for item in stages)
+    has_failed = any(item["status"] == "failed" for item in stages)
+    current_stage = active_stage or ("failed" if has_failed else ("completed" if complete else "ai_summary"))
+    if complete and not has_failed and all(item["status"] in {"succeeded", "skipped"} for item in stages) and parent_status == "succeeded":
+        overall = 100
+    return {
+        "stages": stages,
+        "current_stage": current_stage,
+        "overall_progress": max(0, min(100, overall)),
+        "complete": complete,
+        "has_failed_stage": has_failed,
+    }

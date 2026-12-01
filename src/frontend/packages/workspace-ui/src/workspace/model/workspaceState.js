@@ -490,6 +490,8 @@ export function createInitialWorkspaceState({storage=window.localStorage,ui={},p
     aiSummaryLoading: false,
     generatingAiSummary: false,
     aiSummaryJobsByKey: loadAiSummaryJobs(storage),
+    aiSummaryPipelineByKey: {},
+    aiSummaryCheckpointByKey: {},
     aiSummaryNotice: "",
     mindmapLoading: false,
     mindmapError: "",

@@ -225,10 +225,15 @@ class SqlJobRepository:
             self._release_reservation(reservation, "existing job reused")
         return submitted
 
-    def submit_video_ai_summary(self, context, *, series_id, video_id, template, request_id=None) -> SubmittedJob:
+    def submit_video_ai_summary(self, context, *, series_id, video_id, template, request_id=None, include_artifacts=True) -> SubmittedJob:
         """原子受理一次付费生成意图；重放收据不再排队、占额或复用他人的任务。"""
         operation = "generate_video_ai_summary"
-        payload = {"series_id": series_id, "video_id": video_id, "template": template}
+        payload = {
+            "series_id": series_id,
+            "video_id": video_id,
+            "template": template,
+            **({"include_artifacts": False} if include_artifacts is False else {}),
+        }
         scope_id = hashlib.sha256(json.dumps([context.workspace_id, context.actor_id, operation],
             ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
         fingerprint = _request_hash({"operation": operation, "resource_type": "video", "resource_id": video_id,
@@ -551,6 +556,66 @@ class SqlJobRepository:
                 lease_expires_at=lease_expires_at,
                 actor_id=job.actor_id,
             )
+
+    def latest_ai_summary_state(
+        self,
+        *,
+        workspace_id: str,
+        actor_id: str,
+        video_id: str,
+    ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+        """Return (active_job, latest_unpublished_interrupted_job) for one video's AI summary."""
+        with self._session_factory() as session:
+            active = session.scalar(
+                select(Job)
+                .where(
+                    Job.workspace_id == workspace_id,
+                    Job.actor_id == actor_id,
+                    Job.resource_type == "video",
+                    Job.resource_id == video_id,
+                    Job.operation == "generate_video_ai_summary",
+                    Job.status.in_(("queued", "retrying", "running", "cancelling", "waiting_children")),
+                )
+                .order_by(Job.created_at.desc(), Job.id.desc())
+                .limit(1)
+            )
+            interrupted = session.scalar(
+                select(Job)
+                .where(
+                    Job.workspace_id == workspace_id,
+                    Job.actor_id == actor_id,
+                    Job.resource_type == "video",
+                    Job.resource_id == video_id,
+                    Job.operation == "generate_video_ai_summary",
+                    Job.status.in_(("failed", "cancelled")),
+                    Job.result_content_version.is_(None),
+                )
+                .order_by(Job.created_at.desc(), Job.id.desc())
+                .limit(1)
+            )
+            def _pack(row):
+                if row is None:
+                    return None
+                payload = dict(row.request_payload or {})
+                return {
+                    "snapshot": _snapshot(row),
+                    "checkpoint_job_id": str(payload.get("_checkpoint_job_id") or row.id),
+                    "template": payload.get("template"),
+                    "include_artifacts": payload.get("include_artifacts", True) is not False,
+                }
+            return (_pack(active), _pack(interrupted))
+
+    def job_request_meta(self, job_id: str, *, workspace_id: str) -> dict[str, object]:
+        with self._session_factory() as session:
+            row = session.scalar(select(Job).where(Job.id == job_id, Job.workspace_id == workspace_id))
+            if row is None:
+                return {}
+            payload = dict(row.request_payload or {})
+            return {
+                "checkpoint_job_id": str(payload.get("_checkpoint_job_id") or row.id),
+                "template": payload.get("template"),
+                "include_artifacts": payload.get("include_artifacts", True) is not False,
+            }
 
     def checkpoint_job_id_for(self, claim: ClaimedJob) -> str:
         """Choose the job whose successful generation steps may be resumed.

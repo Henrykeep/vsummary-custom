@@ -275,3 +275,100 @@
     transition: none;
   }
 }
+
+/* Class-notes highlight, callout emphasis, math & code protection, and print layout */
+.workspace-md-highlight {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgb(var(--accent) / 0.14);
+  color: rgb(var(--strong));
+  font-weight: 500;
+}
+
+.dark .workspace-md-highlight {
+  background: rgb(var(--accent) / 0.22);
+  color: rgb(var(--strong));
+}
+
+.workspace-summary-document .markdown-body blockquote {
+  margin: 1.25em 0;
+  padding: 0.75rem 1rem;
+  border-left: 2px solid rgb(var(--accent) / 0.7);
+  border-radius: 0 8px 8px 0;
+  background: rgb(var(--sunken) / 0.65);
+  color: rgb(var(--body));
+}
+
+.workspace-summary-document .markdown-body pre {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 8px;
+}
+
+.workspace-summary-document .markdown-body .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 4px;
+}
+
+@media print {
+  .workspace-sidebar-surface,
+  .workspace-sidebar-resizer,
+  .workspace-toolbar-surface,
+  .workspace-learning-header,
+  .workspace-summary-controls,
+  .workspace-reading-toolbar,
+  .workspace-content-outline-nav,
+  .workspace-study-companion-rail,
+  [role="status"][aria-label="统一生成进度"],
+  [role="status"][aria-label="断点续跑提示"] {
+    display: none !important;
+  }
+
+  .workspace-app-shell,
+  .workspace-main-surface,
+  .workspace-learning-stage,
+  .workspace-learning-sheet,
+  .workspace-learning-body,
+  .workspace-focus-content,
+  .workspace-reading-pane,
+  .workspace-reading-body {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111214 !important;
+  }
+
+  .workspace-summary-view,
+  .workspace-summary-document {
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .workspace-summary-document .markdown-body h1,
+  .workspace-summary-document .markdown-body h2,
+  .workspace-summary-document .markdown-body h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .workspace-summary-document .markdown-body pre,
+  .workspace-summary-document .markdown-body blockquote,
+  .workspace-summary-document .markdown-body table,
+  .workspace-summary-document .markdown-body figure,
+  .workspace-summary-document .markdown-body .katex-display {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .workspace-md-highlight {
+    background: #eceff4 !important;
+    color: #111214 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

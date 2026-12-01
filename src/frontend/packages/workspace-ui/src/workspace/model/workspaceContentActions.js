@@ -679,28 +679,45 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
     const videoId = state.selectedVideoId;
     const videoKey = buildVideoKey(seriesId, videoId);
     dispatch({ type: "mindmap_generation_started", videoKey, startedAt: Date.now() / 1000 });
+    dispatch({ type: "ai_summary_pipeline_stage_updated", videoKey, stageId: "mindmap", patch: { status: "running", progress: 10, error: null, detail: "正在重试生成思维导图…" } });
 
     try {
       const submitted = await generateVideoMindmap(seriesId, videoId, maxDepth);
       const unsubscribe = subscribeDurableJobProgress(submitted.jobId, async (snapshot) => {
         dispatch({ type: "mindmap_generation_progress_updated", snapshot });
+        if (snapshot.status === "running" || snapshot.status === "queued") {
+          dispatch({
+            type: "ai_summary_pipeline_stage_updated",
+            videoKey,
+            stageId: "mindmap",
+            patch: {
+              status: snapshot.status,
+              progress: typeof snapshot.progress === "number" ? snapshot.progress : 25,
+              detail: snapshot.detail || "正在生成思维导图…",
+            },
+          });
+        }
         if (snapshot.status === "completed") {
           unsubscribe();
           const mindmap = await loadVideoMindmap(seriesId, videoId);
           dispatch({ type: "mindmap_generation_progress_cleared" });
-          dispatch({ type: "mindmap_generation_succeeded", mindmap });
+          dispatch({ type: "mindmap_generation_succeeded", seriesId, videoId, mindmap });
         }
         if (snapshot.status === "failed" || snapshot.status === "cancelled") {
           unsubscribe();
           dispatch({ type: "mindmap_generation_progress_cleared" });
-          dispatch({ type: "load_failed", message: snapshot.error || snapshot.detail || "生成失败" });
+          const message = snapshot.error || snapshot.detail || "生成失败";
+          dispatch({ type: "ai_summary_pipeline_stage_updated", videoKey, stageId: "mindmap", patch: { status: snapshot.status, error: message } });
+          dispatch({ type: "load_failed", message });
         }
       });
     } catch (error) {
       dispatch({ type: "mindmap_generation_progress_cleared" });
+      const message = error instanceof Error ? error.message : "生成失败";
+      dispatch({ type: "ai_summary_pipeline_stage_updated", videoKey, stageId: "mindmap", patch: { status: "failed", error: message } });
       dispatch({
         type: "load_failed",
-        message: error instanceof Error ? error.message : "生成失败",
+        message,
       });
     }
   }
@@ -839,6 +856,24 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
   async function onGenerateAiSummary(template = DEFAULT_AI_SUMMARY_TEMPLATE) {
     const result = await generateAiSummaryForTarget(state.selectedSeriesId, state.selectedVideoId, template);
     return result.status === "submitted";
+  }
+
+  async function onRetryPipelineStage(stageId) {
+    if (!state.selectedSeriesId || !state.selectedVideoId) return false;
+    const videoKey = buildVideoKey(state.selectedSeriesId, state.selectedVideoId);
+    const checkpoint = state.aiSummaryCheckpointByKey?.[videoKey];
+    if (stageId === "mindmap") {
+      await onGenerateMindmap(null);
+      return true;
+    }
+    if (stageId === "knowledge_cards") {
+      await onGenerateKnowledgeCards();
+      return true;
+    }
+    if (stageId === "ai_summary") {
+      return onGenerateAiSummary(checkpoint?.template || DEFAULT_AI_SUMMARY_TEMPLATE);
+    }
+    return false;
   }
 
   async function onGenerateImportedSummary({ seriesId, videoId, template = DEFAULT_AI_SUMMARY_TEMPLATE } = {}) {
@@ -1300,6 +1335,7 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
     onCancelGeneration,
     onCreateNote,
     onGenerateAiSummary,
+    onRetryPipelineStage,
     onGenerateImportedSummary,
     onResumeAiSummary,
     onForgetAiSummary,

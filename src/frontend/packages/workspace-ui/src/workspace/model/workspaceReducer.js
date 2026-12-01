@@ -37,6 +37,7 @@ import { applyChatStreamEvent, appendChatThreadMessage } from "./workspaceChatSt
 import { PLAYGROUND_SERIES_ID } from "./workspaceControllerConstants";
 import { buildVideoKey, updateVideoCardInLibrary } from "./workspaceControllerUtils";
 import { loadAiSummaryJobs, matchesAiSummaryOperation, persistAiSummaryJobChange } from "./aiSummaryJobs";
+import { applyPipelineStageUpdate } from "./aiSummaryPipeline";
 import { isCurrentVideo, knowledgeCardsForSelection, matchesKnowledgeCardsTask, updateKnowledgeCardsTask } from "./knowledgeCardsState";
 import { mergeVideoContentLibrary, reduceVideoContentRead } from "./videoContentReads";
 
@@ -415,9 +416,33 @@ function reduceWorkspaceAction(state, action) {
     return { ...state, aiSummaryJobsByKey: jobs, ...(action.videoKey === buildVideoKey(state.selectedSeriesId, state.selectedVideoId)
       ? { generatingAiSummary: false, aiSummaryLoading: false, aiSummaryNotice: "", error: "" } : {}) };
   }
+  if (action.type === "ai_summary_pipeline_updated") {
+    const next = { ...(state.aiSummaryPipelineByKey ?? {}) };
+    if (action.pipeline) next[action.videoKey] = action.pipeline;
+    else delete next[action.videoKey];
+    return { ...state, aiSummaryPipelineByKey: next };
+  }
+  if (action.type === "ai_summary_pipeline_stage_updated") {
+    const existing = state.aiSummaryPipelineByKey?.[action.videoKey];
+    if (!existing) return state;
+    return {
+      ...state,
+      aiSummaryPipelineByKey: {
+        ...state.aiSummaryPipelineByKey,
+        [action.videoKey]: applyPipelineStageUpdate(existing, action.stageId, action.patch),
+      },
+    };
+  }
+  if (action.type === "ai_summary_checkpoint_loaded") {
+    const next = { ...(state.aiSummaryCheckpointByKey ?? {}) };
+    if (action.checkpoint?.resumable) next[action.videoKey] = action.checkpoint;
+    else delete next[action.videoKey];
+    return { ...state, aiSummaryCheckpointByKey: next };
+  }
   if (action.type === "ai_summary_job_registered") {
     const operation = {
       seriesId: action.seriesId, videoId: action.videoId, jobId: action.jobId,
+      ...(action.template ? { template: action.template } : {}),
     };
     const updated = persistAiSummaryJobChange(state.preferenceStorage, action.videoKey, operation, operation);
     const jobs = { ...state.aiSummaryJobsByKey, ...updated.jobs };
@@ -1112,7 +1137,16 @@ function reduceWorkspaceAction(state, action) {
         knowledgeCardsReadRequestId: action.requestId ?? null,
       };
     case "knowledge_cards_generation_started": {
-      const next = updateKnowledgeCardsTask(state, action, { seriesId: action.seriesId, videoId: action.videoId, operationId: action.operationId, pendingSubmission: true,
+      const kcVideoKey = buildVideoKey(action.seriesId, action.videoId);
+      const existingPipeline = state.aiSummaryPipelineByKey?.[kcVideoKey];
+      const baseState = existingPipeline ? {
+        ...state,
+        aiSummaryPipelineByKey: {
+          ...state.aiSummaryPipelineByKey,
+          [kcVideoKey]: applyPipelineStageUpdate(existingPipeline, "knowledge_cards", { status: "running", progress: 10, error: null, detail: "正在重试生成知识卡片…" }),
+        },
+      } : state;
+      const next = updateKnowledgeCardsTask(baseState, action, { seriesId: action.seriesId, videoId: action.videoId, operationId: action.operationId, pendingSubmission: true,
         jobId: null, resultPending: false, syncPaused: false, error: "", readRevision: 0,
         snapshot: { ...createRunningSnapshot("正在准备生成知识卡片"), status: "queued", startedAt: action.startedAt } });
       return isCurrentVideo(state, action) ? { ...next, ...knowledgeCardsForSelection(next, action.seriesId, action.videoId) } : next;
@@ -1136,7 +1170,15 @@ function reduceWorkspaceAction(state, action) {
     case "knowledge_cards_sync_paused": {
       if (!matchesKnowledgeCardsTask(state, action)) return state;
       const paused = action.type === "knowledge_cards_sync_paused";
-      const next = updateKnowledgeCardsTask(state, action, { pendingSubmission: false, syncPaused: paused,
+      const kcVideoKey = buildVideoKey(action.seriesId ?? state.selectedSeriesId, action.videoId ?? state.selectedVideoId);
+      const existingPipeline = state.aiSummaryPipelineByKey?.[kcVideoKey];
+      const pipelinePatch = !paused && existingPipeline ? {
+        aiSummaryPipelineByKey: {
+          ...state.aiSummaryPipelineByKey,
+          [kcVideoKey]: applyPipelineStageUpdate(existingPipeline, "knowledge_cards", { status: action.status === "cancelled" ? "cancelled" : "failed", error: action.message || "知识卡片生成失败" }),
+        },
+      } : {};
+      const next = updateKnowledgeCardsTask({ ...state, ...pipelinePatch }, action, { pendingSubmission: false, syncPaused: paused,
         resultPending: paused && Boolean(action.completed), error: action.message,
         ...(paused ? {} : { snapshot: { status: action.status ?? "failed", error: action.message } }) });
       return isCurrentVideo(state, action) ? { ...next, ...knowledgeCardsForSelection(next, action.seriesId, action.videoId) } : next;
@@ -1153,7 +1195,15 @@ function reduceWorkspaceAction(state, action) {
         ...(task?.syncPaused ? knowledgeCardsForSelection(next, scope.seriesId, scope.videoId) : {}) };
     }
     case "knowledge_cards_loaded": {
-      let next = state;
+      const kcVideoKey = buildVideoKey(action.seriesId ?? state.selectedSeriesId, action.videoId ?? state.selectedVideoId);
+      const existingPipeline = state.aiSummaryPipelineByKey?.[kcVideoKey];
+      let next = existingPipeline ? {
+        ...state,
+        aiSummaryPipelineByKey: {
+          ...state.aiSummaryPipelineByKey,
+          [kcVideoKey]: applyPipelineStageUpdate(existingPipeline, "knowledge_cards", { status: "succeeded", progress: 100, error: null, detail: "知识卡片已生成" }),
+        },
+      } : state;
       if (action.operationId != null) {
         if (!matchesKnowledgeCardsTask(state, action)) return state;
         next = updateKnowledgeCardsTask(state, action, { pendingSubmission: false, resultPending: false, syncPaused: false, error: "",
@@ -1236,9 +1286,14 @@ function reduceWorkspaceAction(state, action) {
       return { ...state, savingNote: false };
     case "ai_summary_loading_started":
       return { ...state, aiSummaryLoading: true, error: "" };
-    case "ai_summary_loaded":
+    case "ai_summary_loaded": {
+      const videoKey = buildVideoKey(action.seriesId ?? state.selectedSeriesId, action.videoId ?? state.selectedVideoId);
+      const checkpoints = { ...(state.aiSummaryCheckpointByKey ?? {}) };
+      delete checkpoints[videoKey];
       return { ...state, aiSummary: action.summary, aiSummaryLoading: false, generatingAiSummary: false, aiSummaryNotice: "", error: "",
+        aiSummaryCheckpointByKey: checkpoints,
         tools: state.tools && action.summary ? { ...state.tools, aiSummary: { ...state.tools.aiSummary, generated: true, status: "ready" } } : state.tools };
+    }
     case "ai_summary_existing_loaded":
       if (!matchesAiSummaryOperation(state.aiSummaryJobsByKey?.[buildVideoKey(action.seriesId, action.videoId)], action.expected)) return state;
       return { ...state, aiSummary: action.summary, aiSummaryLoading: false };
@@ -1986,9 +2041,17 @@ function reduceWorkspaceAction(state, action) {
         mindmapGenerationProgress: { ...createRunningSnapshot("正在准备生成思维导图"), startedAt: action.startedAt },
         error: "",
       };
-    case "mindmap_generation_succeeded":
+    case "mindmap_generation_succeeded": {
+      const mmVideoKey = buildVideoKey(action.seriesId ?? state.selectedSeriesId, action.videoId ?? state.selectedVideoId);
+      const existingPipeline = state.aiSummaryPipelineByKey?.[mmVideoKey];
       return createMindmapLoadedState(action.mindmap, {
         ...state,
+        ...(existingPipeline ? {
+          aiSummaryPipelineByKey: {
+            ...state.aiSummaryPipelineByKey,
+            [mmVideoKey]: applyPipelineStageUpdate(existingPipeline, "mindmap", { status: "succeeded", progress: 100, error: null, detail: "思维导图已生成" }),
+          },
+        } : {}),
         tools: state.tools == null
           ? state.tools
           : {
@@ -2002,6 +2065,7 @@ function reduceWorkspaceAction(state, action) {
           },
         generatingMindmapKey: null,
       });
+    }
     case "chat_directory_loading_started":
       return { ...state, chatDirectoryByScope: { ...state.chatDirectoryByScope,
         [action.scopeKey]: { ...state.chatDirectoryByScope?.[action.scopeKey], loading: true, error: "", requestId: action.requestId } } };

@@ -6,6 +6,7 @@ import ReactMarkdown, {defaultUrlTransform} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { remarkRepairBoldDelimiterFlanking } from "../../model/markdownBoldCompat";
+import { remarkHighlightMarks } from "../../model/markdownHighlightMarks";
 import { remarkCitationLinks } from "../../model/markdownCitations";
 import { createNoteImageMarkerPattern } from "../../model/noteImageMarkers";
 import { remarkOmitImagePlaceholders } from "../../model/markdownImages";
@@ -535,7 +536,7 @@ function MarkdownSegment({ content, citations, citationAliases, headingIds, onOp
     () => normalizeMathDelimiters(replaceNoteImageMarkers(content, noteImageContext)),
     [content, noteImageContext],
   );
-  const remarkPlugins = useMemo(() => [remarkGfm, remarkMath, remarkRepairBoldDelimiterFlanking, remarkOmitImagePlaceholders, [remarkCitationLinks, { citationIds: normalizedCitations.map((citation) => citation.id), citationAliases }]], [normalizedCitations, citationAliases]);
+  const remarkPlugins = useMemo(() => [remarkGfm, remarkMath, remarkRepairBoldDelimiterFlanking, remarkHighlightMarks, remarkOmitImagePlaceholders, [remarkCitationLinks, { citationIds: normalizedCitations.map((citation) => citation.id), citationAliases }]], [normalizedCitations, citationAliases]);
   const citationMap = useMemo(() => new Map(normalizedCitations.map((citation) => [citation.id, citation])), [normalizedCitations]);
   const renderContext = useMemo(
     () => ({ citationMap, headingIds, onOpenCitationReference, onSeek, onOpenTranscriptAtTime }),

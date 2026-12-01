@@ -5,6 +5,7 @@ import { CopyToClipboardButton } from "../shared/CopyToClipboardButton";
 import { WorkspaceFeedbackBanner } from "../shared/WorkspaceFeedbackBanner";
 import { WorkspaceStateBlock } from "../shared/WorkspaceStateBlock";
 import { WorkspaceGenerationStatus } from "../shared/WorkspaceGenerationStatus";
+import { WorkspacePipelineProgressBar } from "../shared/WorkspacePipelineProgressBar";
 import { WorkspaceMarkdownMessage } from "../shared/WorkspaceMarkdownMessage";
 import { WorkspaceProviderSelect } from "../shared/WorkspaceSettingsControls";
 import { findContentScrollContainer } from "../shared/WorkspaceContentOutline";
@@ -174,6 +175,8 @@ export function WorkspaceKnowledgeCardsView({
   onGenerateKnowledgeCards,
   onClearKnowledgeCardsFeedback,
   onOpenCitationReference,
+  pipeline = null,
+  onRetryPipelineStage = null,
 }) {
   const cardsGridRef = useRef(null);
   const hasKnowledgeCards = Boolean(knowledgeCards?.cards?.length);
@@ -213,6 +216,11 @@ export function WorkspaceKnowledgeCardsView({
         title="知识卡片尚未生成"
         description="从完整原文整理概念、方法和辨析，保留步骤、例子与适用条件，并支持回看依据。"
       >
+        {pipeline ? (
+          <div className="mb-3 w-full max-w-2xl">
+            <WorkspacePipelineProgressBar pipeline={pipeline} onRetryStage={onRetryPipelineStage} />
+          </div>
+        ) : null}
         <button
           type="button"
           onClick={onGenerateKnowledgeCards}

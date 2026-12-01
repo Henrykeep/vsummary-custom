@@ -428,7 +428,9 @@ def build_workspace_services(
         template = claim.request_payload.get("template", "general")
         if not isinstance(template, str) or not template.strip():
             raise ValueError("template must be a non-empty string.")
+        checkpoint_job_id = job_repository.checkpoint_job_id_for(claim)
         with (
+            bind_generation_checkpoints(workspace.cache_root, checkpoint_job_id),
             bind_note_generation_progress(
                 lambda stage, detail, progress: reporter.update(stage, progress, detail)
             ),
@@ -445,6 +447,7 @@ def build_workspace_services(
             )
         if summary is None:
             raise LookupError("Video source does not exist; cannot generate an AI summary.")
+        clear_generation_checkpoints(workspace.cache_root, checkpoint_job_id)
 
     operation_handlers["generate_video_knowledge_cards"] = run_video_knowledge_cards_job
     operation_handlers["generate_video_ai_summary"] = run_video_ai_summary_job

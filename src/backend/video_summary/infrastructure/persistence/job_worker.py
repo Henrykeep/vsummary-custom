@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import inspect
 import logging
 import math
 import socket
@@ -344,8 +345,21 @@ class SqlJobWorker:
                     )
                 )
                 if should_enqueue_artifacts and after_summary is not None:
-                    failed=await after_summary(str(claim.request_payload['series_id']),claim.resource_id,
-                        on_progress=_artifact_progress(reporter))
+                    after_kwargs = {"on_progress": _artifact_progress(reporter)}
+                    if (
+                        claim.operation == "generate_video_ai_summary"
+                        and claim.request_payload.get("include_artifacts", True) is not False
+                    ):
+                        try:
+                            if "artifacts_override" in inspect.signature(after_summary).parameters:
+                                after_kwargs["artifacts_override"] = ("mindmap", "knowledge_cards")
+                        except (TypeError, ValueError):
+                            pass
+                    failed = await after_summary(
+                        str(claim.request_payload["series_id"]),
+                        claim.resource_id,
+                        **after_kwargs,
+                    )
                     if failed:
                         reporter.update('auxiliary_failed',100,'视频已生成，部分附加产物生成失败。')
                         detail = "视频已生成；自动生成失败：" + ", ".join(failed)

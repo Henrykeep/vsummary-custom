@@ -51,6 +51,11 @@ def checkpoint_enabled() -> bool:
     return _scope.get() is not None
 
 
+def current_checkpoint_job_id() -> str | None:
+    scope = _scope.get()
+    return scope[1] if scope is not None else None
+
+
 def checkpoint_identity(payload: object) -> str:
     return sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
 
@@ -132,6 +137,118 @@ def store_checkpoint(stage: str, identity: str, payload: dict) -> None:
         LOGGER.warning("Unable to save optional generation checkpoint", extra={"stage": stage})
 
 
+def store_checkpoint_progress(
+    *,
+    stage: str,
+    template: str | None = None,
+    completed_parts: int | None = None,
+    total_parts: int | None = None,
+    completed_visual_batches: int | None = None,
+    total_visual_batches: int | None = None,
+    detail: str = "",
+) -> None:
+    """Persist lightweight, bounded resume progress beside job checkpoints."""
+    scope = _scope.get()
+    if scope is None or not isinstance(stage, str) or not stage.strip():
+        return
+    root, job_id = scope
+    path = root / "progress.json"
+    try:
+        require_cache_path(root, path)
+        with _locks.hold(str(path)), checkpoint_directory_lock(root):
+            require_cache_path(root, path)
+            existing: dict[str, object] = {}
+            if path.is_file() and path.stat().st_size <= 64 * 1024:
+                try:
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict) and raw.get("version") == 1 and raw.get("job_id") == job_id:
+                        existing = raw
+                except (OSError, ValueError, TypeError):
+                    existing = {}
+            now = time.time()
+            resolved_completed_parts = (
+                max(0, int(completed_parts))
+                if completed_parts is not None
+                else max(0, int(existing.get("completed_parts", 0)))
+            )
+            resolved_total_parts = (
+                max(resolved_completed_parts, int(total_parts))
+                if total_parts is not None
+                else max(resolved_completed_parts, int(existing.get("total_parts", 0)))
+            )
+            resolved_completed_visual = (
+                max(0, int(completed_visual_batches))
+                if completed_visual_batches is not None
+                else max(0, int(existing.get("completed_visual_batches", 0)))
+            )
+            resolved_total_visual = (
+                max(resolved_completed_visual, int(total_visual_batches))
+                if total_visual_batches is not None
+                else max(resolved_completed_visual, int(existing.get("total_visual_batches", 0)))
+            )
+            payload = {
+                "version": 1,
+                "job_id": job_id,
+                "stage": stage.strip(),
+                "template": template if isinstance(template, str) and template.strip() else existing.get("template"),
+                "completed_parts": resolved_completed_parts,
+                "total_parts": resolved_total_parts,
+                "completed_visual_batches": resolved_completed_visual,
+                "total_visual_batches": resolved_total_visual,
+                "detail": detail.strip() if isinstance(detail, str) and detail.strip() else str(existing.get("detail") or ""),
+                "updated_at": now,
+            }
+            atomic_write_text(path, json.dumps(payload, ensure_ascii=False, allow_nan=False))
+    except (OSError, ValueError, TypeError):
+        LOGGER.warning("Unable to save optional generation checkpoint progress", extra={"stage": stage})
+
+
+def load_checkpoint_progress(cache_dir: Path | None, job_id: str | None) -> dict | None:
+    """Read validated checkpoint progress if reusable stage data exists on disk."""
+    if cache_dir is None or not isinstance(job_id, str) or not _JOB_COMPONENT.fullmatch(job_id):
+        return None
+    root = cache_dir / "llm-checkpoints" / job_id
+    path = root / "progress.json"
+    try:
+        require_cache_path(root, path)
+        if not root.is_dir():
+            return None
+        with _locks.hold(str(path)), checkpoint_directory_lock(root):
+            require_cache_path(root, path)
+            if not path.is_file() or path.stat().st_size > 64 * 1024:
+                return None
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or raw.get("version") != 1 or raw.get("job_id") != job_id:
+                return None
+            updated_at = raw.get("updated_at")
+            if not isinstance(updated_at, (int, float)) or not 0 <= time.time() - updated_at <= MAX_CHECKPOINT_AGE_SECONDS:
+                return None
+            has_stage_file = any(
+                (root / f"{stage}.json").is_file()
+                for stage in ("ai-summary", "ai-summary-visual-fragments", "summary", "knowledge-cards")
+            )
+            if not has_stage_file:
+                return None
+            completed_parts = max(0, int(raw.get("completed_parts", 0)))
+            total_parts = max(completed_parts, int(raw.get("total_parts", 0)))
+            completed_visual = max(0, int(raw.get("completed_visual_batches", 0)))
+            total_visual = max(completed_visual, int(raw.get("total_visual_batches", 0)))
+            return {
+                "job_id": job_id,
+                "stage": str(raw.get("stage") or "generate_ai_summary"),
+                "template": raw.get("template") if isinstance(raw.get("template"), str) else None,
+                "completed_parts": completed_parts,
+                "total_parts": total_parts,
+                "completed_visual_batches": completed_visual,
+                "total_visual_batches": total_visual,
+                "detail": str(raw.get("detail") or ""),
+                "updated_at": float(updated_at),
+            }
+    except (OSError, ValueError, TypeError):
+        LOGGER.warning("Ignoring unreadable generation checkpoint progress")
+        return None
+
+
 def clear_generation_checkpoints(cache_dir: Path, job_id: str | None) -> None:
     if not isinstance(job_id, str) or not _JOB_COMPONENT.fullmatch(job_id):
         return
@@ -139,8 +256,8 @@ def clear_generation_checkpoints(cache_dir: Path, job_id: str | None) -> None:
     # a job-specific directory means a new generation can never overwrite the
     # previous job's cached ai-summary/summary responses while both are active.
     root = cache_dir / "llm-checkpoints" / job_id
-    for stage in _STAGES:
-        path = root / f"{stage}.json"
+    for filename in (*(f"{stage}.json" for stage in _STAGES), "progress.json"):
+        path = root / filename
         try:
             require_cache_path(root, path)
             if not root.is_dir():
@@ -153,4 +270,4 @@ def clear_generation_checkpoints(cache_dir: Path, job_id: str | None) -> None:
                 if isinstance(envelope, dict) and envelope.get("job_id") == job_id:
                     path.unlink()
         except (OSError, ValueError, TypeError):
-            LOGGER.warning("Unable to remove published generation checkpoint", extra={"stage": stage})
+            LOGGER.warning("Unable to remove published generation checkpoint", extra={"stage": filename})

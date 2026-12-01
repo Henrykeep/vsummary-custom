@@ -12,7 +12,7 @@ from uuid import UUID
 from typing import Literal
 
 ProcessingMode = Literal["summary", "transcript"]
-AiNoteTemplate = Literal["general", "minimal", "detailed", "tutorial", "academic", "life_journal", "task_oriented", "meeting_minutes"]
+AiNoteTemplate = Literal["general", "minimal", "detailed", "class_notes", "tutorial", "academic", "life_journal", "task_oriented", "meeting_minutes"]
 
 class GenerateVideoSummaryRequest(BaseModel):
     """请求生成单个视频的结构化总结。
@@ -83,6 +83,7 @@ class GenerateVideoAiSummaryRequest(BaseModel):
 
     template: AiNoteTemplate = "general"
     request_id: UUID | None = None
+    include_artifacts: bool = True
 
 
 class UpdateVideoAiSummaryRequest(BaseModel):

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { buildVideoKey } from "./workspaceControllerUtils";
 import { readVideoContent } from "./videoContentReads";
+import { normalizeAiSummaryPipeline } from "./aiSummaryPipeline";
 
 export function useAiSummaryJob({ api, dispatch, job, contentReadScope }) {
   const currentReadScope = useRef(contentReadScope);
@@ -9,15 +10,29 @@ export function useAiSummaryJob({ api, dispatch, job, contentReadScope }) {
     if (!job?.jobId || (job.phase && job.phase !== "confirmed")) return undefined;
     const { seriesId, videoId, jobId } = job;
     const scope = { seriesId, videoId };
+    const videoKey = buildVideoKey(seriesId, videoId);
     let stopped = false;
     let polling = false;
     let completed = false;
+    let summaryLoaded = false;
+    let mindmapLoaded = false;
+    let cardsLoaded = false;
+    let latestPipeline = null;
     let timer;
     let unsubscribe;
     let progressRevision = 0;
     let latestSequence = -1;
     const notice = (message) => {
       if (!stopped) dispatch({ type: "ai_summary_sync_pending", ...scope, message });
+    };
+    const updatePipeline = (snapshot) => {
+      if (stopped || !snapshot) return null;
+      if (!snapshot.pipeline && !latestPipeline) return null;
+      latestPipeline = normalizeAiSummaryPipeline(snapshot, latestPipeline);
+      if (latestPipeline) {
+        dispatch({ type: "ai_summary_pipeline_updated", videoKey, pipeline: latestPipeline });
+      }
+      return latestPipeline;
     };
     const progressNotice = (snapshot, fallback) => {
       const event = snapshot.latest_event ?? snapshot;
@@ -33,15 +48,44 @@ export function useAiSummaryJob({ api, dispatch, job, contentReadScope }) {
       stopped = true;
       window.clearTimeout(timer);
       unsubscribe?.();
-      dispatch({ type: "ai_summary_job_finished", ...scope, videoKey: buildVideoKey(seriesId, videoId), jobId,
+      dispatch({ type: "ai_summary_job_finished", ...scope, videoKey, jobId,
         ...(job.requestId ? { requestId: job.requestId } : {}) });
     };
     const pause = (phase, message) => {
       stopped = true;
       window.clearTimeout(timer);
       unsubscribe?.();
-      dispatch({ type: "ai_summary_operation_updated", videoKey: buildVideoKey(seriesId, videoId), expected: job, patch: { phase, message } });
+      dispatch({ type: "ai_summary_operation_updated", videoKey, expected: job, patch: { phase, message } });
       dispatch({ type: "ai_summary_generation_paused", ...scope });
+    };
+    const syncCompletedChildren = async (pipeline) => {
+      if (!pipeline || stopped) return;
+      const mindmapStage = pipeline.stages?.find((stage) => stage.id === "mindmap");
+      const cardsStage = pipeline.stages?.find((stage) => stage.id === "knowledge_cards");
+      if (mindmapStage?.status === "succeeded" && !mindmapLoaded && typeof api.loadVideoMindmap === "function") {
+        mindmapLoaded = true;
+        try {
+          const mindmap = await api.loadVideoMindmap(seriesId, videoId);
+          if (!stopped && mindmap) {
+            dispatch({ type: "mindmap_generation_succeeded", seriesId, videoId, mindmap });
+            void readVideoContent({ api, dispatch, ...currentReadScope.current, ...scope, parts: ["tools"] });
+          }
+        } catch {
+          mindmapLoaded = false;
+        }
+      }
+      if (cardsStage?.status === "succeeded" && !cardsLoaded && typeof api.loadVideoKnowledgeCards === "function") {
+        cardsLoaded = true;
+        try {
+          const cards = await api.loadVideoKnowledgeCards(seriesId, videoId);
+          if (!stopped && cards) {
+            dispatch({ type: "knowledge_cards_loaded", seriesId, videoId, knowledgeCards: cards });
+            void readVideoContent({ api, dispatch, ...currentReadScope.current, ...scope, parts: ["tools"] });
+          }
+        } catch {
+          cardsLoaded = false;
+        }
+      }
     };
     const poll = async () => {
       if (stopped || polling) return;
@@ -49,38 +93,50 @@ export function useAiSummaryJob({ api, dispatch, job, contentReadScope }) {
       window.clearTimeout(timer);
       const requestRevision = progressRevision;
       try {
-        if (!completed) {
+        let pipeline = latestPipeline;
+        if (!completed || (latestPipeline && !latestPipeline.complete)) {
           const snapshot = await api.loadJob(jobId);
           if (stopped) return;
-          if (snapshot.status === "failed" || snapshot.status === "cancelled") {
-            if (Number.isInteger(snapshot.result_content_version)) {
-              // The core note can commit before an optional follow-up is
-              // cancelled or fails. Re-read the published version instead of
-              // leaving the reader on stale content.
-              completed = true;
-              notice("正文已经保存，正在重新读取；无需再次生成。");
-            } else {
-              finish();
-              const eventDetail = snapshot.status !== "cancelled" || snapshot.latest_event?.stage === "cancelled"
-                ? snapshot.latest_event?.detail : null;
-              const failureDetail = [snapshot.failure_detail, snapshot.error, eventDetail, snapshot.status === "cancelled" ? null : snapshot.detail]
-                .find((message) => typeof message === "string" && message.trim());
-              dispatch({ type: "ai_summary_generation_failed", ...scope, message: failureDetail?.trim() || (snapshot.status === "cancelled" ? "AI 概括已取消" : "AI 概括生成失败") });
-              return;
+          pipeline = updatePipeline(snapshot);
+          if (!completed) {
+            if (snapshot.status === "failed" || snapshot.status === "cancelled") {
+              if (Number.isInteger(snapshot.result_content_version)) {
+                completed = true;
+                notice("正文已经保存，正在重新读取；无需再次生成。");
+              } else {
+                finish();
+                const eventDetail = snapshot.status !== "cancelled" || snapshot.latest_event?.stage === "cancelled"
+                  ? snapshot.latest_event?.detail : null;
+                const failureDetail = [snapshot.failure_detail, snapshot.error, eventDetail, snapshot.status === "cancelled" ? null : snapshot.detail]
+                  .find((message) => typeof message === "string" && message.trim());
+                dispatch({ type: "ai_summary_generation_failed", ...scope, message: failureDetail?.trim() || (snapshot.status === "cancelled" ? "AI 概括已取消" : "AI 概括生成失败") });
+                return;
+              }
             }
+            if (snapshot.status !== "failed" && snapshot.status !== "cancelled") {
+              completed = snapshot.status === "succeeded" || snapshot.status === "completed";
+            }
+            if (!completed && requestRevision === progressRevision) progressNotice(snapshot, "正在生成 AI 概括，可切换页面，返回后继续同步。");
           }
-          if (snapshot.status !== "failed" && snapshot.status !== "cancelled") {
-            completed = snapshot.status === "succeeded" || snapshot.status === "completed";
-          }
-          if (!completed && requestRevision === progressRevision) progressNotice(snapshot, "正在生成 AI 概括，可切换页面，返回后继续同步。");
         }
-        if (completed) {
+        if (completed && !summaryLoaded) {
           const summary = await api.loadVideoAiSummary(seriesId, videoId);
           if (!summary) throw new Error("生成结果暂未读取到");
           if (stopped) return;
-          finish();
+          summaryLoaded = true;
           dispatch({ type: "ai_summary_loaded", ...scope, summary });
           void readVideoContent({ api, dispatch, ...currentReadScope.current, ...scope, parts: ["tools"] });
+        }
+        if (completed) {
+          if (pipeline) {
+            await syncCompletedChildren(pipeline);
+            if (stopped) return;
+            if (pipeline.complete) {
+              finish();
+            }
+          } else {
+            finish();
+          }
         }
       } catch (error) {
         if (stopped) return;
@@ -109,6 +165,7 @@ export function useAiSummaryJob({ api, dispatch, job, contentReadScope }) {
         if (stopped) return;
         if (snapshot.connectionLost || ["completed", "succeeded", "failed", "cancelled"].includes(snapshot.status)) void poll();
         else if (typeof snapshot.detail === "string" && snapshot.detail.trim()) {
+          updatePipeline(snapshot);
           if (progressNotice(snapshot)) progressRevision += 1;
         }
       });
