@@ -72,6 +72,8 @@ from backend.video_summary.learning.reader_preferences import ReaderPreferenceSe
 from backend.video_summary.infrastructure.persistence.reader_preference_repository import SqlReaderPreferenceRepository
 from backend.video_summary.infrastructure.persistence.review_repository import SqlReviewRepository
 from backend.video_summary.infrastructure.persistence.learning_progress_repository import SqlLearningProgressRepository
+from backend.video_summary.infrastructure.persistence.learning_evidence_repository import SqlLearningEvidenceRepository
+from backend.video_summary.learning_evidence.service import LearningEvidenceService
 from backend.video_summary.search.service import WorkspaceSearchService
 from backend.video_summary.infrastructure.persistence.workspace_search_repository import SqlWorkspaceSearchRepository
 from backend.video_summary.reading.service import ReadingMarkService
@@ -720,6 +722,8 @@ def build_workspace_services(
         workspace_id=workspace.workspace_id, practice_repository=practice_repository))
     learning_progress_service = LearningProgressService(SqlLearningProgressRepository(workspace.session_factory,
         workspace_id=workspace.workspace_id))
+    learning_evidence_service = LearningEvidenceService(SqlLearningEvidenceRepository(workspace.session_factory,
+        workspace_id=workspace.workspace_id))
     search_service = WorkspaceSearchService(SqlWorkspaceSearchRepository(workspace.session_factory,
         workspace_id=workspace.workspace_id))
     reading_mark_service = ReadingMarkService(SqlReadingMarkRepository(workspace.session_factory,
@@ -742,6 +746,7 @@ def build_workspace_services(
         review_service=review_service,
         practice_issue_service=practice_issue_service,
         learning_progress_service=learning_progress_service,
+        learning_evidence_service=learning_evidence_service,
         search_service=search_service,
         reading_mark_service=reading_mark_service,
         reader_preference_service=reader_preference_service,

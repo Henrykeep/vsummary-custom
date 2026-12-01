@@ -29,6 +29,7 @@ from backend.api.routes.practice_issues import collection_router as practice_iss
 from backend.api.routes.practice_issues import router as practice_issues_router
 from backend.api.routes.reviews import router as reviews_router
 from backend.api.routes.learning_progress import router as learning_progress_router
+from backend.api.routes.learning_evidence import router as learning_evidence_router
 from backend.api.routes.workspace_search import router as workspace_search_router
 from backend.api.routes.reading_marks import router as reading_marks_router
 from backend.api.routes.reader_preferences import router as reader_preferences_router
@@ -84,6 +85,7 @@ def include_common_routers(app: FastAPI) -> None:
     app.include_router(practice_issues_router)
     app.include_router(reviews_router)
     app.include_router(learning_progress_router)
+    app.include_router(learning_evidence_router)
     app.include_router(workspace_search_router)
     app.include_router(reading_marks_router)
     app.include_router(reader_preferences_router)

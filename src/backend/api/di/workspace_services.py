@@ -22,6 +22,7 @@ from backend.video_summary.practice.service import PracticeService
 from backend.video_summary.practice.issue_service import PracticeIssueService
 from backend.video_summary.practice.review_service import ReviewService
 from backend.video_summary.learning.service import LearningProgressService
+from backend.video_summary.learning_evidence.service import LearningEvidenceService
 from backend.video_summary.learning.reader_preferences import ReaderPreferenceService
 from backend.video_summary.search.service import WorkspaceSearchService
 from backend.video_summary.reading.service import ReadingMarkService
@@ -131,6 +132,7 @@ class WorkspaceServices:
     practice_service: PracticeService | None = None
     review_service: ReviewService | None = None
     learning_progress_service: LearningProgressService | None = None
+    learning_evidence_service: LearningEvidenceService | None = None
     search_service: WorkspaceSearchService | None = None
     reading_mark_service: ReadingMarkService | None = None
     reader_preference_service: ReaderPreferenceService | None = None
