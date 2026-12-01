@@ -1,5 +1,5 @@
-@import "katex/dist/katex.min.css";
-@import "react-mosaic-component/react-mosaic-component.css";
+/* KaTeX styles are imported on demand by WorkspaceMarkdownMessage. */
+/* react-mosaic styles are imported on demand by WorkspaceStudioPanels. */
 /* The UI uses the platform's native UI stack. On Apple systems this resolves to
    SF Pro; on Windows it falls back to Segoe UI and the system Chinese face. No
    webfont is downloaded, which keeps first paint fast and offline rendering

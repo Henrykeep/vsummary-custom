@@ -1,8 +1,13 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { Download, MoreHorizontal, Settings2 } from "lucide-react";
 
-import { WorkspaceNativeSubtitleSettings } from "../WorkspaceNativeSubtitleSettings";
 import { WorkspaceOverflowMenu } from "./WorkspaceOverflowMenu";
+
+const WorkspaceNativeSubtitleSettings = lazy(() =>
+  import("../WorkspaceNativeSubtitleSettings").then((module) => ({
+    default: module.WorkspaceNativeSubtitleSettings,
+  })),
+);
 
 export function WorkspaceLearningActionsMenu({ exportActions = [], subtitleSettings = null }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -71,14 +76,16 @@ export function WorkspaceLearningActionsMenu({ exportActions = [], subtitleSetti
           </button>
         ) : null}
       </WorkspaceOverflowMenu>
-      {subtitleSettings ? (
-        <WorkspaceNativeSubtitleSettings
-          {...subtitleSettings}
-          hideTrigger
-          open={subtitleOpen}
-          onOpenChange={setSubtitleOpen}
-          anchorRef={triggerRef}
-        />
+      {subtitleSettings && subtitleOpen ? (
+        <Suspense fallback={null}>
+          <WorkspaceNativeSubtitleSettings
+            {...subtitleSettings}
+            hideTrigger
+            open={subtitleOpen}
+            onOpenChange={setSubtitleOpen}
+            anchorRef={triggerRef}
+          />
+        </Suspense>
       ) : null}
     </>
   );

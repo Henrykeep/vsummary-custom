@@ -1,7 +1,7 @@
 import {createBrowserTransport,createWorkspaceApi,createScopedStorage} from '@alpha03123/vsummary-workspace-ui';
 import {createLocalWorkspaceApi} from '../api/localWorkspaceApi';
 import {createLocalWorkspaceEffects} from './model/LocalWorkspaceEffects';
-import {createLocalImportActions} from './model/localImportActions';
+// localImportActions is loaded on demand when import/media actions run.
 import {createWorkspaceSettingsActions} from './model/workspaceSettingsActions';
 import {defaultLocalUiSettings} from './model/localUiSettings';
 import {LocalSettingsPanel,LocalUsagePanel,LocalImportPanel} from './ui/LocalPanels';
@@ -22,10 +22,23 @@ export function createLocalHost() {
     Effects:createLocalWorkspaceEffects(api),
     panels:{Settings:LocalSettingsPanel,Usage:LocalUsagePanel,Import:LocalImportPanel},
     renderBrand(){return <LocalProductBrand/>;},
-    createActions(context){return {
-      ...createWorkspaceSettingsActions({...context,api}),
-      ...createLocalImportActions({...context,api}),
-    };},
+    createActions(context){
+      const importActionNames = [
+        'onSelectLocalMedia','onRelinkVideo','onImportLocalSeries','onInitExternalCookie',
+        'onLoadChaoxingStatus','onInitChaoxing','onCancelChaoxingInit','onLoadChaoxingCourses',
+        'onImportChaoxingCourse','onCancelChaoxingImport','onImportLocalPlaygroundVideos','onImportSeriesVideos',
+      ];
+      let importModule = null;
+      const loadImport = () => (importModule ??= import('./model/localImportActions'));
+      const lazyImportActions = Object.fromEntries(importActionNames.map((name) => [
+        name,
+        (...args) => loadImport().then((m) => m.createLocalImportActions({ ...context, api })[name](...args)),
+      ]));
+      return {
+        ...createWorkspaceSettingsActions({...context,api}),
+        ...lazyImportActions,
+      };
+    },
     renderToolbar(controller){return <LocalVersionBadge api={api} onOpenUpdate={()=>controller.onOpenSettingsPanel('update')}/>;},
   };
 }

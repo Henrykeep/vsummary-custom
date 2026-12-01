@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BrainCircuit, FileText, GraduationCap, GripVertical, ListChecks, MessageSquare, Network, PanelBottom, PanelRight, PlaySquare, Plus, StickyNote, X } from "lucide-react";
 import { DraggableTab, getNodeAtPath, Mosaic, MosaicContext, MosaicWindow } from "react-mosaic-component";
+import "react-mosaic-component/react-mosaic-component.css";
 
 import { WorkspaceStateBlock } from "./shared/WorkspaceStateBlock";
 import { createPanelId, getPanelType, getStudioPanelIds } from "./workspaceLayout";

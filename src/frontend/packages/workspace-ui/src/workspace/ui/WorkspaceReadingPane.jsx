@@ -11,7 +11,7 @@ import { useReadingSelection } from "../model/useReadingSelection";
 import { WorkspaceReadingSelectionToolbar } from "./shared/WorkspaceReadingSelectionToolbar";
 import { WorkspaceReadingGuide } from "./shared/WorkspaceReadingGuide";
 import { WorkspaceReadingToolbar } from "./shared/WorkspaceReadingToolbar";
-import { WorkspaceReaderPreferencesControls } from "./shared/WorkspaceReaderPreferencesControls";
+import { WorkspaceReaderPreferencesControls } from "./WorkspaceLazyExports";
 import { WorkspaceReadingLayoutSwitcher } from "./shared/WorkspaceReadingLayoutSwitcher";
 import { WorkspaceDialog } from "./shared/WorkspaceDialog";
 import { SERIES_LEARNING_TOOLS, VIDEO_LEARNING_TOOLS } from "./workspaceLearningTools";

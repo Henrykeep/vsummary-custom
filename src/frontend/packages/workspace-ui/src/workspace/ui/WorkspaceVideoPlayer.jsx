@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Download } from "lucide-react";
 
-import { DEFAULT_SUBTITLE_STYLE } from "./WorkspaceNativeSubtitleSettings";
+import { DEFAULT_SUBTITLE_STYLE } from "../model/subtitleStyle";
 import { WorkspaceSubtitleDisplay } from "./WorkspaceSubtitleDisplay";
 import { useNativeFullscreenSubtitles } from "./useNativeFullscreenSubtitles";
 import { WorkspaceVideoControls } from "./shared/WorkspaceVideoControls";

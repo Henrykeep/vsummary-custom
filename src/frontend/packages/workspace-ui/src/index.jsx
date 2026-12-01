@@ -9,7 +9,7 @@ export {WorkspaceExpandableSelect} from "./workspace/ui/shared/WorkspaceExpandab
 export {WorkspaceRenameDialog} from "./workspace/ui/shared/WorkspaceRenameDialog";
 export {WorkspaceProviderSelect} from "./workspace/ui/shared/WorkspaceSettingsControls";
 export {WorkspaceSettingRow} from "./workspace/ui/shared/WorkspaceSettingsControls";
-export {WorkspaceReaderPreferencesControls} from "./workspace/ui/shared/WorkspaceReaderPreferencesControls";
+export {WorkspaceReaderPreferencesControls} from "./workspace/ui/WorkspaceLazyExports";
 export {WorkspaceAdvancedSettings} from "./workspace/ui/shared/WorkspaceSettingsControls";
 export {WorkspaceToggleSwitch} from "./workspace/ui/shared/WorkspaceSettingsControls";
 export {WorkspaceSegmentedControl} from "./workspace/ui/shared/WorkspaceSettingsControls";

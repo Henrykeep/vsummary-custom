@@ -7,13 +7,8 @@ import { getFloatingPosition } from "../../shared/lib/floatingPosition";
 import { getFocusTrapLayer } from "../../shared/lib/useFocusTrap";
 import { useOutsidePointerUp } from "../../shared/lib/useOutsidePointerUp";
 import "./workspaceSubtitleSettings.css";
-
-export const DEFAULT_SUBTITLE_STYLE = {
-  color: "#ffffff",
-  backgroundColor: "#111827",
-  fontScale: 4.2,
-  position: 82,
-};
+import { DEFAULT_SUBTITLE_STYLE } from "../model/subtitleStyle";
+export { DEFAULT_SUBTITLE_STYLE };
 
 export function WorkspaceNativeSubtitleSettings({
   subtitlesEnabled,

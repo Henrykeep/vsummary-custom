@@ -15,6 +15,11 @@ const LazyMindmapCanvas = lazy(() =>
     default: module.MindmapCanvas,
   })),
 );
+const LazyReaderPreferencesControls = lazy(() =>
+  import("./shared/WorkspaceReaderPreferencesControls").then((module) => ({
+    default: module.WorkspaceReaderPreferencesControls,
+  })),
+);
 
 /**
  * These renderers are exported for hosts that render them outside the workspace
@@ -41,6 +46,14 @@ export function MindmapCanvas(props) {
   return (
     <Suspense fallback={<div className="absolute inset-0" aria-busy="true" />}>
       <LazyMindmapCanvas {...props} />
+    </Suspense>
+  );
+}
+
+export function WorkspaceReaderPreferencesControls(props) {
+  return (
+    <Suspense fallback={<div className="py-4 text-xs text-subtle" aria-busy="true">正在加载阅读偏好…</div>}>
+      <LazyReaderPreferencesControls {...props} />
     </Suspense>
   );
 }

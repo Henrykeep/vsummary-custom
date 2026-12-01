@@ -82,7 +82,7 @@ describe("shared workspace navigation", () => {
   it("restores the close control after cancelling and the remaining pane after confirming dirty tab removal", async () => {
     const layout = { type: "tabs", tabs: ["notes::first", "overview::second"], activeTabIndex: 0 };
     render(<PageHarness storage={memoryStorage(layout, "split", "notes")} />);
-    fireEvent.change(screen.getByLabelText("笔记-notes::first"), { target: { value: "关闭前保留草稿" } });
+    fireEvent.change(await screen.findByLabelText("笔记-notes::first", {}, { timeout: 4000 }), { target: { value: "关闭前保留草稿" } });
     const close = screen.getByRole("button", { name: "关闭笔记标签" });
     close.getClientRects = () => [{ width: 40, height: 40 }];
     close.focus();
@@ -142,14 +142,14 @@ describe("shared workspace navigation", () => {
     expect(screen.getByRole("button", { name: "展开视频列表" })).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("preserves split panels and saved layouts with the same direct course navigation", () => {
+  it("preserves split panels and saved layouts with the same direct course navigation", async () => {
     const layout = { type: "split", direction: "row", children: ["practice::one", "notes::two"] };
     const storage = memoryStorage(layout, "split", "practice");
     const { container } = render(<PageHarness storage={storage} />);
     expect(screen.getByRole("tablist", { name: "本课学习功能" })).toHaveAttribute("aria-orientation", "horizontal");
     expect(screen.getAllByRole("tab")).toHaveLength(9);
     expect(container.querySelector(".workspace-learning-rail")).not.toBeInTheDocument();
-    expect(screen.getByTestId("tool-practice::one")).toBeVisible();
+    expect(await screen.findByTestId("tool-practice::one")).toBeVisible();
     expect(screen.getByLabelText("笔记-notes::two")).toBeVisible();
     expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual(layout);
     fireEvent.click(screen.getByRole("tab", { name: "AI 整理逐字稿" }));
@@ -169,14 +169,14 @@ describe("shared workspace navigation", () => {
     expect(screen.getByRole("tab", { name: "学习检验" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it.each([false, true])("keeps the current tool when switching layouts, including on narrow=%s", (narrow) => {
+  it.each([false, true])("keeps the current tool when switching layouts, including on narrow=%s", async (narrow) => {
     vi.stubGlobal("matchMedia", vi.fn((query) => ({ matches: narrow && query === "(max-width: 1023px)", addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     const original = { type: "split", direction: "row", children: ["overview::one", "notes::two"], splitPercentages: [40, 60] };
     const storage = memoryStorage(original, "focus", "ai-chat");
     render(<PageHarness storage={storage} />);
     fireEvent.click(screen.getByRole("button", { name: "自由分屏" }));
     expect(screen.getByRole("tab", { name: "AI 对话" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("button", { name: "对话定位视频" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "对话定位视频" })).toBeVisible();
     const saved = JSON.parse(storage.getItem(layoutKey));
     expect(saved.studioLayout.splitPercentages).toEqual([40, 60]);
     expect(saved.studioLayout.children[1]).toBe("notes::two");
@@ -218,33 +218,33 @@ describe("focused reference navigation", () => {
     const storage = memoryStorage(saved);
     render(<PageHarness storage={storage} />);
     const before = storage.getItem(layoutKey);
-    fireEvent.click(screen.getByRole("button", { name: "对话定位视频" }));
+    fireEvent.click(await screen.findByRole("button", { name: "对话定位视频" }));
     expect(screen.getByText("媒体播放器")).toBeVisible();
     expect(calls.seek).toHaveBeenCalledExactlyOnceWith({ seconds: 42 });
     expect(calls.citation).not.toHaveBeenCalled();
     expect(storage.getItem(layoutKey)).toBe(before);
     fireEvent.click(screen.getByRole("button", { name: "返回AI 对话" }));
-    expect(screen.getByRole("button", { name: "对话定位视频" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "对话定位视频" })).toBeVisible();
     expect(storage.getItem(layoutKey)).toBe(before);
   });
 
-  it.each(["host-disabled", "missing-video", "unavailable-with-fallback-url"])("opens transcript rather than a nonexistent player for %s", (scenario) => {
+  it.each(["host-disabled", "missing-video", "unavailable-with-fallback-url"])("opens transcript rather than a nonexistent player for %s", async (scenario) => {
     if (scenario === "host-disabled") runtime.host.features.mediaPreview = false;
     render(<PageHarness storage={memoryStorage()} previewUrl={scenario === "missing-video" ? null : "/media/video.mp4"} previewAvailable={scenario !== "unavailable-with-fallback-url"} />);
-    fireEvent.click(screen.getByRole("button", { name: "对话定位视频" }));
+    fireEvent.click(await screen.findByRole("button", { name: "对话定位视频" }));
     expect(screen.getByText("内容：overview")).toBeVisible();
     expect(screen.queryByText("媒体播放器")).not.toBeInTheDocument();
     expect(calls.seek).not.toHaveBeenCalled();
     expect(calls.citation).toHaveBeenCalledWith({ seconds: 42, sourcePanelId: "focus::video" });
     fireEvent.click(screen.getByRole("button", { name: "返回AI 对话" }));
-    expect(screen.getByRole("button", { name: "对话定位视频" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "对话定位视频" })).toBeVisible();
   });
 
   it("preserves assistant return and asks before leaving a dirty underlying note", async () => {
     const storage = memoryStorage(null, "focus", "notes");
     render(<PageHarness storage={storage} drawer />);
     fireEvent.change(screen.getByLabelText("笔记-focus::video"), { target: { value: "草稿" } });
-    fireEvent.click(screen.getByRole("button", { name: "助手定位视频" }));
+    fireEvent.click(await screen.findByRole("button", { name: "助手定位视频" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "离开未保存的编辑？" })).toBeVisible());
     expect(calls.seek).not.toHaveBeenCalled();
     expect(screen.getByLabelText("笔记-focus::video")).toHaveValue("草稿");
@@ -252,13 +252,13 @@ describe("focused reference navigation", () => {
     expect(screen.getByText("媒体播放器")).toBeVisible();
     expect(screen.queryByRole("button", { name: "助手定位视频" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "返回分析助手" }));
-    expect(screen.getByRole("button", { name: "助手定位视频" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "助手定位视频" })).toBeVisible();
     expect(screen.getByText("内容：notes")).toBeInTheDocument();
   });
 
-  it("resumes the current course after switching tools without replaying an old explicit seek", () => {
+  it("resumes the current course after switching tools without replaying an old explicit seek", async () => {
     render(<PageHarness storage={memoryStorage()} />);
-    fireEvent.click(screen.getByRole("button", { name: "对话定位视频" }));
+    fireEvent.click(await screen.findByRole("button", { name: "对话定位视频" }));
     expect(screen.getByText("定位时间：42")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "完成显式定位" }));
     fireEvent.click(screen.getByRole("button", { name: "播放到84秒" }));
@@ -272,9 +272,9 @@ describe("focused reference navigation", () => {
     expect(screen.getByText("恢复时间：无")).toBeVisible();
   });
 
-  it("does not consume an explicit seek until the player actually applies it", () => {
+  it("does not consume an explicit seek until the player actually applies it", async () => {
     render(<PageHarness storage={memoryStorage()} />);
-    fireEvent.click(screen.getByRole("button", { name: "对话定位视频" }));
+    fireEvent.click(await screen.findByRole("button", { name: "对话定位视频" }));
     fireEvent.click(screen.getByRole("tab", { name: "笔记" }));
     fireEvent.click(screen.getByRole("tab", { name: "视频预览" }));
     expect(screen.getByText("定位时间：42")).toBeVisible();
@@ -286,11 +286,11 @@ describe("split source identity and editor protection", () => {
   const sourceReturn = { kind: "overview-reading-return", content: JSON.stringify(sourceSummary), chapterId: "chapter-8", segmentIndex: 35,
     expandedChapterIds: ["chapter-8"], transcriptScrollPositions: [["chapter-8", 2200]], scrollTop: 5400, targetOffset: 240 };
 
-  it.each(["focus", "split"])('returns an exact source intent only to its originating pane in %s, then consumes it', mode => {
+  it.each(["focus", "split"])('returns an exact source intent only to its originating pane in %s, then consumes it', async mode => {
     const layout = mode === "split" ? { type: "split", direction: "row", children: ["overview::source", "preview::existing"] } : null;
     const sourceId = mode === "focus" ? "focus::video" : "overview::source";
     render(<PageHarness storage={memoryStorage(layout, mode, "overview")} sourceSummary={sourceSummary} sourceReturn={sourceReturn} />);
-    fireEvent.click(screen.getByRole("button", { name: `回听-${sourceId}` }));
+    fireEvent.click(await screen.findByRole("button", { name: `回听-${sourceId}` }));
     expect(calls.seek).toHaveBeenCalledExactlyOnceWith({ videoId: "video", seconds: 7.94, endSeconds: 11.8, chapterTitle: "原文片段" });
     fireEvent.click(screen.getByRole("button", { name: "返回逐字稿阅览" }));
     const target = screen.getByTestId(`return-${sourceId}`);
@@ -327,10 +327,10 @@ describe("split source identity and editor protection", () => {
     expect(screen.queryByTestId("return-focus::video")).not.toBeInTheDocument();
   });
 
-  it('does not recreate a source pane closed while its player was open', () => {
+  it('does not recreate a source pane closed while its player was open', async () => {
     const layout = { type: "split", direction: "row", children: ["overview::source", "preview::existing"] };
     render(<PageHarness storage={memoryStorage(layout, "split", "overview")} sourceSummary={sourceSummary} sourceReturn={sourceReturn} />);
-    fireEvent.click(screen.getByRole("button", { name: "回听-overview::source" }));
+    fireEvent.click(await screen.findByRole("button", { name: "回听-overview::source" }));
     fireEvent.click(screen.getByRole("button", { name: "关闭AI 整理逐字稿" }));
     fireEvent.click(screen.getByRole("button", { name: "返回逐字稿阅览" }));
     expect(screen.queryByTestId("tool-overview::source")).not.toBeInTheDocument();
@@ -341,7 +341,7 @@ describe("split source identity and editor protection", () => {
   it('keeps the return intent and note draft when a guarded return is cancelled', async () => {
     const layout = { type: "split", direction: "row", children: ["overview::source", "notes::draft"] };
     render(<PageHarness storage={memoryStorage(layout, "split", "overview")} sourceSummary={sourceSummary} sourceReturn={sourceReturn} />);
-    fireEvent.click(screen.getByRole("button", { name: "回听-overview::source" }));
+    fireEvent.click(await screen.findByRole("button", { name: "回听-overview::source" }));
     fireEvent.change(screen.getByLabelText("笔记-notes::draft"), { target: { value: "回听时写的未保存笔记" } });
     fireEvent.click(screen.getByRole("button", { name: "返回逐字稿阅览" }));
     fireEvent.click(screen.getByRole("button", { name: "留在当前页面" }));
@@ -363,11 +363,11 @@ describe("split source identity and editor protection", () => {
     expect(calls.citation).not.toHaveBeenCalled();
   });
 
-  it("reuses an existing split player and keeps the source transcript in place", () => {
+  it("reuses an existing split player and keeps the source transcript in place", async () => {
     const layout = { type: "split", direction: "row", children: ["overview::source", "preview::player"] };
     const storage = memoryStorage(layout, "split", "overview");
     render(<PageHarness storage={storage} />);
-    fireEvent.click(screen.getByRole("button", { name: "回听-overview::source" }));
+    fireEvent.click(await screen.findByRole("button", { name: "回听-overview::source" }));
     expect(screen.getAllByText("媒体播放器")).toHaveLength(1);
     expect(screen.getByTestId("tool-overview::source")).toHaveTextContent("内容：overview");
     expect(screen.getByText("定位时间：7.94")).toBeVisible();
@@ -377,7 +377,7 @@ describe("split source identity and editor protection", () => {
   it("asks before transcript playback navigation and preserves the dirty pane on cancellation", async () => {
     const layout = { type: "split", direction: "row", children: ["notes::first", "overview::source"] };
     render(<PageHarness storage={memoryStorage(layout, "split", "notes")} />);
-    fireEvent.change(screen.getByLabelText("笔记-notes::first"), { target: { value: "听课前的笔记草稿" } });
+    fireEvent.change(await screen.findByLabelText("笔记-notes::first"), { target: { value: "听课前的笔记草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "回听-overview::source" }));
     expect(calls.seek).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "留在当前页面" }));
@@ -404,7 +404,7 @@ describe("split source identity and editor protection", () => {
   it("guards mindmap jumps and replaces their source rather than the dirty focused note", async () => {
     const layout = { type: "split", direction: "row", children: ["notes::first", "mindmap::second"] };
     render(<PageHarness storage={memoryStorage(layout, "split", "notes")} />);
-    fireEvent.change(screen.getByLabelText("笔记-notes::first"), { target: { value: "保留我的笔记" } });
+    fireEvent.change(await screen.findByLabelText("笔记-notes::first"), { target: { value: "保留我的笔记" } });
     fireEvent.click(screen.getByRole("button", { name: "定位导图节点-mindmap::second" }));
     expect(calls.node).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "留在当前页面" }));
@@ -419,7 +419,7 @@ describe("split source identity and editor protection", () => {
   it("guards playback-to-transcript jumps and records the preview as their source", async () => {
     const layout = { type: "split", direction: "row", children: ["notes::first", "preview::second"] };
     render(<PageHarness storage={memoryStorage(layout, "split", "notes")} />);
-    fireEvent.change(screen.getByLabelText("笔记-notes::first"), { target: { value: "不要覆盖笔记" } });
+    fireEvent.change(await screen.findByLabelText("笔记-notes::first"), { target: { value: "不要覆盖笔记" } });
     fireEvent.click(screen.getByRole("button", { name: "开始播放" }));
     fireEvent.click(screen.getByRole("button", { name: "查看当前逐字稿" }));
     expect(calls.citation).not.toHaveBeenCalled();
@@ -429,10 +429,10 @@ describe("split source identity and editor protection", () => {
     expect(screen.getByLabelText("笔记-notes::first")).toHaveValue("不要覆盖笔记");
   });
 
-  it("asks before a toolbar split can remount an edited pane", () => {
+  it("asks before a toolbar split can remount an edited pane", async () => {
     const storage = memoryStorage("notes::first", "split", "notes");
     render(<PageHarness storage={storage} />);
-    fireEvent.change(screen.getByLabelText("笔记-notes::first"), { target: { value: "拆分前内容" } });
+    fireEvent.change(await screen.findByLabelText("笔记-notes::first"), { target: { value: "拆分前内容" } });
     fireEvent.click(screen.getByRole("button", { name: "在右侧拆分面板" }));
     expect(screen.getByLabelText("笔记-notes::first")).toHaveValue("拆分前内容");
     expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toBe("notes::first");
@@ -440,10 +440,11 @@ describe("split source identity and editor protection", () => {
     expect(JSON.parse(storage.getItem(layoutKey)).studioLayout.type).toBe("split");
   });
 
-  it("targets the actual native active tab and follows subsequent native tab changes", () => {
+  it("targets the actual native active tab and follows subsequent native tab changes", async () => {
     const layout = { type: "tabs", tabs: ["notes::first", "overview::second"], activeTabIndex: 1 };
     const storage = memoryStorage(layout, "split", "notes");
     render(<PageHarness storage={storage} />);
+    expect(await screen.findByTestId("tool-overview::second")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "AI 整理逐字稿" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "学习检验" }));
     expect(screen.getByTestId("tool-overview::second")).toHaveTextContent("内容：practice");
@@ -453,10 +454,10 @@ describe("split source identity and editor protection", () => {
     expect(screen.getByLabelText("笔记-notes::first")).toBeVisible();
   });
 
-  it.each(["笔记", "视频工具"])("creates a pane for %s after the last split pane is closed", (target) => {
+  it.each(["笔记", "视频工具"])("creates a pane for %s after the last split pane is closed", async (target) => {
     const storage = memoryStorage("overview::last", "split", "overview");
     render(<PageHarness storage={storage} />);
-    fireEvent.click(screen.getByRole("button", { name: "关闭AI 整理逐字稿" }));
+    fireEvent.click(await screen.findByRole("button", { name: "关闭AI 整理逐字稿" }));
     expect(screen.getByText("暂无打开的面板")).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: target }));
     expect(screen.queryByText("暂无打开的面板")).not.toBeInTheDocument();

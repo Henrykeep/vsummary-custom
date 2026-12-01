@@ -1,17 +1,18 @@
 import {useWorkspaceRuntime} from "../../runtime/WorkspaceProvider";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BookMarked, CalendarClock, Captions, Check, ClipboardCheck, Link2, ListTodo, LoaderCircle, MessageSquareText, RefreshCw, Search, X } from "lucide-react";
-import { WorkspaceLibraryPanel } from "./WorkspaceLibraryPanel";
 import { WorkspaceVideoScopePane } from "./WorkspaceVideoScopePane";
+
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
 import { WorkspaceVideoPlayer } from "./WorkspaceVideoPlayer";
-import { WorkspaceChatPanel } from "./WorkspaceChatPanel";
-import { WorkspaceStudioPanels } from "./WorkspaceStudioPanels";
 import { WorkspaceLearningHeader } from "./WorkspaceLearningHeader";
+
+
+
 import { loadWorkspacePresentation, persistWorkspacePresentation, resolveFocusTool } from "./workspacePresentation";
 import { activateStudioPanel, addStudioPanelTab, getVideoStudyPanelPair, getVisibleStudioPanelIds, isVideoStudyReadingTool } from "./workspacePanelNavigation";
 import { hasPendingWorkspaceEdits, hasUnsavedWorkspaceEdits } from "./shared/useWorkspaceNavigationGuard";
-import { ChatDrawer } from "./ChatDrawer";
+
 
 import { WorkspaceConfirmDialog } from "./shared/WorkspaceConfirmDialog";
 import { WorkspaceRenameDialog } from "./shared/WorkspaceRenameDialog";
@@ -21,7 +22,7 @@ import { matchesNarrowViewport, useNarrowViewport } from "../../shared/lib/useNa
 import { WorkspaceStateBlock } from "./shared/WorkspaceStateBlock";
 import { WorkspaceBackButton } from "./shared/WorkspaceBackButton";
 import { WorkspaceExportMenu } from "./shared/WorkspaceToolHeader";
-import { DEFAULT_SUBTITLE_STYLE, WorkspaceNativeSubtitleSettings } from "./WorkspaceNativeSubtitleSettings";
+import { DEFAULT_SUBTITLE_STYLE } from "../model/subtitleStyle";
 import { clampChatDrawerWidth, clampSidebarWidth, createPanelId, getPanelType, getStudioPanelIds, isPanelAllowedForScope, loadWorkspaceLayout, persistWorkspaceLayout, removeStudioPanel, splitStudioPanel, STUDIO_PANEL_TYPES, WORKSPACE_LAYOUT_LIMITS } from "./workspaceLayout";
 import { buildWorkspaceToolExportActions } from "./workspaceToolExports";
 import { resolveToolMeta } from "./workspaceToolMeta";
@@ -46,6 +47,11 @@ const WorkspaceReadingMarksDialog = lazy(() => import("./views/WorkspaceReadingM
 const WorkspaceSearchSourcePreview = lazy(() => import("./WorkspaceSearchSourcePreview").then(module => ({ default: module.WorkspaceSearchSourcePreview })));
 const WorkspacePracticeIssueInbox = lazy(() => import("./views/WorkspacePracticeIssueInbox").then(module => ({ default: module.WorkspacePracticeIssueInbox })));
 const WorkspaceLearningEvidenceTimeline = lazy(() => import("./views/WorkspaceLearningEvidenceTimeline").then(module => ({ default: module.WorkspaceLearningEvidenceTimeline })));
+const WorkspaceStudioPanels = lazy(() => import("./WorkspaceStudioPanels").then(module => ({ default: module.WorkspaceStudioPanels })));
+const ChatDrawer = lazy(() => import("./ChatDrawer").then(module => ({ default: module.ChatDrawer })));
+const WorkspaceChatPanel = lazy(() => import("./WorkspaceChatPanel").then(module => ({ default: module.WorkspaceChatPanel })));
+const WorkspaceLibraryPanel = lazy(() => import("./WorkspaceLibraryPanel").then(module => ({ default: module.WorkspaceLibraryPanel })));
+const WorkspaceNativeSubtitleSettings = lazy(() => import("./WorkspaceNativeSubtitleSettings").then(module => ({ default: module.WorkspaceNativeSubtitleSettings })));
 
 const LIBRARY_SHORTCUTS = [
   { dialog: "search", method: "searchWorkspace", label: "搜索全文", icon: Search },
@@ -274,6 +280,10 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   const isPlaygroundHome = isPlaygroundSeries(activeSeries) && !selectedVideo;
   const chatScopeActive = selectedContextType === "series" || selectedContextType === "video";
   const chatDrawerOpen = chatScopeActive && chat.drawerOpen;
+  const [chatDrawerMounted, setChatDrawerMounted] = useState(false);
+  useEffect(() => {
+    if (chatDrawerOpen && !chatDrawerMounted) setChatDrawerMounted(true);
+  }, [chatDrawerOpen, chatDrawerMounted]);
   const currentPracticeEntry = practiceEntry?.identity === navigationIdentity ? practiceEntry : null;
   const currentNoteLocation = selectedNoteLocation?.identity === navigationIdentity
     && selectedNoteLocation.seriesId === activeSeries?.id
@@ -1016,6 +1026,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
       }
       return (
         <div className="workspace-preview-body flex h-full min-h-0 flex-col p-3">
+
           <WorkspaceVideoPlayer
             videoSource={(tools?.preview?.previewUrl ?? previewUrl) ? api.resourceUrl(tools?.preview?.previewUrl ?? previewUrl) : undefined}
             subtitleSource={tools?.preview?.subtitleUrl ?? null}
@@ -1081,7 +1092,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
       return renderVideoPlayerPane();
     }
     if (toolId === "ai-chat") {
-      return <WorkspaceChatPanel {...chatPanelProps} onOpenCitationReference={(reference) => openChatCitationReference(reference, panelId)} onOpenSeekReference={(reference) => openChatSeekReference(reference, panelId)} />;
+      return <Suspense fallback={<WorkspaceSidePaneLoadingState title="正在载入分析助手" />}><WorkspaceChatPanel {...chatPanelProps} onOpenCitationReference={(reference) => openChatCitationReference(reference, panelId)} onOpenSeekReference={(reference) => openChatSeekReference(reference, panelId)} /></Suspense>;
     }
     if (toolId === "practice") {
       const entry = currentPracticeEntry?.seriesId === activeSeries?.id && currentPracticeEntry?.videoId === selectedVideo?.id ? currentPracticeEntry : null;
@@ -1160,7 +1171,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
         <>
           {exportActions.length ? <WorkspaceExportMenu compact={compact} exportActions={exportActions} /> : null}
           {tools?.preview?.subtitleUrl ? (
-            <WorkspaceNativeSubtitleSettings {...panelSubtitleSettings()} />
+            <Suspense fallback={null}><WorkspaceNativeSubtitleSettings {...panelSubtitleSettings()} /></Suspense>
           ) : null}
         </>
       );
@@ -1299,6 +1310,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
         {sidebarHeader && <div className="shrink-0">{sidebarHeader}</div>}
         <div className="min-h-0 flex flex-1 flex-col">
           {(
+            <Suspense fallback={<WorkspaceSidePaneLoadingState title="正在载入课程目录" />}>
             <WorkspaceLibraryPanel
               activeSeries={activeSeries}
               summary={summary}
@@ -1388,6 +1400,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
               ragModels={generation.ragModels}
               onOpenSettings={() => actions.openSettingsPanel("ai")}
             />
+            </Suspense>
           )}
         </div>
         {sidebarFooter && <div className="shrink-0 border-t border-line/70 px-4 py-3">{sidebarFooter}</div>}
@@ -1563,6 +1576,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                   </>
                 ) : (
                   <div id="workspace-learning-content" role="tabpanel" aria-labelledby={`learning-tab-${activeTool}`} className="workspace-learning-split h-full min-h-0">
+                    <Suspense fallback={<WorkspaceSidePaneLoadingState title="正在载入分栏工作区" />}>
                     <WorkspaceStudioPanels
                       narrow={isNarrow}
                       layout={layout.studioLayout}
@@ -1580,6 +1594,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                       renderPanelTrailingActions={renderPanelTrailingActions}
                       contextLabel={studioScope === "series" ? "系列工具" : "视频工具"}
                     />
+                    </Suspense>
                   </div>
                 )}
               </div>
@@ -1676,7 +1691,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
         </AnimatePresence>
       </main>
 
-      {chatScopeActive ? <ChatDrawer
+      {chatScopeActive && (chatDrawerOpen || chatDrawerMounted) ? <Suspense fallback={null}><ChatDrawer
         isOpen={chat.drawerOpen}
         onClose={chat.closeDrawer}
         restoreFocusRef={chatDrawerTriggerRef}
@@ -1684,7 +1699,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
         width={layout.chatDrawerWidth}
         onWidthChange={updateChatDrawerWidth}
         {...chatPanelProps}
-      /> : null}
+      /> </Suspense> : null}
 
       {importModalState && ImportPanel && (
         <Suspense fallback={<WorkspaceLazyDialogLoadingState title="正在打开导入" onClose={() => setImportModalState(null)} />}><ImportPanel request={importModalState} page={page} onClose={() => setImportModalState(null)}

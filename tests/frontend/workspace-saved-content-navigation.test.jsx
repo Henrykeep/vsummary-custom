@@ -444,7 +444,7 @@ describe("reading tutorial context navigation boundaries", () => {
   it("cancels a guided tool switch without losing a dirty note in another split pane", async () => {
     const studioLayout = { type: "split", direction: "row", children: ["mindmap::primary", "notes::draft"] };
     render(<PageHarness tool="mindmap" studioLayout={studioLayout} aiSummary={{ content: "可阅读概括" }} />);
-    fireEvent.change(screen.getByLabelText("当前笔记草稿"), { target: { value: "不要丢掉这段推导" } });
+    fireEvent.change(await screen.findByLabelText("当前笔记草稿"), { target: { value: "不要丢掉这段推导" } });
     await openMarksFromToolbar();
     const tutorial = await completeMarksTutorial();
     fireEvent.click(within(tutorial).getByRole("button", { name: "去本课，带我保存一次" }));

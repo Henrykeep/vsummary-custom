@@ -313,7 +313,7 @@ describe("real reading pane progress integration", () => {
     await screen.findByTestId("ai-body");
     fireEvent.click(screen.getByRole("button", { name: "阅读设置" }));
     const dialog = await screen.findByRole("dialog", { name: "阅读设置" });
-    expect(dialog).toHaveTextContent("当前连接暂不支持工作区阅读设置。");
+    expect(await within(dialog).findByText("当前连接暂不支持工作区阅读设置。")).toBeVisible();
     expect(fixture.selection.clear).toHaveBeenCalledTimes(1);
     expect(fixture.learning.save).not.toHaveBeenCalled();
     expect(fixture.learning.setCompleted).not.toHaveBeenCalled();

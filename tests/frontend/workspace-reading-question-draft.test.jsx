@@ -54,9 +54,10 @@ describe("reading question draft", () => {
     render(<PageHarness />);
     fireEvent.click(screen.getByRole("button", { name: "准备选段问题" }));
     expect(await screen.findByText("草稿准备完成")).toBeVisible();
-    expect(screen.getByLabelText("问题草稿").textContent).toContain("我原来的问题，不能覆盖。");
-    expect(screen.getByLabelText("问题草稿").textContent).toContain(selectedText.quote);
-    expect(screen.getByLabelText("问题草稿").textContent).toContain("课程：DDS课程");
+    const draftSection = await screen.findByLabelText("问题草稿");
+    expect(draftSection.textContent).toContain("我原来的问题，不能覆盖。");
+    expect(draftSection.textContent).toContain(selectedText.quote);
+    expect(draftSection.textContent).toContain("课程：DDS课程");
     expect(calls.save).toHaveBeenCalledTimes(1);
     expect(calls.submit).not.toHaveBeenCalled();
     expect(context.api.fetchJson).toHaveBeenCalledWith("/api/videos/course/lesson/reading-source?source_kind=ai_summary", {});

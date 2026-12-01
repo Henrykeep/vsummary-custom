@@ -30,8 +30,8 @@ function pageFor({ videoId = "one", workspaceId = "workspace", seriesId = "cours
   };
 }
 
-function chooseSidebar(label) {
-  fireEvent.click(screen.getByRole("button", { name: /选择 AI 概括模式/ }));
+async function chooseSidebar(label) {
+  fireEvent.click(await screen.findByRole("button", { name: /选择 AI 概括模式/ }));
   fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: new RegExp(label) }));
 }
 
@@ -41,7 +41,7 @@ describe("video-scoped shared writing style", () => {
     const onGenerateAiSummary = vi.fn().mockResolvedValue(true);
     render(<WorkspacePage page={pageFor({ onGenerateVideo, onGenerateAiSummary })} />);
     const picker = await screen.findByRole("combobox", { name: "AI 概括生成模式" });
-    chooseSidebar("课程讲义");
+    await chooseSidebar("课程讲义");
     expect(picker).toHaveValue("detailed");
     expect(onGenerateVideo).not.toHaveBeenCalled();
     expect(onGenerateAiSummary).not.toHaveBeenCalled();
@@ -56,7 +56,7 @@ describe("video-scoped shared writing style", () => {
 
   it("separates video and workspace choices and restores the prior manual value on return", async () => {
     const { rerender } = render(<WorkspacePage page={pageFor()} />);
-    chooseSidebar("快速回顾");
+    await chooseSidebar("快速回顾");
     expect(await screen.findByRole("combobox", { name: "AI 概括生成模式" })).toHaveValue("minimal");
     rerender(<WorkspacePage page={pageFor({ videoId: "two" })} />);
     expect(await screen.findByRole("combobox", { name: "AI 概括生成模式" })).toHaveValue("detailed");
@@ -73,7 +73,7 @@ describe("video-scoped shared writing style", () => {
     const operation = { phase: "uncertain", template: "academic", seriesId: "course", videoId: "one", requestId: "saved-request" };
     render(<WorkspacePage page={pageFor({ operation })} />);
     const picker = await screen.findByRole("combobox", { name: "AI 概括生成模式" });
-    chooseSidebar("课程讲义");
+    await chooseSidebar("课程讲义");
     expect(picker).toHaveValue("academic");
     expect(picker).toBeDisabled();
     expect(screen.getByRole("region", { name: "AI 概括恢复" })).toHaveTextContent("原生成模式：研究笔记");

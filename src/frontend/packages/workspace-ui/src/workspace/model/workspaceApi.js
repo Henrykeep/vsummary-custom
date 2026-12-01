@@ -12,10 +12,10 @@ import {
 } from "./workspaceViewModel";
 import { advanceGenerationSteps } from "./generationSteps";
 import { createPracticeApi } from "./practiceApi";
-import { createPracticeIssueApi } from "./practiceIssueApi";
-import { createLearningEvidenceApi } from "./learningEvidenceApi";
-import { createReviewApi } from "./reviewApi";
-import { createWorkspaceSearchApi } from "./workspaceSearchApi";
+// practiceIssueApi and learningEvidenceApi are loaded on demand when their async methods run.
+
+
+
 import { DEFAULT_AI_SUMMARY_TEMPLATE } from "./aiSummaryTemplates";
 export function createWorkspaceApi(transport){
 
@@ -1069,5 +1069,42 @@ async function generateSeriesMindmap(seriesId, maxDepth = null) {
   }
   return { jobId: payload.job_id, status: typeof payload.status === "string" ? payload.status : "queued" };
 }
-return {...createPracticeApi(fetchJson),...createPracticeIssueApi(fetchJson),...createLearningEvidenceApi(fetchJson),...createReviewApi(fetchJson),...createWorkspaceSearchApi(fetchJson),loadAgentSessionDirectory,importAgentSessionDirectory,loadUserPreferences,updateUserPreferences,loadJobs,loadJobStatistics,loadJob,cancelChatRequest,loadWorkspaceLibrary,loadProviderUsage,checkBackendHealth,loadVideoSummary,updateVideoSummary,loadVideoSummaryMarkdown,loadVideoTranscriptMarkdown,updateVideoTranscript,loadVideoTools,loadVideoMindmap,loadVideoKnowledgeCards,generateVideoKnowledgeCards,loadVideoNotes,createVideoNote,loadVideoAiSummary,loadVideoAiSummaryCheckpoint,generateVideoAiSummary,updateVideoAiSummary,updateVideoNote,deleteVideoNote,generateVideoSummary,processAgentVideo,cancelVideoSummary,loadVideoGenerationStatus,generateSeriesSummaries,cancelSeriesSummaries,loadSeriesGenerationStatus,generateVideoMindmap,loadAgentContextUsage,loadAgentMemoryStatus,loadAgentSessionRecovery,clearAgentSession,streamAgentChat,uploadSrtAndGenerateVideoSummary,restoreAutomaticTranscriptAndGenerateVideoSummary,subscribeDurableJobProgress,subscribeVideoGenerationProgress,subscribeSeriesGenerationProgress,getVideoPreviewUrl,fetchJson,toProviderUsage,toProgressSnapshot,resolveLinkedSeries,resolveLinkedVideo,resolveBilibiliInboxVideo,cancelDurableJob,deleteSeries,renameSeries,deleteVideoSource,renameVideoSource,startVideoDownload,cancelVideoDownload,loadSeriesMindmap,generateSeriesMindmap, resourceUrl:transport.resourceUrl, dispose:transport.dispose};
+const lazyPracticeIssueApi = (() => {
+  let cached = null;
+  const load = () => (cached ??= import("./practiceIssueApi").then((module) => module.createPracticeIssueApi(fetchJson)));
+  return {
+    loadPracticeIssueInbox: (...args) => load().then((sub) => sub.loadPracticeIssueInbox(...args)),
+    loadPracticeIssues: (...args) => load().then((sub) => sub.loadPracticeIssues(...args)),
+    loadPracticeIssue: (...args) => load().then((sub) => sub.loadPracticeIssue(...args)),
+    createPracticeIssue: (...args) => load().then((sub) => sub.createPracticeIssue(...args)),
+    appendPracticeIssueEvent: (...args) => load().then((sub) => sub.appendPracticeIssueEvent(...args)),
+    lookupPracticeIssueRequest: (...args) => load().then((sub) => sub.lookupPracticeIssueRequest(...args)),
+  };
+})();
+const lazyLearningEvidenceApi = (() => {
+  let cached = null;
+  const load = () => (cached ??= import("./learningEvidenceApi").then((module) => module.createLearningEvidenceApi(fetchJson)));
+  return {
+    loadLearningEvidenceTimeline: (...args) => load().then((sub) => sub.loadLearningEvidenceTimeline(...args)),
+  };
+})();
+const lazyReviewApi = (() => {
+  let cached = null;
+  const load = () => (cached ??= import("./reviewApi").then((module) => module.createReviewApi(fetchJson)));
+  return {
+    loadReviewQueue: (...args) => load().then((sub) => sub.loadReviewQueue(...args)),
+    addReviewItem: (...args) => load().then((sub) => sub.addReviewItem(...args)),
+    scheduleReviewItem: (...args) => load().then((sub) => sub.scheduleReviewItem(...args)),
+    removeReviewItem: (...args) => load().then((sub) => sub.removeReviewItem(...args)),
+  };
+})();
+const lazySearchApi = (() => {
+  let cached = null;
+  const load = () => (cached ??= import("./workspaceSearchApi").then((module) => module.createWorkspaceSearchApi(fetchJson)));
+  return {
+    searchWorkspace: (...args) => load().then((sub) => sub.searchWorkspace(...args)),
+    loadWorkspaceSearchSourcePreview: (...args) => load().then((sub) => sub.loadWorkspaceSearchSourcePreview(...args)),
+  };
+})();
+return {...createPracticeApi(fetchJson),...lazyPracticeIssueApi,...lazyLearningEvidenceApi,...lazyReviewApi,...lazySearchApi,loadAgentSessionDirectory,importAgentSessionDirectory,loadUserPreferences,updateUserPreferences,loadJobs,loadJobStatistics,loadJob,cancelChatRequest,loadWorkspaceLibrary,loadProviderUsage,checkBackendHealth,loadVideoSummary,updateVideoSummary,loadVideoSummaryMarkdown,loadVideoTranscriptMarkdown,updateVideoTranscript,loadVideoTools,loadVideoMindmap,loadVideoKnowledgeCards,generateVideoKnowledgeCards,loadVideoNotes,createVideoNote,loadVideoAiSummary,loadVideoAiSummaryCheckpoint,generateVideoAiSummary,updateVideoAiSummary,updateVideoNote,deleteVideoNote,generateVideoSummary,processAgentVideo,cancelVideoSummary,loadVideoGenerationStatus,generateSeriesSummaries,cancelSeriesSummaries,loadSeriesGenerationStatus,generateVideoMindmap,loadAgentContextUsage,loadAgentMemoryStatus,loadAgentSessionRecovery,clearAgentSession,streamAgentChat,uploadSrtAndGenerateVideoSummary,restoreAutomaticTranscriptAndGenerateVideoSummary,subscribeDurableJobProgress,subscribeVideoGenerationProgress,subscribeSeriesGenerationProgress,getVideoPreviewUrl,fetchJson,toProviderUsage,toProgressSnapshot,resolveLinkedSeries,resolveLinkedVideo,resolveBilibiliInboxVideo,cancelDurableJob,deleteSeries,renameSeries,deleteVideoSource,renameVideoSource,startVideoDownload,cancelVideoDownload,loadSeriesMindmap,generateSeriesMindmap, resourceUrl:transport.resourceUrl, dispose:transport.dispose};
 }
