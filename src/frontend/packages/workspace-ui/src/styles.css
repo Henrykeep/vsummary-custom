@@ -639,12 +639,12 @@
 }
 
 .markdown-body code {
-  border-radius: 0.4rem;
-  background: rgb(var(--muted) / 0.72);
-  border: 1px solid rgb(var(--line) / 0.65);
-  padding: 0.12rem 0.42rem;
+  border-radius: 0.35rem;
+  background: rgb(var(--soft) / 0.62);
+  border: 1px solid rgb(var(--line-soft) / 0.55);
+  padding: 0.08rem 0.38rem;
   font-family: "SF Mono", "Cascadia Mono", ui-monospace, monospace;
-  font-size: 0.85em;
+  font-size: 0.855em;
   color: rgb(var(--strong));
 }
 

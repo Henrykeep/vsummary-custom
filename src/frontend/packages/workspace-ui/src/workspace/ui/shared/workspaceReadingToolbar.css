@@ -20,6 +20,23 @@
 @media (min-width: 1640px) {
   .workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer { padding-inline: 52px; }
 }
+@media (min-width: 860px) {
+  .workspace-learning-sheet[data-reading-layout="immersive"] .workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer {
+    width: fit-content;
+    max-width: calc(100% - 48px);
+    margin: 0 auto 14px;
+    padding: 6px 16px;
+    border: 1px solid rgb(var(--line) / 0.85);
+    border-radius: 999px;
+    background: rgb(var(--surface) / 0.88);
+    backdrop-filter: blur(16px) saturate(140%);
+    box-shadow: 0 12px 28px -10px rgb(17 21 30 / 0.25);
+  }
+  .dark .workspace-learning-sheet[data-reading-layout="immersive"] .workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer {
+    background: rgb(var(--canvas) / 0.9);
+    box-shadow: 0 14px 32px -10px rgb(0 0 0 / 0.58);
+  }
+}
 @media (max-width: 1023px) {
   .workspace-focus-content > .workspace-reading-pane .workspace-reading-toolbar--footer { padding-inline: 20px; }
 }

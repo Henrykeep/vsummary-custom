@@ -254,6 +254,34 @@ describe("learning bookshelf layout", () => {
     expect(onStart).toHaveBeenCalledWith("https://example.test/course");
     expect(screen.getByText("仅导入你选择的内容")).toBeInTheDocument();
   });
+
+  it("promotes resume learning into a cover hero card and demotes import button to secondary", () => {
+    const onResumeLearning = vi.fn();
+    const resume = {
+      series_id: "series-beta",
+      video_id: "beta-1",
+      series_title: "Beta 控制课程",
+      video_title: "闭环基础",
+      last_tool: "preview",
+      position_seconds: 65,
+    };
+    const { container, rerender } = render(
+      <WorkspaceLibraryHomePane library={libraryFixture()} onAddSeries={vi.fn()} learningResume={resume} onResumeLearning={onResumeLearning} />
+    );
+    const resumeSection = screen.getByRole("region", { name: "继续学习" });
+    expect(resumeSection).toHaveClass("has-cover");
+    expect(resumeSection.querySelector(".bookshelf-resume-thumb img")).toHaveAttribute("src", "/beta.webp");
+    expect(resumeSection).toHaveTextContent("上次学习 · Beta 控制课程");
+    expect(resumeSection).toHaveTextContent("上次看到 01:05 · 已生成 1 / 2 节");
+    expect(screen.getByRole("button", { name: /添加系列：/ })).toHaveClass("is-secondary");
+    expect(container.querySelectorAll(".collection-book")).toHaveLength(2);
+    expect(container.querySelectorAll("[role='progressbar'], .workspace-progress-indeterminate, [style*='width']")).toHaveLength(0);
+    fireEvent.click(within(resumeSection).getByRole("button", { name: "继续学习" }));
+    expect(onResumeLearning).toHaveBeenCalledExactlyOnceWith(resume);
+
+    rerender(<WorkspaceLibraryHomePane library={libraryFixture()} onAddSeries={vi.fn()} learningResume={null} />);
+    expect(screen.getByRole("button", { name: /添加系列：/ })).not.toHaveClass("is-secondary");
+  });
 });
 
 describe("library sidebar and tool index", () => {

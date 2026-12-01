@@ -5,7 +5,9 @@ import { getCourseDisplayTitle } from "./shared/courseDisplayTitle";
 import { SERIES_LEARNING_TOOLS, VIDEO_LEARNING_TOOLS } from "./workspaceLearningTools";
 import "./workspaceLearning.css";
 
-export function WorkspaceLearningNavigation({ scope, toolId, mediaPreviewEnabled, onSelectTool, rail = false }) {
+const STUDIO_CORE_VIDEO_TABS = new Set(["ai-summary", "overview", "preview"]);
+
+export function WorkspaceLearningNavigation({ scope, toolId, mediaPreviewEnabled, onSelectTool, rail = false, readingLayout = "compact" }) {
   const isSeries = scope === "series";
   const narrow = useNarrowViewport();
   const vertical = rail && !narrow;
@@ -35,10 +37,11 @@ export function WorkspaceLearningNavigation({ scope, toolId, mediaPreviewEnabled
 
   return <div ref={navigationRef} className={`workspace-learning-tabs ${rail ? "workspace-learning-rail" : ""}`} data-learning-scope={scope} role="tablist" aria-label={isSeries ? "课程学习功能" : "本课学习功能"} aria-orientation={vertical ? "vertical" : "horizontal"} onKeyDown={moveTab}>
     {tabs.map(({ id, label, name, icon: Icon, group }, index) => {
-      const showDivider = rail && index > 0 && tabs[index - 1].group !== group;
+      const groupChanged = index > 0 && tabs[index - 1].group !== group;
+      const isStudioSecondary = !rail && readingLayout === "studio" && !isSeries && !STUDIO_CORE_VIDEO_TABS.has(id);
       return <span key={id} className="contents">
-        {showDivider ? <span className="workspace-learning-rail-divider" aria-hidden="true" /> : null}
-        <button type="button" role="tab" id={`learning-tab-${id}`} aria-label={name} aria-selected={toolId === id} aria-controls="workspace-learning-content" tabIndex={activeTab.id === id ? 0 : -1} onClick={() => onSelectTool(id)}>
+        {groupChanged ? <span className={rail ? "workspace-learning-rail-divider" : "workspace-learning-tab-divider"} aria-hidden="true" /> : null}
+        <button type="button" role="tab" id={`learning-tab-${id}`} aria-label={name} aria-selected={toolId === id} aria-controls="workspace-learning-content" tabIndex={activeTab.id === id ? 0 : -1} className={isStudioSecondary ? "is-studio-secondary" : undefined} onClick={() => onSelectTool(id)}>
           <Icon size={rail ? 17 : 15} strokeWidth={toolId === id ? 1.8 : 1.55} aria-hidden="true" /><span>{label}</span>
         </button>
       </span>;
@@ -46,7 +49,7 @@ export function WorkspaceLearningNavigation({ scope, toolId, mediaPreviewEnabled
   </div>;
 }
 
-export function WorkspaceLearningHeader({ activeSeries, selectedVideo, scope, mode, toolId, panelId, mediaPreviewEnabled, onSelectTool, onModeChange, leadingActions, actions, trailingActions, menuActions = null, progress = null, showNavigation = true }) {
+export function WorkspaceLearningHeader({ activeSeries, selectedVideo, scope, mode, toolId, panelId, mediaPreviewEnabled, onSelectTool, onModeChange, leadingActions, actions, trailingActions, menuActions = null, progress = null, layoutControl = null, readingLayout = "compact", showNavigation = true }) {
   const isSeries = scope === "series";
   const videos = activeSeries?.videos ?? [];
   const title = isSeries ? getCourseDisplayTitle(activeSeries).title : selectedVideo?.title;
@@ -65,6 +68,7 @@ export function WorkspaceLearningHeader({ activeSeries, selectedVideo, scope, mo
           {progress ? <div className="workspace-learning-progress-slot">{progress}</div> : null}
           {mode === "focus" && (actions || trailingActions) ? <div className="workspace-learning-actions">{actions}{trailingActions}</div> : null}
           {mode === "focus" && menuActions ? <div className="workspace-learning-menu">{menuActions}</div> : null}
+          {mode === "focus" && layoutControl ? <div className="workspace-learning-layout-slot">{layoutControl}</div> : null}
           <div className="workspace-learning-modes" role="group" aria-label="工作区布局">
             <button type="button" aria-label="专注学习" aria-pressed={mode === "focus"} onClick={() => onModeChange("focus")} title="专注学习"><BookOpen size={14} strokeWidth={1.8} /><span>专注</span></button>
             <button type="button" aria-label="自由分屏" aria-pressed={mode === "split"} onClick={() => onModeChange("split")} title="自由分屏"><Columns2 size={14} strokeWidth={1.8} /><span>分屏</span></button>
@@ -72,7 +76,7 @@ export function WorkspaceLearningHeader({ activeSeries, selectedVideo, scope, mo
         </div>
       </div>
       {leadingActions ? <div className="workspace-learning-return">{leadingActions}</div> : null}
-      {showNavigation ? <WorkspaceLearningNavigation scope={scope} toolId={toolId} mediaPreviewEnabled={mediaPreviewEnabled} onSelectTool={onSelectTool} /> : null}
+      {showNavigation ? <WorkspaceLearningNavigation scope={scope} toolId={toolId} mediaPreviewEnabled={mediaPreviewEnabled} onSelectTool={onSelectTool} readingLayout={readingLayout} /> : null}
     </header>
   );
 }

@@ -9,7 +9,7 @@ import { remarkRepairBoldDelimiterFlanking } from "../../model/markdownBoldCompa
 import { remarkCitationLinks } from "../../model/markdownCitations";
 import { createNoteImageMarkerPattern } from "../../model/noteImageMarkers";
 import { remarkOmitImagePlaceholders } from "../../model/markdownImages";
-import { Maximize2 } from "lucide-react";
+import { Check, Copy, Maximize2 } from "lucide-react";
 import { WorkspaceImagePreview } from "./WorkspaceImagePreview";
 import { getFloatingPosition } from "../../../shared/lib/floatingPosition";
 
@@ -423,9 +423,92 @@ function MarkdownHeadingFour(props) {
   return <MarkdownHeading {...props} level={4} />;
 }
 
+const CODE_LANGUAGE_LABELS = {
+  c: "C",
+  cpp: "C++",
+  cxx: "C++",
+  h: "C/C++",
+  hpp: "C++",
+  py: "Python",
+  python: "Python",
+  js: "JavaScript",
+  jsx: "JSX",
+  ts: "TypeScript",
+  tsx: "TSX",
+  sh: "Shell",
+  bash: "Bash",
+  zsh: "Shell",
+  powershell: "PowerShell",
+  ps1: "PowerShell",
+  json: "JSON",
+  yaml: "YAML",
+  yml: "YAML",
+  cmake: "CMake",
+  ld: "Linker",
+  sql: "SQL",
+  html: "HTML",
+  css: "CSS",
+  xml: "XML",
+  rust: "Rust",
+  go: "Go",
+  java: "Java",
+  text: "Text",
+};
+
+function extractTextFromChildren(node) {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractTextFromChildren).join("");
+  if (node && typeof node === "object" && node.props) return extractTextFromChildren(node.props.children);
+  return "";
+}
+
+function MarkdownCodeBlock({ node: _node, children, ...props }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef(null);
+  const child = Array.isArray(children) ? children[0] : children;
+  const className = typeof child?.props?.className === "string" ? child.props.className : "";
+  const langMatch = className.match(/language-([A-Za-z0-9_+-]+)/);
+  const rawLang = langMatch ? langMatch[1].toLowerCase() : "";
+  const langLabel = CODE_LANGUAGE_LABELS[rawLang] || (rawLang ? rawLang.toUpperCase() : "Code");
+
+  async function handleCopy() {
+    const rawText = extractTextFromChildren(children).replace(/\n$/, "");
+    if (!rawText) return;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(rawText);
+      }
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore clipboard denials in restricted contexts.
+    }
+  }
+
+  return (
+    <div className="workspace-code-block">
+      <div className="workspace-code-block-header" data-reading-ui>
+        <span className="workspace-code-block-lang">{langLabel}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={copied ? "已复制代码" : "复制代码"}
+          className={`workspace-code-block-copy${copied ? " is-copied" : ""}`}
+        >
+          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          <span>{copied ? "已复制" : "复制"}</span>
+        </button>
+      </div>
+      <pre {...props}>{children}</pre>
+    </div>
+  );
+}
+
 const MARKDOWN_COMPONENTS = {
   a: MarkdownLink,
   img: MarkdownImage,
+  pre: MarkdownCodeBlock,
   h1: MarkdownHeadingOne,
   h2: MarkdownHeadingTwo,
   h3: MarkdownHeadingThree,

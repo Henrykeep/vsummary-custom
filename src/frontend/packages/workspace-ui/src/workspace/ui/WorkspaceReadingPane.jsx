@@ -12,6 +12,7 @@ import { WorkspaceReadingSelectionToolbar } from "./shared/WorkspaceReadingSelec
 import { WorkspaceReadingGuide } from "./shared/WorkspaceReadingGuide";
 import { WorkspaceReadingToolbar } from "./shared/WorkspaceReadingToolbar";
 import { WorkspaceReaderPreferencesControls } from "./shared/WorkspaceReaderPreferencesControls";
+import { WorkspaceReadingLayoutSwitcher } from "./shared/WorkspaceReadingLayoutSwitcher";
 import { WorkspaceDialog } from "./shared/WorkspaceDialog";
 import { SERIES_LEARNING_TOOLS, VIDEO_LEARNING_TOOLS } from "./workspaceLearningTools";
 import {
@@ -266,6 +267,8 @@ export function WorkspaceReadingPane({
                     activeSeries,
                     notes,
                     summary,
+                    mindmap,
+                    seriesMindmap,
                     toolId,
                     selectedVideo,
                     tools,
@@ -535,6 +538,7 @@ export function WorkspaceReadingPane({
         onOpenReadingMarks={onOpenReadingMarks ? () => onOpenReadingMarks({ seriesId: activeSeries.id, videoId: selectedVideo.id }) : null} />
       <WorkspaceDialog open={readerPreferencesOpen} title="阅读设置" onClose={() => setReaderPreferencesOpen(false)}
         returnFocusRef={readerPreferencesTrigger} className="max-h-full max-w-lg">
+        <WorkspaceReadingLayoutSwitcher variant="cards" />
         <WorkspaceReaderPreferencesControls compact />
       </WorkspaceDialog>
     </section>

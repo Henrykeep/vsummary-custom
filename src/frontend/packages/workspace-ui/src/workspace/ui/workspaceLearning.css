@@ -315,11 +315,100 @@
   background: rgb(var(--muted));
 }
 
+.workspace-learning-tab-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 5px;
+  flex-shrink: 0;
+  background: rgb(var(--line) / 0.72);
+}
+
+@media (max-width: 767px) {
+  .workspace-learning-tab-divider {
+    display: none;
+  }
+}
+
 .workspace-learning-tabs button[aria-selected="true"] {
-  background: rgb(var(--workspace-accent-color) / 0.05);
+  background: rgb(var(--workspace-accent-color) / 0.07);
   color: rgb(var(--workspace-accent-color));
   box-shadow: inset 0 -2px 0 rgb(var(--workspace-accent-color));
   font-weight: 600;
+}
+
+/* Compact mode (A): tightened header rhythm */
+.workspace-learning-sheet[data-reading-layout="compact"] .workspace-learning-header {
+  padding-top: 11px;
+}
+
+.workspace-learning-sheet[data-reading-layout="compact"] .workspace-learning-title {
+  font-size: 16px;
+}
+
+.workspace-learning-sheet[data-reading-layout="compact"] .workspace-learning-tabs {
+  margin-top: 4px;
+}
+
+.workspace-learning-sheet[data-reading-layout="compact"] .workspace-learning-tabs button {
+  min-height: 36px;
+  font-size: 13px;
+  padding: 0 11px;
+}
+
+/* Immersive mode (B): calm minimal pill tabs */
+.workspace-learning-sheet[data-reading-layout="immersive"] .workspace-learning-header {
+  padding-top: 11px;
+  padding-bottom: 8px;
+  border-bottom-color: rgb(var(--line-soft) / 0.65);
+}
+
+.workspace-learning-sheet[data-reading-layout="immersive"] .workspace-learning-title {
+  font-size: 15px;
+  color: rgb(var(--body));
+}
+
+.workspace-learning-sheet[data-reading-layout="immersive"] .workspace-learning-tabs {
+  margin-top: 6px;
+  margin-bottom: 0;
+  gap: 3px;
+}
+
+.workspace-learning-sheet[data-reading-layout="immersive"] .workspace-learning-tabs button {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.workspace-learning-sheet[data-reading-layout="immersive"] .workspace-learning-tabs button[aria-selected="true"] {
+  background: rgb(var(--soft) / 0.85);
+  color: rgb(var(--strong));
+  box-shadow: inset 0 0 0 1px rgb(var(--line) / 0.75);
+}
+
+/* Studio mode (C): header highlights core reading views while companion rail hosts studio tools */
+@media (min-width: 1120px) {
+  .workspace-learning-sheet[data-reading-layout="studio"] .workspace-learning-header {
+    padding-top: 11px;
+  }
+
+  .workspace-learning-sheet[data-reading-layout="studio"] .workspace-learning-title {
+    font-size: 16px;
+  }
+
+  .workspace-learning-sheet[data-reading-layout="studio"] .workspace-learning-tabs {
+    margin-top: 4px;
+  }
+
+  .workspace-learning-sheet[data-reading-layout="studio"] .workspace-learning-tabs button {
+    min-height: 36px;
+    font-size: 13px;
+  }
+
+  .workspace-learning-sheet[data-reading-layout="studio"] .workspace-learning-tabs button.is-studio-secondary,
+  .workspace-learning-sheet[data-reading-layout="studio"] .workspace-learning-tab-divider {
+    display: none;
+  }
 }
 
 .workspace-learning-tabs button:focus-visible,

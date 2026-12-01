@@ -36,6 +36,8 @@ import { normalizeStrictPracticeEntry } from "../model/workspaceLocation";
 import { useWorkspaceLocationNavigation } from "../model/useWorkspaceLocationNavigation";
 import { WorkspaceNavigationScope } from "./shared/WorkspaceNavigationScope";
 import { DEFAULT_AI_SUMMARY_TEMPLATE, isAiSummaryTemplateSelectable } from "../model/aiSummaryTemplates";
+import { useReadingLayoutMode } from "../model/readingLayoutMode";
+import { ReadingLayoutOutlineContext, useWideStudioViewport, WorkspaceReadingLayoutSwitcher, WorkspaceStudyCompanionRail } from "./shared/WorkspaceReadingLayoutSwitcher";
 
 const WorkspaceTaskCenter = lazy(() => import("./views/WorkspaceTaskCenter").then(module => ({ default: module.WorkspaceTaskCenter })));
 const WorkspaceReviewQueue = lazy(() => import("./views/WorkspaceReviewQueue").then(module => ({ default: module.WorkspaceReviewQueue })));
@@ -150,7 +152,21 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     series: loadWorkspaceLayout("series", state.preferenceStorage),
   }));
   const [presentation, setPresentation] = useState(() => loadWorkspacePresentation(state.preferenceStorage));
+  const readingLayoutStorage = state.preferenceStorage ?? host.storage ?? null;
+  const [readingLayout, setReadingLayout] = useReadingLayoutMode(readingLayoutStorage);
+  const wideStudioViewport = useWideStudioViewport();
+  const [studioOutlineEl, setStudioOutlineEl] = useState(null);
+  const [hasStudioOutline, setHasStudioOutline] = useState(false);
   const focusMode = presentation.mode === "focus";
+  const activeReadingLayout = focusMode ? readingLayout : "compact";
+  const showStudioCompanion = focusMode && readingLayout === "studio" && wideStudioViewport;
+  const readingOutlineContextValue = useMemo(() => ({
+    layout: activeReadingLayout,
+    storage: readingLayoutStorage,
+    studioOutlineEl: showStudioCompanion ? studioOutlineEl : null,
+    hasStudioOutline,
+    setHasStudioOutline,
+  }), [activeReadingLayout, readingLayoutStorage, showStudioCompanion, studioOutlineEl, hasStudioOutline]);
   const focusPanelId = `focus::${studioScope}`;
   const focusTool = resolveFocusTool(presentation, studioScope, mediaPreviewEnabled);
   const readingFooterHasProgress = focusMode && selectedContextType === "video" && Boolean(selectedVideo)
@@ -1009,6 +1025,8 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
       activeSeries,
       notes,
       summary,
+      mindmap,
+      seriesMindmap,
       toolId,
       selectedVideo,
       tools,
@@ -1384,7 +1402,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
           ) : isPlaygroundHome ? (
             <div className="flex h-full items-center justify-center p-8"><WorkspaceStateBlock title="选择一个视频开始分析" dashed /></div>
           ) : <div className="workspace-learning-stage">
-            <div className="workspace-learning-sheet">
+            <div className="workspace-learning-sheet" data-reading-layout={focusMode ? readingLayout : "compact"}>
               <WorkspaceLearningHeader
                 activeSeries={activeSeries} selectedVideo={selectedVideo} scope={studioScope}
                 mode={presentation.mode} toolId={activeTool} panelId={focusPanelId}
@@ -1392,6 +1410,8 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                   && !readingFooterHasProgress
                   ? <WorkspaceLearningProgress variant="inline" learning={learning.current} onReloadContent={actions.retryVideoContent} />
                   : null}
+                layoutControl={focusMode ? <WorkspaceReadingLayoutSwitcher value={readingLayout} onChange={setReadingLayout} /> : null}
+                readingLayout={focusMode ? readingLayout : "compact"}
                 showNavigation
                 mediaPreviewEnabled={mediaPreviewEnabled}
                 onSelectTool={selectLearningTool}
@@ -1400,11 +1420,24 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                 actions={focusMode ? renderPanelActions(focusPanelId, focusTool, false) : null}
                 trailingActions={focusMode ? renderPanelTrailingActions(focusPanelId, focusTool) : null}
               />
+              <ReadingLayoutOutlineContext.Provider value={readingOutlineContextValue}>
               <div className="workspace-learning-body">
                 {focusMode ? (
-                  <div id="workspace-learning-content" role="tabpanel" aria-labelledby={`learning-tab-${focusTool}`} data-workspace-pane-id={focusPanelId} data-learning-tool={focusTool} className="workspace-focus-content h-full min-h-0 overflow-hidden">
-                    {renderStudioPanel(focusPanelId, focusTool)}
-                  </div>
+                  <>
+                    <div id="workspace-learning-content" role="tabpanel" aria-labelledby={`learning-tab-${focusTool}`} data-workspace-pane-id={focusPanelId} data-learning-tool={focusTool} className="workspace-focus-content h-full min-h-0 overflow-hidden">
+                      {renderStudioPanel(focusPanelId, focusTool)}
+                    </div>
+                    {showStudioCompanion ? (
+                      <WorkspaceStudyCompanionRail
+                        scope={studioScope}
+                        toolId={focusTool}
+                        mediaPreviewEnabled={mediaPreviewEnabled}
+                        onSelectTool={selectLearningTool}
+                        outlineSlotRef={setStudioOutlineEl}
+                        hasOutline={hasStudioOutline}
+                      />
+                    ) : null}
+                  </>
                 ) : (
                   <div id="workspace-learning-content" role="tabpanel" aria-labelledby={`learning-tab-${activeTool}`} className="workspace-learning-split h-full min-h-0">
                     <WorkspaceStudioPanels
@@ -1427,6 +1460,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                   </div>
                 )}
               </div>
+              </ReadingLayoutOutlineContext.Provider>
             </div>
           </div>}
 

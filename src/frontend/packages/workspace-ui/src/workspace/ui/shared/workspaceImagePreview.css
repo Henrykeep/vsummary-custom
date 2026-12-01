@@ -15,8 +15,9 @@
 .workspace-markdown-image-trigger > img { display: block; max-width: 100%; height: auto; margin: 0; }
 .workspace-markdown-image-trigger:focus-visible { outline: 2px solid rgb(var(--workspace-accent-color)); outline-offset: 3px; }
 .workspace-markdown-image-hint { position: absolute; right: .55rem; bottom: .55rem; display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .5rem; background: rgb(22 21 19 / .72); color: white; border-radius: .4rem; font-size: .7rem; pointer-events: none; }
-.workspace-markdown-image-source { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin: .35rem 0 .75rem; color: rgb(var(--subtle)); font-size: .75rem; }
-.workspace-markdown-image-source > button { padding: .3rem .5rem; border-radius: .4rem; color: rgb(var(--workspace-accent-color)); }
+.workspace-markdown-image-source { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin: .45rem 0 .9rem; padding: .42rem .75rem; border: 1px solid rgb(var(--line-soft) / .85); border-radius: .55rem; background: rgb(var(--sunken) / .72); color: rgb(var(--subtle)); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.workspace-markdown-image-source > button { padding: .24rem .55rem; border-radius: .4rem; color: rgb(var(--workspace-accent-color)); font-weight: 500; transition: background-color 140ms ease; }
+.workspace-markdown-image-source > button:hover { background: rgb(var(--workspace-accent-color) / .1); }
 .workspace-markdown-image-source > button:focus-visible { outline: 2px solid rgb(var(--workspace-accent-color)); outline-offset: 2px; }
 .workspace-markdown-image-link { display: block; font-size: .75rem; }
 @media (max-width: 480px) {

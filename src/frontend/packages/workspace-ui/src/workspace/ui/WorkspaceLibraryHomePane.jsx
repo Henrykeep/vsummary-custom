@@ -121,13 +121,13 @@ function LinkBar({ onStart, onUpload }) {
 }
 
 /** Hosts without link import (Local) open their own import panel from a field-shaped button. */
-function AddBar({ onAdd }) {
+function AddBar({ onAdd, secondary = false }) {
   return (
     <button
       type="button"
       onClick={onAdd}
       aria-label="添加系列：贴链接、选本地文件或导入课程"
-      className="bookshelf-import-button"
+      className={`bookshelf-import-button${secondary ? " is-secondary" : ""}`}
     >
       <Plus size={17} aria-hidden="true" />
       导入课程
@@ -205,49 +205,69 @@ function SeriesCard({ series, jobStates, selecting, selected, onOpen, onToggle, 
   const stage = single ? videoStage(single, jobStates.get(single.id)) : null;
   const displayTitle = getCourseDisplayTitle(series);
   const updatedAt = updateLabel(series);
+  const singleDuration = single ? formatDuration(single.durationSeconds) : "";
+  const coverBadge = single ? singleDuration : counts.total > 0 ? `${counts.total} 节` : "";
   return <motion.article variants={blurVariant} aria-label={displayTitle.title} className={`collection-card ${single ? "is-single-course" : ""} ${selected ? "is-selected" : ""}`}>
-    <div className="collection-book" aria-hidden="true"><WorkspaceCover url={coverOf(series)} seed={series.id} /></div>
-    <div className="collection-card-copy">
+    <div className="collection-book" aria-hidden="true">
+      <WorkspaceCover url={coverOf(series)} seed={series.id} />
+      {coverBadge ? <span className="collection-cover-badge">{coverBadge}</span> : null}
+    </div>
+    <div className="collection-card-body">
+      <div className="collection-card-copy">
         {displayTitle.source ? <span className="collection-book-source">{displayTitle.source}</span> : null}
         <h3 className="collection-book-title" title={displayTitle.fullTitle}>{displayTitle.title}</h3>
         {displayTitle.subtitle ? <p className="collection-book-subtitle">{displayTitle.subtitle}</p> : null}
-      <div className="collection-card-meta">
-      <span>{single ? STAGE_LABELS[stage] : counts.total ? `已生成 ${counts.processed} / ${counts.total}` : "还没有视频"}</span>
-      <span>{counts.total} 节内容</span>
-      {single && formatDuration(single.durationSeconds) ? <span>{formatDuration(single.durationSeconds)}</span> : null}
-      {counts.active ? <span className="collection-card-active">{counts.active} 个处理中</span> : null}
-      {updatedAt ? <span className="collection-card-updated">更新于 {updatedAt}</span> : null}
+        <div className="collection-card-meta">
+          <span>{single ? STAGE_LABELS[stage] : counts.total ? `已生成 ${counts.processed} / ${counts.total}` : "还没有视频"}</span>
+          <span>{counts.total} 节内容</span>
+          {singleDuration ? <span>{singleDuration}</span> : null}
+          {counts.active ? <span className="collection-card-active">{counts.active} 个处理中</span> : null}
+          {updatedAt ? <span className="collection-card-updated">更新于 {updatedAt}</span> : null}
+        </div>
       </div>
-    </div>
-    {!selecting && !single && series.videos.length > 0 ? <ol className="collection-card-chapters" aria-label={`${displayTitle.title} 的课节`}>
-      {series.videos.slice(0, 2).map((video) => <li key={video.id}>
-        <button type="button" onClick={() => onSelectVideo ? onSelectVideo(series.id, video.id) : onOpen(series.id)} aria-label={`打开章节 ${video.title}`}>
-          <span className="collection-chapter-title">{video.title}</span>
-          {formatDuration(video.durationSeconds) ? <span className="collection-chapter-duration">{formatDuration(video.durationSeconds)}</span> : null}
-          <ArrowRight size={14} aria-hidden="true" />
-        </button>
-      </li>)}
-    </ol> : null}
-    <div className="collection-card-actions">
-      {!selecting && single ? <button type="button" onClick={() => onSelectVideo ? onSelectVideo(series.id, single.id) : onOpen(series.id)} aria-label={`进入课节 ${single.title}`} className="collection-open-lesson">开始学习<ArrowRight size={14} aria-hidden="true" /></button> : null}
-      {selecting ? <button type="button" onClick={() => onToggle(series.id)} aria-label={`选择 ${series.title}`} aria-pressed={selected}
-        className="collection-select-course"><Check size={14} aria-hidden="true" />{selected ? "已选择" : "选择课程"}</button>
-        : <button type="button" onClick={() => onOpen(series.id)} aria-label={`打开 ${series.title}`} className="collection-open-course">{single ? "课程概览" : "打开课程"}<ArrowRight size={14} aria-hidden="true" /></button>}
+      {!selecting && !single && series.videos.length > 0 ? <ol className="collection-card-chapters" aria-label={`${displayTitle.title} 的课节`}>
+        {series.videos.slice(0, 2).map((video) => <li key={video.id}>
+          <button type="button" onClick={() => onSelectVideo ? onSelectVideo(series.id, video.id) : onOpen(series.id)} aria-label={`打开章节 ${video.title}`}>
+            <span className="collection-chapter-title">{video.title}</span>
+            {formatDuration(video.durationSeconds) ? <span className="collection-chapter-duration">{formatDuration(video.durationSeconds)}</span> : null}
+            <ArrowRight size={14} aria-hidden="true" />
+          </button>
+        </li>)}
+      </ol> : null}
+      <div className="collection-card-actions">
+        {!selecting && single ? <button type="button" onClick={() => onSelectVideo ? onSelectVideo(series.id, single.id) : onOpen(series.id)} aria-label={`进入课节 ${single.title}`} className="collection-open-lesson">开始学习<ArrowRight size={14} aria-hidden="true" /></button> : null}
+        {selecting ? <button type="button" onClick={() => onToggle(series.id)} aria-label={`选择 ${series.title}`} aria-pressed={selected}
+          className="collection-select-course"><Check size={14} aria-hidden="true" />{selected ? "已选择" : "选择课程"}</button>
+          : <button type="button" onClick={() => onOpen(series.id)} aria-label={`打开 ${series.title}`} className="collection-open-course">{single ? "课程概览" : "打开课程"}{single ? null : <ArrowRight size={14} aria-hidden="true" />}</button>}
+      </div>
     </div>
   </motion.article>;
 }
 
-function ResumeLearning({ resume, loading, error, onResume, onRetry }) {
+function ResumeLearning({ resume, loading, error, onResume, onRetry, videoIndex, allSeries, jobStates }) {
   if (!resume && !loading && !error) return null;
   if (!resume) return <section className="bookshelf-resume-status" aria-label="继续学习">
     <p role={error ? "alert" : "status"}>{error || "正在找回上次学习位置…"}</p>
     {error ? <button type="button" onClick={onRetry} disabled={loading} className="workspace-learning-small-action"><RefreshCw size={13} aria-hidden="true" />重新读取</button> : null}
   </section>;
+  const entry = resume.video_id ? videoIndex?.get(resume.video_id) : null;
+  const course = entry?.series ?? (resume.series_id ? allSeries?.find((series) => series.id === resume.series_id) : null);
+  const courseTitle = course ? getCourseDisplayTitle(course).title : (resume.series_title || "");
+  const thumbUrl = entry?.video?.coverUrl || (course ? coverOf(course) : "");
+  const duration = entry?.video ? formatDuration(entry.video.durationSeconds) : "";
+  const counts = course && jobStates ? describeSeries(course, jobStates) : null;
   const location = resume.last_tool === "preview" ? `上次看到 ${formatTimestamp(resume.position_seconds ?? 0)}`
     : resume.reading?.[resume.last_tool]?.anchor_label ? `上次读到 ${resume.reading[resume.last_tool].anchor_label}` : "";
-  return <section className="bookshelf-resume" aria-label="继续学习">
-    <div className="bookshelf-resume-copy"><span className="bookshelf-resume-eyebrow"><BookOpen size={14} aria-hidden="true" />上次学习</span>
-      <strong title={resume.video_title}>{resume.video_title}</strong>{location ? <p>{location}</p> : null}
+  const summaryMeta = [location, counts && counts.total > 1 ? `已生成 ${counts.processed} / ${counts.total} 节` : ""].filter(Boolean).join(" · ");
+  return <section className={`bookshelf-resume${course || thumbUrl ? " has-cover" : ""}`} aria-label="继续学习">
+    {course || thumbUrl ? <div className="bookshelf-resume-thumb" aria-hidden="true">
+      <WorkspaceCover url={thumbUrl} seed={resume.video_id || resume.series_id || resume.video_title} iconSize={20} />
+      {duration ? <span className="collection-cover-badge">{duration}</span> : null}
+    </div> : null}
+    <div className="bookshelf-resume-copy">
+      <span className="bookshelf-resume-eyebrow"><BookOpen size={14} aria-hidden="true" />上次学习{courseTitle ? ` · ${courseTitle}` : ""}</span>
+      <strong title={resume.video_title}>{resume.video_title}</strong>
+      {summaryMeta ? <p>{summaryMeta}</p> : null}
       {error ? <p role="alert" className="text-warning">{error}</p> : null}
     </div>
     <button type="button" onClick={() => onResume?.(resume)} className="bookshelf-resume-action">继续学习<ArrowRight size={14} aria-hidden="true" /></button>
@@ -464,7 +484,7 @@ export function WorkspaceLibraryHomePane({
             {!empty ? <p>{regularSeries.length} 个系列 · {totalVideos} 个视频</p> : null}
           </div>
           {!empty ? <div className="bookshelf-header-action">
-            {linkStart ? <LinkBar onStart={linkStart.onStart} onUpload={linkStart.onUpload} /> : <AddBar onAdd={onAddSeries} />}
+            {linkStart ? <LinkBar onStart={linkStart.onStart} onUpload={linkStart.onUpload} /> : <AddBar onAdd={onAddSeries} secondary={Boolean(learningResume)} />}
           </div> : null}
         </header>
         {learningTools ? <aside className="bookshelf-navigation" aria-label="课程库导航">
@@ -479,7 +499,8 @@ export function WorkspaceLibraryHomePane({
         ) : (
           <>
             <ResumeLearning resume={learningResume} loading={learningResumeLoading} error={learningResumeError}
-              onResume={onResumeLearning} onRetry={onRetryLearningResume} />
+              onResume={onResumeLearning} onRetry={onRetryLearningResume}
+              videoIndex={videoIndex} allSeries={allSeries} jobStates={jobStates} />
             <RunningStrip jobs={jobs} videoIndex={videoIndex} syncing={jobsSyncing} notice={jobsNotice} />
 
             <section className="bookshelf-shelf" aria-label="课程书架">
