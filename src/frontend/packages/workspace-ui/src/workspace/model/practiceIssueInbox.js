@@ -4,8 +4,13 @@ import { normalizePracticeIssueBinding, normalizePracticeIssueId, normalizePract
 export const PRACTICE_ISSUE_STATE_LABELS = { pending: "待核对", confirmed: "本人已确认", dismissed: "本人暂不采纳", all: "全部记录" };
 export const PRACTICE_ISSUE_TARGET_LABELS = { question: "题目表达", reference: "参考回答", grading: "评阅意见" };
 const QUERY_KEYS = new Set(["expected_workspace_id", "expected_actor_id", "state", "series_id", "target", "created_from", "created_to", "limit", "cursor"]);
-const SUMMARY_KEYS = ["id", "set_id", "question_id", "attempt_id", "series_id", "video_id", "source_version", "target", "state", "version", "reason",
-  "created_at", "updated_at", "resolution_authority", "reference_visible", "series_title", "video_title", "practice_title", "question_excerpt", "question_type", "question_number"];
+const BASE_SUMMARY_KEYS = ["id", "set_id", "question_id", "attempt_id", "series_id", "video_id", "source_version", "target", "state", "version", "reason",
+  "created_at", "updated_at", "resolution_authority", "reference_visible"];
+const NAVIGATION_DETAIL_KEYS = ["series_title", "video_title", "practice_title", "question_excerpt", "question_type", "question_number"];
+const STATUS_KEYS = ["navigation_status", "answer_status"];
+const LEGACY_SUMMARY_KEYS = [...BASE_SUMMARY_KEYS, ...NAVIGATION_DETAIL_KEYS];
+const AVAILABLE_SUMMARY_KEYS = [...BASE_SUMMARY_KEYS, ...STATUS_KEYS, ...NAVIGATION_DETAIL_KEYS];
+const UNAVAILABLE_SUMMARY_KEYS = [...BASE_SUMMARY_KEYS, ...STATUS_KEYS];
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const exactKeys = (value, keys) => record(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 
@@ -54,16 +59,31 @@ export function normalizePracticeIssueInboxQuery(value) {
 }
 
 export function normalizePracticeIssueInboxItem(value, scope) {
-  if (!exactKeys(value, SUMMARY_KEYS)) invalid();
+  const isAvailable = exactKeys(value, AVAILABLE_SUMMARY_KEYS);
+  const isUnavailable = !isAvailable && exactKeys(value, UNAVAILABLE_SUMMARY_KEYS);
+  const isLegacy = !isAvailable && !isUnavailable && exactKeys(value, LEGACY_SUMMARY_KEYS);
+  if (!isAvailable && !isUnavailable && !isLegacy) invalid();
   const binding = normalizePracticeIssueBinding({ ...value, scope });
   const summary = normalizePracticeIssueSummary(value, binding);
-  if (practiceIssueTimestamp(value.updated_at) < practiceIssueTimestamp(value.created_at)
-    || [["series_title", 512], ["video_title", 1024], ["practice_title", 512]].some(([key, maximum]) => typeof value[key] !== "string" || Array.from(value[key]).length > maximum)
+  if (practiceIssueTimestamp(value.updated_at) < practiceIssueTimestamp(value.created_at)) invalid();
+  if (isUnavailable) {
+    const expectedAnswerStatus = binding.attempt_id === null ? "unsubmitted" : "unavailable";
+    if (value.navigation_status !== "unavailable" || value.answer_status !== expectedAnswerStatus) invalid();
+    return { ...summary, navigation_status: "unavailable", answer_status: value.answer_status };
+  }
+  if (isAvailable) {
+    const expectedAnswerStatus = binding.attempt_id === null ? "unsubmitted" : "submitted";
+    if (value.navigation_status !== "available" || value.answer_status !== expectedAnswerStatus) invalid();
+  }
+  if ([["series_title", 512], ["video_title", 1024], ["practice_title", 512]].some(([key, maximum]) => typeof value[key] !== "string" || Array.from(value[key]).length > maximum)
     || typeof value.question_excerpt !== "string" || !value.question_excerpt.trim() || Array.from(value.question_excerpt).length > 240
     || !["short_answer", "single_choice", "multiple_choice"].includes(value.question_type)
     || !Number.isSafeInteger(value.question_number) || value.question_number < 1) invalid();
-  return { ...summary, series_title: value.series_title, video_title: value.video_title, practice_title: value.practice_title,
+  const details = { series_title: value.series_title, video_title: value.video_title, practice_title: value.practice_title,
     question_excerpt: value.question_excerpt, question_type: value.question_type, question_number: value.question_number };
+  return isAvailable
+    ? { ...summary, navigation_status: "available", answer_status: value.answer_status, ...details }
+    : { ...summary, ...details };
 }
 
 export function comparePracticeIssuePositions(first, second) {
@@ -99,6 +119,9 @@ export function normalizePracticeIssueInboxPage(value, expectedQuery) {
 export function practiceIssueNavigation(item, scope) {
   const expected = normalizePracticeIssueScope(scope);
   const issue = normalizePracticeIssueInboxItem(item, expected);
+  if (issue.navigation_status === "unavailable") {
+    invalid("原题或作答记录已不可访问，无法跳转到原题；仍保留该记录的原始编号与理由。", "practice_issue_navigation_unavailable");
+  }
   return { seriesId: issue.series_id, videoId: issue.video_id, toolId: "practice", practiceEntry: {
     strict: true, scope: expected, seriesId: issue.series_id, videoId: issue.video_id, setId: issue.set_id,
     questionId: issue.question_id, attemptId: issue.attempt_id, sourceVersion: issue.source_version,

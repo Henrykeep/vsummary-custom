@@ -202,19 +202,25 @@ export function WorkspacePracticeIssueInbox({ open, api, owner, storage = null, 
           <h3>{filtered || inbox.page > 1 ? "这里暂时没有匹配的记录" : "还没有待核对的疑问"}</h3>
           <p>{filtered || inbox.page > 1 ? "可以清空筛选或返回上一页，查看其他记录。" : "遇到不清楚的题目或评分时，记下问题，再回来核对。"}</p></div>
           {!filtered && inbox.page === 1 ? <div className="practice-inbox-empty-guide">{renderGuide(true)}</div> : null}</div>
-        : <ol className="practice-inbox-list" aria-label="练习疑问记录列表">{inbox.items.map(item => <li key={item.id}>
-          <button type="button" className="practice-inbox-row" data-practice-issue-id={item.id} onClick={() => void openIssue(item)} disabled={!onOpenIssue || navigationPending}
-            aria-label={`查看第 ${item.question_number} 题核对记录：${item.video_title || "未命名课节"}`}>
+        : <ol className="practice-inbox-list" aria-label="练习疑问记录列表">{inbox.items.map(item => {
+          const unavailable = item.navigation_status === "unavailable";
+          return <li key={item.id}>
+          <button type="button" className="practice-inbox-row" data-practice-issue-id={item.id} onClick={() => void openIssue(item)} disabled={!onOpenIssue || navigationPending || unavailable}
+            aria-label={unavailable ? `原题暂不可访问的核对记录：${PRACTICE_ISSUE_TARGET_LABELS[item.target]}` : `查看第 ${item.question_number} 题核对记录：${item.video_title || "未命名课节"}`}>
             <div className="practice-inbox-row-top"><span className="practice-inbox-state" data-state={item.state}>{PRACTICE_ISSUE_STATE_LABELS[item.state]}</span>
-              <span className="practice-inbox-row-position">第 {item.question_number} 题 · {getPracticeQuestionTypeLabel({ type: item.question_type })} · {PRACTICE_ISSUE_TARGET_LABELS[item.target]}</span>
+              <span className="practice-inbox-row-position">{unavailable ? `原题不可访问 · ${PRACTICE_ISSUE_TARGET_LABELS[item.target]}` : `第 ${item.question_number} 题 · ${getPracticeQuestionTypeLabel({ type: item.question_type })} · ${PRACTICE_ISSUE_TARGET_LABELS[item.target]}`}</span>
               <time dateTime={item.created_at}>{savedTime(item.created_at)}</time></div>
-            <h3>{item.question_excerpt}</h3>
-            <p className="practice-inbox-location">{item.series_title || "未命名课程"}<span aria-hidden="true"> / </span>{item.video_title || "未命名课节"}
-              <span aria-hidden="true"> / </span>{item.practice_title || "原练习"}</p>
+            <h3>{unavailable ? "原题、作答或关联版本已不可访问" : item.question_excerpt}</h3>
+            <p className="practice-inbox-location">{unavailable
+              ? `来源版本 v${item.source_version} · 仅保留原记录编号与理由`
+              : <>{item.series_title || "未命名课程"}<span aria-hidden="true"> / </span>{item.video_title || "未命名课节"}
+              <span aria-hidden="true"> / </span>{item.practice_title || "原练习"}</>}
+            </p>
             <p className="practice-inbox-reason"><span>我的疑问</span>{item.reason}</p>
-            <span className="practice-inbox-open">{currentNavigation.issueId === item.id ? "正在确认原记录…" : "回到原题与依据"}<ArrowRight size={14} strokeWidth={1.65} aria-hidden="true" /></span>
+            <span className="practice-inbox-open">{unavailable ? "原题暂不可跳转" : currentNavigation.issueId === item.id ? "正在确认原记录…" : "回到原题与依据"}{unavailable ? null : <ArrowRight size={14} strokeWidth={1.65} aria-hidden="true" />}</span>
           </button>
-        </li>)}</ol>}
+        </li>;
+        })}</ol>}
       {currentNavigation.error ? <p role="alert" className="practice-inbox-error">{currentNavigation.error}</p> : null}
       {inbox.confirmed && inbox.supported && !inbox.error ? <footer className="practice-inbox-footer">
         <p>第 {inbox.page} 页{!inbox.loading ? ` · 本页 ${inbox.items.length} 条` : ""}<span>保存时间由新到旧；状态以重新读取的结果为准。</span></p>

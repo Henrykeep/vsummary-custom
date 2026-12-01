@@ -10,7 +10,8 @@ import { comparePracticeIssuePositions, normalizePracticeIssueInboxItem, normali
 const workspaceRoot = path.resolve(process.cwd(), "../..");
 const owner = { workspace_id: "workspace-1", actor_id: "student-1" };
 const summaryKeys = ["id", "set_id", "question_id", "attempt_id", "series_id", "video_id", "source_version", "target", "state", "version", "reason",
-  "created_at", "updated_at", "resolution_authority", "reference_visible", "series_title", "video_title", "practice_title", "question_excerpt", "question_type", "question_number"];
+  "created_at", "updated_at", "resolution_authority", "reference_visible", "navigation_status", "answer_status",
+  "series_title", "video_title", "practice_title", "question_excerpt", "question_type", "question_number"];
 const envelopeKeys = ["scope", "items", "limit", "has_more", "next_cursor"];
 const backendReplaySource = String.raw`
 import hashlib
@@ -316,6 +317,11 @@ describe("real SQLite backend to frontend practice issue inbox contract", () => 
     ["impossible saved calendar", entry => ({ ...entry, created_at: "2026-11-31T08:00:00.123459Z" })],
     ["over-precise saved timestamp", entry => ({ ...entry, created_at: "2026-11-20T08:00:00.1234597Z" })],
     ["updated one microsecond before created", entry => ({ ...entry, updated_at: "2026-11-20T08:00:00.123458+00:00" })],
+    ["unknown navigation status", entry => ({ ...entry, navigation_status: "fallback" })],
+    ["unavailable status with question excerpt", entry => ({ ...entry, navigation_status: "unavailable" })],
+    ["submitted answer status without attempt", entry => ({ ...entry, answer_status: "submitted" })],
+    ["unavailable answer status on available item", entry => ({ ...entry, answer_status: "unavailable" })],
+    ["missing answer status only", entry => { const value = { ...entry }; delete value.answer_status; return value; }],
   ])("rejects native item corrupted with %s", (_name, mutate) => {
     expect(() => normalizePracticeIssueInboxItem(mutate(structuredClone(item(replay.original.unicode_issue_id))), owner)).toThrow();
   });

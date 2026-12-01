@@ -448,4 +448,22 @@ describe("inbox reading and return experience", () => {
     expect(await screen.findByText("原题内容 1")).toBeVisible();
     expect(api.loadPracticeIssueInbox.mock.lastCall[0]).not.toHaveProperty("cursor");
   });
+
+  it("renders unavailable practice issue anchors without falling back or triggering navigation", async () => {
+    const onOpenIssue = vi.fn();
+    const unavailableAnchor = {
+      id: uuid(77), set_id: uuid(100), question_id: uuid(277), attempt_id: uuid(377),
+      series_id: "course", video_id: "lesson", source_version: 2, target: "question", state: "pending", version: 1,
+      reason: "原始题集删除后仍应保留这条记录。", created_at: "2026-11-22T10:00:00.000000Z", updated_at: "2026-11-22T10:00:00.000000Z",
+      resolution_authority: "self", reference_visible: false, navigation_status: "unavailable", answer_status: "unavailable",
+    };
+    const api = { loadPracticeIssueInbox: vi.fn().mockResolvedValue(page([unavailableAnchor], { limit: 20 })) };
+    setupView({ api, onOpenIssue });
+    const row = await screen.findByRole("button", { name: "原题暂不可访问的核对记录：题目表达" });
+    expect(row).toBeDisabled();
+    expect(screen.getByText("原题、作答或关联版本已不可访问")).toBeInTheDocument();
+    expect(screen.getByText("原始题集删除后仍应保留这条记录。")).toBeInTheDocument();
+    fireEvent.click(row);
+    expect(onOpenIssue).not.toHaveBeenCalled();
+  });
 });
