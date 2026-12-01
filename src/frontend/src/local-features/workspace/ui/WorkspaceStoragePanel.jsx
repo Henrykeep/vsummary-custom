@@ -16,7 +16,7 @@ async function requestStorage(path, options) {
   return payload;
 }
 
-export function WorkspaceStoragePanel({ showHeader = true }) {
+export function WorkspaceStoragePanel({ showHeader = true, onOpenBackupWizard = null }) {
   const [snapshot, setSnapshot] = useState(null);
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -111,6 +111,19 @@ export function WorkspaceStoragePanel({ showHeader = true }) {
           </div>
         )}
       </div>
+      {onOpenBackupWizard ? (
+        <div className="rounded-2xl border border-line/85 bg-surface p-5 shadow-[inset_0_1px_0_rgb(255_255_255/0.85),0_1px_2px_rgb(24_23_21/0.03)] dark:shadow-none">
+          <h4 className="text-sm font-semibold text-strong">完整备份与恢复演练</h4>
+          <p className="mt-1.5 text-[13.5px] leading-relaxed text-subtle">在执行冷备前核对目标路径、可用空间、凭据限制与物理磁盘独立性，或预览独立演练恢复方案。</p>
+          <button
+            type="button"
+            onClick={onOpenBackupWizard}
+            className="mt-3.5 rounded-xl border border-line-strong bg-surface px-4 py-2 text-xs font-medium text-strong transition-colors hover:bg-sunken"
+          >
+            打开备份与恢复向导
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

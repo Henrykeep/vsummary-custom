@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useId, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { popScaleVariant, blurVariant } from "@alpha03123/vsummary-workspace-ui";
-import { Settings2, Cpu, Key, FileText, X, LoaderCircle, Download, Check, RefreshCw, HardDrive, BookOpen } from "lucide-react";
+import { Settings2, Cpu, Key, FileText, X, LoaderCircle, Download, Check, RefreshCw, HardDrive, BookOpen, Archive } from "lucide-react";
 import {
   WorkspaceProviderSelect,
   WorkspaceSegmentedControl,
@@ -19,6 +19,8 @@ import { WorkspaceStoragePanel } from "./WorkspaceStoragePanel";
 import { ModelDownloadLocation, ModelDownloadState } from "./ModelDownloadProgress";
 import "./workspaceSettings.css";
 
+const WorkspaceBackupWizard = lazy(() => import("./WorkspaceBackupWizard").then((module) => ({ default: module.WorkspaceBackupWizard })));
+
 const SETTINGS_TABS = [
   { id: "general", label: "常规与显示", shortLabel: "常规显示", description: "外观、阅读和交互偏好", icon: Settings2 },
   { id: "reading", label: "阅读", description: "当前账号的正文字号、行间距与行宽", icon: BookOpen },
@@ -27,6 +29,7 @@ const SETTINGS_TABS = [
   { id: "keys", label: "模型供应商", shortLabel: "供应商", description: "连接模型服务，管理授权与能力", icon: Key },
   { id: "network", label: "下载管理", description: "下载来源、本地模型与完整性校验", icon: Download },
   { id: "storage", label: "存储与缓存", shortLabel: "存储缓存", description: "核对磁盘、数据目录与可安全清理的缓存", icon: HardDrive },
+  { id: "backup", label: "备份与恢复", shortLabel: "备份恢复", description: "完整备份只读预检向导与独立演练恢复预览", icon: Archive },
   { id: "update", label: "应用更新", description: "应用版本、增量更新与旧数据迁移", icon: RefreshCw },
 ];
 
@@ -367,7 +370,12 @@ export function WorkspaceSettingsPanel({
             className="flex flex-col gap-5"
           >
             {activeTab === "reading" && (readerPreferencesPanel ?? <p className="text-sm text-subtle">当前连接暂不提供工作区阅读设置。</p>)}
-            {activeTab === "storage" && <WorkspaceStoragePanel showHeader={false} />}
+            {activeTab === "storage" && <WorkspaceStoragePanel showHeader={false} onOpenBackupWizard={() => setActiveTab("backup")} />}
+            {activeTab === "backup" && (
+              <Suspense fallback={<p role="status" className="text-sm text-subtle">正在加载备份与恢复向导…</p>}>
+                <WorkspaceBackupWizard />
+              </Suspense>
+            )}
             {activeTab === "general" && (
               <>
                 {/* Theme Setting */}
@@ -1476,7 +1484,7 @@ export function WorkspaceSettingsPanel({
             )}
 
           </motion.div>
-          {activeTab !== "reading" ? <footer className="workspace-settings-reset flex items-center justify-between gap-4">
+          {activeTab !== "reading" && activeTab !== "backup" ? <footer className="workspace-settings-reset flex items-center justify-between gap-4">
             <p className="text-xs leading-relaxed text-faint">恢复工作区偏好，不改动模型供应商配置。</p>
             <button
               type="button"

@@ -88,7 +88,9 @@ describe("local import surface and operation stages", () => {
     const list = await screen.findByRole("list", { name: "已选择的媒体文件路径" });
     expect(list).toHaveAttribute("tabindex", "0");
     expect(within(list).getAllByRole("listitem").map(item => item.textContent)).toEqual(paths);
-    expect(screen.getByText("同一分区共享文件内容；修改源文件也会影响库中视频")).toBeVisible();
+    await waitFor(() => expect(
+      screen.getByText("同一分区共享文件内容；修改源文件也会影响库中视频"),
+    ).toBeVisible());
   });
 
   it("locks the provider during cookie login and only displays the result for its provider", async () => {
