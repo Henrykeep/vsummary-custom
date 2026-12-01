@@ -278,7 +278,7 @@ describe("learningEvidenceTimeline contract & normalizer", () => {
       source_version: 1,
       current_source_version: 2,
       states: { read: [], explained_once: [], applied_in_new_scenario: [], retained_next_day: [], pending_review: [] },
-      stale_evidence: [makeAttempt({ source_version: 1, stale: true, reliable: false })],
+      stale_evidence: [makeAttempt({ source_version: 1, assessment_status: "stale", score: null, stale: true, reliable: false })],
     }));
     const itemA2 = normalizeLearningEvidenceItem(makeItem({
       target_id: "kt_cccccccccccccccccccccccc",

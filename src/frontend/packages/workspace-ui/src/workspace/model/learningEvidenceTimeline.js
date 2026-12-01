@@ -67,6 +67,9 @@ export const LEARNING_EVIDENCE_ASSESSMENT_LABELS = {
   consolidated: "已讲清",
   weak: "仍薄弱",
   needs_review: "需人工复核",
+  stale: "来源已过期",
+  pending: "待评阅",
+  unanswered: "未作答",
 };
 
 export const LEARNING_EVIDENCE_ISSUE_TARGET_LABELS = {
@@ -252,7 +255,7 @@ function normalizeAttemptEvidence(value, expectedKind = "attempt") {
     invalid();
   }
   if (!["short_answer", "single_choice", "multiple_choice"].includes(value.question_type)
-    || !["consolidated", "weak", "needs_review"].includes(value.assessment_status)
+    || !Object.hasOwn(LEARNING_EVIDENCE_ASSESSMENT_LABELS, value.assessment_status)
     || (value.score !== null && value.score !== undefined && !finiteNumber(value.score))
     || (value.max_score !== null && value.max_score !== undefined && !finiteNumber(value.max_score))
     || typeof value.stale !== "boolean" || typeof value.reliable !== "boolean"
