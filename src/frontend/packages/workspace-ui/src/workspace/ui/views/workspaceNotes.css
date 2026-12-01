@@ -1,0 +1,220 @@
+.workspace-notes-list-controls {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex-shrink: 0;
+  display: grid;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgb(var(--line-soft));
+  background: rgb(var(--surface));
+}
+
+.workspace-notes-list-controls::before {
+  content: "";
+  position: absolute;
+  inset: -40px 0 100%;
+  background: inherit;
+  pointer-events: none;
+}
+
+.workspace-notes-search {
+  display: flex;
+  min-width: 0;
+  min-height: 42px;
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+  padding-right: 2px;
+  border: 1px solid rgb(var(--line));
+  border-radius: 6px;
+  color: rgb(var(--subtle));
+  background: rgb(var(--surface));
+}
+
+.workspace-notes-search:focus-within {
+  border-color: rgb(var(--accent));
+  outline: 2px solid rgb(var(--accent) / .2);
+  outline-offset: 1px;
+}
+
+.workspace-notes-search input {
+  min-width: 0;
+  width: 100%;
+  flex: 1;
+  padding-block: 9px;
+  outline: none;
+  background: transparent;
+  color: rgb(var(--strong));
+  font-size: 14px;
+}
+
+.workspace-notes-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.workspace-notes-search button {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+
+.workspace-notes-search button:hover {
+  background: rgb(var(--sunken));
+}
+
+.workspace-notes-search button:focus-visible {
+  outline: 2px solid rgb(var(--accent));
+  outline-offset: -2px;
+}
+
+.workspace-note-search-match {
+  background: rgb(var(--accent) / .14);
+  color: inherit;
+  font-weight: 600;
+}
+
+.workspace-notes-no-results {
+  padding: 28px 8px;
+  font-size: 14px;
+  color: rgb(var(--subtle));
+}
+
+.workspace-notes-no-results h3 {
+  margin-bottom: 8px;
+  color: rgb(var(--strong));
+  font-weight: 600;
+}
+
+.workspace-notes-no-results button {
+  margin-top: 12px;
+  color: rgb(var(--accent));
+}
+
+.workspace-notes-detail {
+  max-width: 720px;
+}
+
+.workspace-notes-detail--conflict {
+  max-width: 1024px;
+}
+
+.workspace-notes-controls {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: rgb(var(--surface));
+}
+
+.workspace-notes-controls::before {
+  content: "";
+  position: absolute;
+  inset: -40px 0 100%;
+  background: inherit;
+  pointer-events: none;
+}
+
+.workspace-notes-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid rgb(var(--line-soft));
+}
+
+.workspace-notes-toolbar .workspace-back-button {
+  min-height: 40px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.workspace-note-action {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: rgb(var(--subtle));
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: background-color 120ms, color 120ms;
+}
+
+.workspace-note-action:hover {
+  background: rgb(var(--soft));
+  color: rgb(var(--strong));
+}
+
+.workspace-note-action--primary {
+  padding-inline: 14px;
+  background: rgb(var(--inverse));
+  color: rgb(var(--on-inverse));
+}
+
+.workspace-note-action--primary:hover {
+  background: rgb(var(--accent));
+  color: rgb(var(--on-accent));
+}
+
+.workspace-note-action--delete:hover {
+  background: rgb(var(--color-danger-bg));
+  color: rgb(var(--color-danger));
+}
+
+.workspace-note-action:focus-visible {
+  outline: 2px solid rgb(var(--accent) / 0.6);
+  outline-offset: 2px;
+}
+
+.workspace-note-title:focus-visible {
+  outline: 2px solid rgb(var(--accent) / 0.6);
+  outline-offset: 5px;
+  border-radius: 2px;
+}
+
+.workspace-note-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.workspace-note-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  color: rgb(var(--subtle));
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.workspace-note-field > span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workspace-note-editor {
+  min-height: clamp(240px, 40vh, 440px);
+  resize: vertical;
+  font-weight: 400;
+}
+
+@container (max-width: 480px) {
+  .workspace-note-title {
+    font-size: 24px;
+  }
+}

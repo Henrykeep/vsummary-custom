@@ -3,6 +3,7 @@ import {
   FileText,
   FolderKanban,
   ListChecks,
+  GraduationCap,
   Network,
   PlaySquare,
   StickyNote,
@@ -42,6 +43,7 @@ export const TOOL_TILES = {
     label: "AI 概括",
     description: "生成总结与学习笔记",
     icon: ListChecks,
+    emphasis: "primary",
     ...SHARED_TOOL_VISUALS,
   },
   mindmap: {
@@ -54,6 +56,13 @@ export const TOOL_TILES = {
     label: "知识卡片",
     description: "知识、标签与来源卡片",
     icon: BrainCircuit,
+    ...SHARED_TOOL_VISUALS,
+  },
+  practice: {
+    label: "学习检验",
+    description: "通过练习检验理解，对照课程补齐遗漏",
+    icon: GraduationCap,
+    emphasis: "primary",
     ...SHARED_TOOL_VISUALS,
   },
   notes: {
@@ -75,6 +84,7 @@ export const SERIES_TOOL_TILES = {
     label: "全局 AI 概括",
     description: "汇总全部视频的 AI 概括",
     icon: FileText,
+    emphasis: "primary",
     ...SHARED_TOOL_VISUALS,
   },
   "series-mindmap": {
@@ -89,6 +99,7 @@ export const SERIES_STUDIO_TOOL_TILES = {
   "ai-chat": TOOL_TILES["ai-chat"],
   "series-overview": SERIES_TOOL_TILES["series-overview"],
   "series-mindmap": SERIES_TOOL_TILES["series-mindmap"],
+  practice: TOOL_TILES.practice,
 };
 
 const DEFAULT_TOOL_META = {
@@ -112,7 +123,7 @@ export const SOURCE_MISSING_STATUS = { label: "需先链接媒体", tone: "block
  * `tone` makes the four cases visually distinct:
  *
  *   ready   — nothing to do, the tool already has content
- *   pending — usable, will generate on click
+ *   pending — content is not generated yet; generation is an explicit action inside the tool
  *   blocked — disabled until something else happens
  *   loading — state not resolved yet
  *
@@ -120,6 +131,7 @@ export const SOURCE_MISSING_STATUS = { label: "需先链接媒体", tone: "block
  * claiming the tool is ready.
  */
 export function describeToolState(toolId, toolState) {
+  if (toolId === "practice") return { label: "自主练习 · AI 反馈", tone: "ready" };
   if (!toolState) {
     return { label: "读取中", tone: "loading" };
   }
@@ -127,10 +139,18 @@ export function describeToolState(toolId, toolState) {
     return SOURCE_MISSING_STATUS;
   }
   if (toolId === "preview") {
+    if (toolState.available === false || toolState.status === "unavailable") {
+      return { label: "暂无可预览媒体", tone: "blocked" };
+    }
     return { label: "随时可查看", tone: "ready" };
   }
   if (toolId === "notes") {
     return { label: toolState.generated ? "可记录" : "可立即使用", tone: "ready" };
+  }
+  if (toolId === "ai-chat") {
+    return toolState.available
+      ? { label: "可提问", tone: "ready" }
+      : { label: "需先生成 AI 概括", tone: "blocked" };
   }
   if (toolState.generated) {
     return { label: "已生成", tone: "ready" };
@@ -138,10 +158,13 @@ export function describeToolState(toolId, toolState) {
   if (toolState.available === false) {
     return { label: "需先生成 AI 概括", tone: "blocked" };
   }
-  return { label: "点击进入后生成", tone: "pending" };
+  return { label: "尚未生成", tone: "pending" };
 }
 
-export function getToolState(tools, toolId) {
+export function getToolState(tools, toolId, selectedVideo = null) {
+  if (toolId === "ai-chat") {
+    return selectedVideo ? { available: selectedVideo.processed === true, status: selectedVideo.status } : null;
+  }
   if (!tools) {
     return null;
   }

@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Literal
 
+from backend.agent.context.budget import estimate_tokens
+from backend.core.errors import UserVisibleError
 from backend.shared.llm import LiteLLMCompletionGateway, build_multimodal_user_content
 from backend.video_summary.generation.ports import MindmapGenerator
 from backend.video_summary.infrastructure.llm.prompts import MINDMAP_PROMPT_TEMPLATE
@@ -39,6 +42,8 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
         gateway: LiteLLMCompletionGateway,
         *,
         output_encoding: MindmapOutputEncoding = "flat",
+        context_window_tokens: int = 1_000_000,
+        reserved_output_tokens: int = 20_000,
     ) -> None:
         """注入 LiteLLM 网关实例。
 
@@ -49,6 +54,8 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
             raise ValueError(f"Unsupported mindmap output encoding: {output_encoding}")
         self._gateway = gateway
         self._output_encoding = output_encoding
+        self._context_window_tokens = context_window_tokens
+        self._reserved_output_tokens = reserved_output_tokens
 
     async def generate(
         self,
@@ -67,7 +74,7 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
             title: 视频标题，用于在提示词中给 LLM 上下文。
             duration_seconds: 视频时长（秒），仅取整后传入提示词。
             summary_data: 已生成的总结数据字典，会被 JSON 序列化后注入提示词。
-            transcript_text: 转写文本，截断后注入提示词以提供更多细节。
+            transcript_text: 完整转写；超出模型窗口时分段覆盖，不截断尾部。
 
         Returns:
             `MindmapNodePayload.model_dump()` 的纯字典结果，便于跨层传输
@@ -85,12 +92,64 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
             output_encoding=self._output_encoding,
             max_depth=max_depth,
         )
-        response_model = FlatMindmapPayload if self._output_encoding == "flat" else MindmapNodePayload
-        message_content = (
-            build_multimodal_user_content(text=prompt, image_paths=visual_frame_paths)
-            if visual_frame_paths
-            else prompt
+        frames = list(visual_frame_paths or [])
+        input_limit = self._input_limit()
+        if self._request_tokens(prompt, frames) <= input_limit:
+            return await self._generate_part(prompt, frames, duration_seconds)
+
+        source = (
+            "完整概况 JSON：\n" + json.dumps(summary_data, ensure_ascii=False, indent=2)
+            + "\n完整转写：\n" + transcript_text
+            + "\n已验证画面证据：\n" + visual_evidence_text
         )
+        part_depth = max_depth - 1 if max_depth is not None else None
+        empty_prompt = self._part_prompt(title, duration_seconds, "", part_depth, 999999)
+        text_budget = input_limit - self._request_tokens(empty_prompt, []) - 128
+        if text_budget <= 0:
+            raise UserVisibleError("mindmap_context_too_small", "模型上下文窗口不足以容纳导图指令，请检查模型窗口与输出预留设置。")
+        parts = _split_complete_text(source, text_budget)
+        branches = []
+        for index, part in enumerate(parts, start=1):
+            part_prompt = self._part_prompt(title, duration_seconds, part, part_depth, index)
+            branches.append(await self._generate_part(part_prompt, [], duration_seconds))
+        if frames:
+            image_prompt = self._part_prompt(
+                title, duration_seconds,
+                "本组为视频画面输入。只整理实际可见内容；无法确认时间时不要猜测时间，不把画面推断为讲者原话。",
+                part_depth, len(parts) + 1,
+            )
+            images_per_request = (input_limit - self._request_tokens(image_prompt, [])) // _IMAGE_TOKEN_ALLOWANCE
+            if images_per_request < 1:
+                raise UserVisibleError("mindmap_context_too_small", "模型窗口不足以容纳导图图片输入，请增大窗口或改用文字视觉证据。")
+            for offset in range(0, len(frames), images_per_request):
+                branches.append(await self._generate_part(image_prompt, frames[offset:offset + images_per_request], duration_seconds))
+        return _merge_complete_maps(title, duration_seconds, branches)
+
+    def _input_limit(self) -> int:
+        available = self._context_window_tokens - self._reserved_output_tokens
+        if available <= 0:
+            raise UserVisibleError("mindmap_context_too_small", "模型上下文窗口必须大于输出预留空间。")
+        return int(available * 0.85)
+
+    def _request_tokens(self, prompt: str, frames: list[Path]) -> int:
+        response_model = FlatMindmapPayload if self._output_encoding == "flat" else MindmapNodePayload
+        return estimate_tokens(prompt) + estimate_tokens(response_model.model_json_schema()) + len(frames) * _IMAGE_TOKEN_ALLOWANCE
+
+    def _part_prompt(self, title: str, duration: float, part: str, depth: int | None, index: int) -> str:
+        prompt = build_mindmap_prompt(
+            title=title, duration_seconds=duration, summary_data={}, transcript_text=part,
+            output_encoding=self._output_encoding, max_depth=depth if depth is not None and depth >= 2 else None,
+        )
+        prompt += f"\n这是完整材料的连续第 {index} 部分；覆盖这部分的全部实质内容，根节点标题概括本部分主题。不要猜测缺失上下文。\n"
+        if depth == 1:
+            prompt += "本部分只输出一个根节点，无子节点；在 summary 中完整保留要点、条件与步骤，不限制正文长度。\n"
+        return prompt
+
+    async def _generate_part(self, prompt: str, frames: list[Path], duration: float) -> dict[str, object]:
+        if self._request_tokens(prompt, frames) > self._input_limit():
+            raise UserVisibleError("mindmap_context_too_small", "导图输入超过模型窗口，请检查窗口设置；未截断课程材料。")
+        response_model = FlatMindmapPayload if self._output_encoding == "flat" else MindmapNodePayload
+        message_content = build_multimodal_user_content(text=prompt, image_paths=frames) if frames else prompt
         payload = await self._gateway.acomplete_structured(
             [{"role": "user", "content": message_content}],
             response_model=response_model,
@@ -98,8 +157,11 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
             timeout=120,
         )
         if isinstance(payload, FlatMindmapPayload):
-            return payload.to_tree().model_dump()
-        return payload.model_dump()
+            result = payload.to_tree().model_dump()
+        else:
+            result = payload.model_dump()
+        _validate_map_times(result, duration)
+        return result
 
 
 def build_mindmap_prompt(
@@ -118,17 +180,16 @@ def build_mindmap_prompt(
         title: 视频标题。
         duration_seconds: 视频时长（秒），在模板中取整展示。
         summary_data: 总结数据字典，使用 ensure_ascii=False 以保留中文。
-        transcript_text: 转写文本，截断到前 3000 字符以防撑爆上下文窗口。
+        transcript_text: 完整转写或已按模型窗口划分的连续片段。
 
     Returns:
         渲染完成的提示词字符串。
     """
-    truncated = transcript_text[:3000] if transcript_text else ""
     prompt = MINDMAP_PROMPT_TEMPLATE.format(
         title=title,
         duration_seconds=int(duration_seconds),
         summary_json=json.dumps(summary_data, ensure_ascii=False, indent=2),
-        transcript_text=truncated,
+        transcript_text=transcript_text or "",
     )
     if visual_evidence_text.strip():
         prompt = f"{prompt}\n画面证据：\n{visual_evidence_text.strip()}\n"
@@ -153,3 +214,54 @@ def build_mindmap_prompt(
 def _validate_max_depth(max_depth: int) -> None:
     if not 2 <= max_depth <= 5:
         raise ValueError("思维导图最大层级必须在 2 到 5 之间。")
+
+
+_IMAGE_TOKEN_ALLOWANCE = 4096
+
+
+def _split_complete_text(text: str, token_budget: int) -> list[str]:
+    """按连续行优先分段；单行过长时分割文本，但不丢弃任何字符。"""
+    if token_budget <= 0:
+        raise ValueError("token_budget must be positive")
+    parts: list[str] = []
+    start = 0
+    while start < len(text):
+        lower, upper = start + 1, len(text)
+        end = start
+        while lower <= upper:
+            middle = (lower + upper) // 2
+            if estimate_tokens(text[start:middle]) <= token_budget:
+                end = middle
+                lower = middle + 1
+            else:
+                upper = middle - 1
+        if end == start:
+            raise ValueError("Context cannot fit a single character")
+        if end < len(text):
+            boundary = text.rfind("\n", start, end)
+            if boundary > start:
+                end = boundary + 1
+        parts.append(text[start:end])
+        start = end
+    return parts
+
+
+def _merge_complete_maps(title: str, duration: float, branches: list[dict[str, object]]) -> dict[str, object]:
+    """保留每个分段生成的全部节点与正文，不再做可能丢细节的二次摘要。"""
+    def renamed(node: dict[str, object], prefix: str) -> dict[str, object]:
+        return {**node, "id": prefix + str(node["id"]),
+                "children": [renamed(child, prefix) for child in node.get("children", [])]}
+    return {
+        "id": "mindmap-root", "title": title,
+        "summary": "材料超过单次模型窗口，已按连续片段完整处理；各分支保留原始知识点，未裁掉后半部分。",
+        "start_seconds": 0.0, "end_seconds": duration,
+        "children": [renamed(branch, f"part-{index}-") for index, branch in enumerate(branches, start=1)],
+    }
+
+
+def _validate_map_times(node: dict[str, object], duration: float) -> None:
+    start, end = float(node.get("start_seconds", 0)), float(node.get("end_seconds", 0))
+    if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end < start or end > duration:
+        raise ValueError("导图节点时间必须位于视频时长内，且结束时间不早于开始时间。")
+    for child in node.get("children", []):
+        _validate_map_times(child, duration)

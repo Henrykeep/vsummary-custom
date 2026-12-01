@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import socket
@@ -16,16 +17,17 @@ import sys
 import time
 import ctypes
 import tempfile
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Final
+from typing import Callable, Final, Iterator
 
 if sys.platform == "win32":
     import msvcrt
 else:
     import fcntl
 
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from backend.shared.filesystem import atomic_write_text
 from backend.video_summary.infrastructure.persistence.database import (
@@ -46,7 +48,9 @@ LOCAL_DATABASE_USER: Final = "vsummary_app"
 RUNTIME_STATE_FILE: Final = "runtime.json"
 CREDENTIAL_FILE: Final = "vsummary_app.keychain" if sys.platform == "darwin" else "vsummary_app.dpapi"
 STARTUP_TIMEOUT_SECONDS: Final = 30.0
+DATABASE_PROBE_TIMEOUT_SECONDS: Final = 2
 RUNTIME_STATE_VERSION: Final = 1
+LOGGER = logging.getLogger(__name__)
 
 
 class ManagedLocalMySqlError(RuntimeError):
@@ -104,6 +108,7 @@ class ManagedLocalMySql:
         self._paths = ManagedLocalMySqlPaths(data_root or _default_data_root())
         self._process: subprocess.Popen[str] | None = None
         self._owns_server = False
+        self._active_options: DatabaseOptions | None = None
         self._instance_lock_handle = None
         self._socket_directory: tempfile.TemporaryDirectory | None = None
 
@@ -158,31 +163,45 @@ class ManagedLocalMySql:
     def stop(self) -> None:
         """使用 MySQL 协议关闭实际 server 子进程，再清理启动父进程。"""
 
-        state = self._read_runtime_state()
-        if state is not None and self._owns_server:
+        try:
+            if self._owns_server and self._active_options is not None:
+                try:
+                    try:
+                        server_pid = self._read_server_pid()
+                    except ManagedLocalMySqlError:
+                        server_pid = None
+                    self._shutdown_server(self._active_options)
+                    self._wait_for_port_to_close(self._active_options.parsed_url.port)
+                    self._wait_for_server_exit(server_pid)
+                except Exception:
+                    LOGGER.warning("Managed MySQL protocol shutdown failed; attempting owned-process cleanup.")
+        finally:
             try:
-                options = self._options_from_state(state)
-                server_pid = self._read_server_pid()
-                self._shutdown_server(options)
-                self._wait_for_port_to_close(options.parsed_url.port)
-                self._wait_for_server_exit(server_pid)
-            except ManagedLocalMySqlError:
-                # Cleanup must never hide the original bootstrap/migration
-                # error. A later explicit recovery command can report shutdown
-                # trouble after the primary failure has been surfaced.
-                pass
-        if self._process is not None and self._process.poll() is None:
-            self._process.terminate()
-            try:
-                self._process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self._process.kill()
-                self._process.wait(timeout=5)
-        self._release_instance_lock()
-        self._owns_server = False
-        if self._socket_directory is not None:
-            self._socket_directory.cleanup()
-            self._socket_directory = None
+                if self._owns_server and self._process is not None and self._process.poll() is None:
+                    try:
+                        self._process.terminate()
+                        self._process.wait(timeout=5)
+                    except (OSError, subprocess.TimeoutExpired):
+                        self._process.kill()
+                        self._process.wait(timeout=5)
+            except Exception:
+                LOGGER.warning("Managed MySQL owned process could not be stopped during cleanup.")
+            finally:
+                self._process = None
+                self._owns_server = False
+                self._active_options = None
+                try:
+                    self._release_instance_lock()
+                except Exception:
+                    LOGGER.warning("Managed MySQL instance-lock cleanup failed.")
+                finally:
+                    socket_directory = self._socket_directory
+                    self._socket_directory = None
+                    if socket_directory is not None:
+                        try:
+                            socket_directory.cleanup()
+                        except Exception:
+                            LOGGER.warning("Managed MySQL temporary socket-directory cleanup failed.")
 
     def _bootstrap_new_instance(self) -> DatabaseOptions:
         port = _select_loopback_port()
@@ -203,6 +222,7 @@ class ManagedLocalMySql:
         if password is None or port is None:
             raise ManagedLocalMySqlError("Managed MySQL bootstrap requires complete connection options.")
         self._write_bootstrap_sql(password)
+        self._active_options = options
         try:
             self._start_server(port=port, init_file=self._paths.bootstrap_sql_path)
             self._wait_for_database(options)
@@ -231,7 +251,14 @@ class ManagedLocalMySql:
     def _start_existing_instance(self, options: DatabaseOptions) -> tuple[DatabaseOptions, bool]:
         port = options.parsed_url.port
         if port is not None and _is_loopback_port_open(port):
-            return options, False
+            try:
+                with self._connect_to_managed_server(options):
+                    pass
+            except Exception:
+                pass
+            else:
+                self._active_options = options
+                return options, False
         new_port = _select_loopback_port()
         password = options.parsed_url.password
         if password is None:
@@ -239,6 +266,7 @@ class ManagedLocalMySql:
         restarted = DatabaseOptions(
             url=f"mysql+pymysql://{LOCAL_DATABASE_USER}:{password}@127.0.0.1:{new_port}/{LOCAL_DATABASE_NAME}"
         )
+        self._active_options = restarted
         self._start_server(port=new_port, init_file=None)
         return restarted, True
 
@@ -250,6 +278,7 @@ class ManagedLocalMySql:
             f"--datadir={self._paths.data_dir}",
             f"--port={port}",
             "--bind-address=127.0.0.1",
+            "--mysqlx=0",
             "--skip-name-resolve",
             f"--lc-messages-dir={self._mysql_home / 'share'}",
             f"--log-error={self._paths.error_log_path}",
@@ -259,7 +288,7 @@ class ManagedLocalMySql:
             # macOS Unix sockets have short path limits. Keep a private socket
             # directory independent of the (possibly long) workspace path.
             self._socket_directory = tempfile.TemporaryDirectory(prefix="vsummary-mysql-", dir="/tmp")
-            arguments = ["--no-defaults", *arguments, "--mysqlx=0",
+            arguments = ["--no-defaults", *arguments,
                          f"--socket={self._socket_directory.name}/mysql.sock"]
         if init_file is not None:
             arguments.append(f"--init-file={init_file}")
@@ -280,10 +309,8 @@ class ManagedLocalMySql:
         last_error: Exception | None = None
         while time.monotonic() < deadline:
             try:
-                engine = create_database_engine(options)
-                with engine.connect() as connection:
-                    connection.execute(text("SELECT 1"))
-                engine.dispose()
+                with self._connect_to_managed_server(options):
+                    pass
                 return
             except Exception as error:
                 last_error = error
@@ -293,32 +320,40 @@ class ManagedLocalMySql:
             f"Managed MySQL did not become healthy within {STARTUP_TIMEOUT_SECONDS:.0f} seconds. {error_tail}"
         ) from last_error
 
-    def _shutdown_server(self, options: DatabaseOptions) -> None:
-        password = options.parsed_url.password
-        port = options.parsed_url.port
-        if password is None or port is None:
-            raise ManagedLocalMySqlError("Managed MySQL shutdown requires complete connection options.")
-        environment = os.environ.copy()
-        environment["MYSQL_PWD"] = password
-        completed = subprocess.run(
-            [
-                str(self._mysqladmin_path()),
-                *(["--no-defaults"] if sys.platform == "darwin" else []),
-                "--protocol=TCP",
-                "--host=127.0.0.1",
-                f"--port={port}",
-                f"--user={LOCAL_DATABASE_USER}",
-                "shutdown",
-            ],
-            cwd=str(self._mysql_home),
-            env=environment,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            check=False,
+    @contextmanager
+    def _connect_to_managed_server(self, options: DatabaseOptions) -> Iterator[Connection]:
+        """以有限 I/O 超时验证数据目录，探针设置不影响正常业务或长迁移。"""
+
+        probe_url = options.parsed_url.update_query_dict(
+            {
+                "connect_timeout": str(DATABASE_PROBE_TIMEOUT_SECONDS),
+                "read_timeout": str(DATABASE_PROBE_TIMEOUT_SECONDS),
+                "write_timeout": str(DATABASE_PROBE_TIMEOUT_SECONDS),
+            }
         )
-        if completed.returncode != 0:
-            raise ManagedLocalMySqlError("Managed MySQL shutdown command failed.")
+        probe_options = replace(options, url=probe_url.render_as_string(hide_password=False))
+        engine = create_database_engine(probe_options)
+        try:
+            with engine.connect() as connection:
+                data_directory = connection.execute(text("SELECT @@datadir")).scalar_one()
+                if not isinstance(data_directory, str) or not Path(data_directory).is_absolute():
+                    raise ManagedLocalMySqlError("Managed MySQL returned an invalid data directory.")
+                actual_directory = os.path.normcase(str(Path(data_directory).resolve()))
+                expected_directory = os.path.normcase(str(self._paths.data_dir.resolve()))
+                if actual_directory != expected_directory:
+                    raise ManagedLocalMySqlError("MySQL listener does not belong to this cookie data directory.")
+                yield connection
+        finally:
+            engine.dispose()
+
+    def _shutdown_server(self, options: DatabaseOptions) -> None:
+        """只在同一条已验证身份的连接上关闭数据库，避免端口被复用时误关。"""
+
+        with self._connect_to_managed_server(options) as connection:
+            try:
+                connection.execute(text("SHUTDOWN"))
+            finally:
+                connection.invalidate()
 
     @staticmethod
     def _wait_for_port_to_close(port: int | None) -> None:
@@ -459,7 +494,7 @@ class ManagedLocalMySql:
         except OSError as error:
             handle.close()
             raise ManagedLocalMySqlError(
-                "Another VSummary instance is already managing this local MySQL data directory."
+                "Another cookie instance is already managing this local MySQL data directory."
             ) from error
         self._instance_lock_handle = handle
 
@@ -476,8 +511,8 @@ class ManagedLocalMySql:
         except OSError:
             pass
         finally:
-            handle.close()
             self._instance_lock_handle = None
+            handle.close()
 
     def _is_initialized(self) -> bool:
         return (self._paths.data_dir / "auto.cnf").is_file()
@@ -485,7 +520,7 @@ class ManagedLocalMySql:
     def _validate_runtime_binary(self) -> None:
         if not self._mysqld_path().is_file():
             raise ManagedLocalMySqlError(
-                "Managed MySQL runtime is missing from the VSummary installation. Reinstall the full package."
+                "Managed MySQL runtime is missing from the cookie installation. Reinstall the full package."
             )
 
     def _validate_mysql_paths(self) -> None:
@@ -496,7 +531,7 @@ class ManagedLocalMySql:
             return
         raise ManagedLocalMySqlPathError(
             "当前安装目录或数据目录包含中文或特殊字符，内置 MySQL 无法启动。"
-            "请将完整安装包移动到纯英文路径后重新启动，例如 E:\\Apps\\VSummary。"
+            "请将完整安装包移动到纯英文路径后重新启动，例如 E:\\Apps\\cookie。"
         )
 
     def _mysqld_path(self) -> Path:

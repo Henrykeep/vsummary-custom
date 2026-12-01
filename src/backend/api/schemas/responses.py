@@ -6,10 +6,13 @@ OpenAPI 文档自动生成。所有 ``from_model`` 类方法负责 DTO → Respo
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 from backend.agent.schemas.action_plan import AgentTurnResult
 from backend.core.citations import CitationReference, CitationSlot, CitationSlotCandidate
+from backend.video_summary.library.knowledge_card_sources import knowledge_card_citations
 from backend.video_summary.library.models import (
     ChapterCardDTO,
     KnowledgeCardDTO,
@@ -21,6 +24,7 @@ from backend.video_summary.library.models import (
     VideoNoteDTO,
     VideoNotesDTO,
     VideoAiSummaryDTO,
+    VideoTranscriptDTO,
     VideoWorkspaceToolsDTO,
     WorkspaceDTO,
     WorkspaceToolDTO,
@@ -315,9 +319,10 @@ class KnowledgeCardResponse(BaseModel):
     tags: list[str]
     keywords: list[str]
     related_card_ids: list[str]
+    citations: list[CitationReference] = Field(default_factory=list)
 
     @classmethod
-    def from_model(cls, card: KnowledgeCardDTO) -> "KnowledgeCardResponse":
+    def from_model(cls, card: KnowledgeCardDTO, transcript: VideoTranscriptDTO | None = None) -> "KnowledgeCardResponse":
         """从 ``KnowledgeCardDTO`` 构建 API 响应模型。
 
         Args:
@@ -335,6 +340,7 @@ class KnowledgeCardResponse(BaseModel):
             tags=card.tags,
             keywords=card.keywords,
             related_card_ids=card.related_card_ids,
+            citations=knowledge_card_citations(card.details, transcript),
         )
 
 
@@ -347,7 +353,7 @@ class VideoKnowledgeCardsResponse(BaseModel):
     cards: list[KnowledgeCardResponse]
 
     @classmethod
-    def from_model(cls, cards: VideoKnowledgeCardsDTO) -> "VideoKnowledgeCardsResponse":
+    def from_model(cls, cards: VideoKnowledgeCardsDTO, transcript: VideoTranscriptDTO | None = None) -> "VideoKnowledgeCardsResponse":
         """从 ``VideoKnowledgeCardsDTO`` 构建 API 响应模型。
 
         Args:
@@ -360,7 +366,7 @@ class VideoKnowledgeCardsResponse(BaseModel):
             series_id=cards.series_id,
             video_id=cards.video_id,
             title=cards.title,
-            cards=[KnowledgeCardResponse.from_model(card) for card in cards.cards],
+            cards=[KnowledgeCardResponse.from_model(card, transcript) for card in cards.cards],
         )
 
 
@@ -376,6 +382,7 @@ class VideoNoteResponse(BaseModel):
     source: str
     created_at: str
     updated_at: str
+    version: int
 
     @classmethod
     def from_model(cls, note: VideoNoteDTO) -> "VideoNoteResponse":
@@ -394,6 +401,7 @@ class VideoNoteResponse(BaseModel):
             source=note.source,
             created_at=note.created_at,
             updated_at=note.updated_at,
+            version=note.version,
         )
 
 
@@ -604,6 +612,31 @@ class AgentSessionClearRequest(BaseModel):
 
     session_id: str
     context: AgentChatContextRequest | None = None
+
+
+class AgentSessionDirectoryEntry(BaseModel):
+    session_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    message_count: int
+
+
+class AgentSessionDirectoryResponse(BaseModel):
+    scope_key: str
+    sessions: list[AgentSessionDirectoryEntry] = Field(default_factory=list)
+
+
+class AgentSessionImportEntry(BaseModel):
+    session_id: str = Field(min_length=1, max_length=255)
+    title: str = Field(default="当前对话", max_length=200)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class AgentSessionImportRequest(BaseModel):
+    context: AgentChatContextRequest
+    sessions: list[AgentSessionImportEntry] = Field(default_factory=list, max_length=100)
 
 
 class ToolExecutionResultResponse(BaseModel):

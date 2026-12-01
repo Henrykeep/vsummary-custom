@@ -67,6 +67,7 @@ async def process_agent_series(
                     video_id=video_id,
                     transcript_enhancement_enabled=payload.transcript_enhancement_enabled,
                     processing_mode=payload.processing_mode,
+                    ai_summary_template=payload.ai_summary_template,
                 )
             )
     except ValueError as error:
@@ -148,6 +149,7 @@ def _submit_agent_video_job(
     video_id: str,
     transcript_enhancement_enabled: bool | None,
     processing_mode: str,
+    ai_summary_template: str | None = None,
 ):
     try:
         return job_repository.submit(
@@ -160,6 +162,7 @@ def _submit_agent_video_job(
                 "video_id": video_id,
                 "transcript_enhancement_enabled": transcript_enhancement_enabled,
                 "processing_mode": processing_mode,
+                **({"ai_summary_template": ai_summary_template} if ai_summary_template is not None else {}),
             },
             active_key=f"video:{video_id}:process_agent_video",
             idempotency_scope_id=None,

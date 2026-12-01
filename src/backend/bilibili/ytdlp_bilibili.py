@@ -12,6 +12,7 @@ from backend.shared.subprocess_cancellation import watch_process_cancellation
 import asyncio
 import json
 import logging
+import math
 from collections import deque
 from contextlib import contextmanager
 from functools import partial
@@ -39,10 +40,13 @@ from backend.shared.bilibili_ytdlp import (
 from backend.shared.filesystem import atomic_write_text
 from backend.shared.ytdlp import (
     CookieRequiredError,
+    DownloadCancelledError,
     RiskControlError,
+    classify_download_error,
     is_format_unavailable,
     is_risk_control,
     request_sleep_flags,
+    safe_download_diagnostic,
     temporary_cookie_file,
 )
 from backend.shared.request_pacing import RequestPacer
@@ -51,8 +55,8 @@ from backend.video_summary.library.models import BilibiliUrlInfoDTO
 
 BILIBILI_COOKIE_REQUIRED_MESSAGE = "风控拦截，请配置cookie"
 BILIBILI_DOWNLOAD_CONCURRENCY_ENV = "BILIBILI_DOWNLOAD_CONCURRENCY"
-# 历史批次 14 个失败里 13 个是 HTTP 412 风控；单并发是唯一不牺牲正确性的降风险手段。
 _DEFAULT_BILIBILI_DOWNLOAD_CONCURRENCY = 1
+_BILIBILI_RISK_COOLDOWN_SECONDS = 60
 _BILIBILI_LOGIN_URL = "https://passport.bilibili.com/login"
 _BILIBILI_DEFAULT_BROWSER_PORT = 9223
 _BILIBILI_DOWNLOAD_FORMATS = (
@@ -65,6 +69,7 @@ _DOWNLOAD_SEMAPHORE: BoundedSemaphore | None = None
 _DOWNLOAD_CONCURRENCY: int | None = None
 _DOWNLOAD_SEMAPHORE_LOCK = Lock()
 _MEDIA_SUFFIXES = frozenset({".mp4", ".mkv", ".webm", ".m4v", ".mov", ".flv", ".avi", ".ts"})
+LOGGER = logging.getLogger(__name__)
 
 
 def _capped_download_formats(max_height: int) -> tuple[tuple[str, str], ...]:
@@ -98,7 +103,7 @@ class ProgressTracker(Protocol):
     def create_reporter(self, task_id: str) -> ProgressReporter: ...
 
 
-class DownloadCancelled(RuntimeError):
+class DownloadCancelled(DownloadCancelledError):
     """下载被用户取消时抛出的异常。"""
 
 
@@ -321,7 +326,7 @@ class BilibiliDownloader:
         """同步下载单个 Bilibili 视频到指定目录。
 
         启动 yt-dlp 子进程，实时解析进度百分比并通过 ``reporter`` 上报；
-        下载失败时收集最近 50 行输出拼入错误信息便于排错。
+        下载失败时从最终错误识别暂时性故障，对外仅返回不含凭证的错误说明。
 
         Args:
             bvid: 视频的 BV 号。
@@ -351,7 +356,11 @@ class BilibiliDownloader:
             if _download_cancel_requested(reporter):
                 raise DownloadCancelled("下载已取消")
             with temporary_cookie_file(configured_cookie, "bilibili.com") as cookie_file:
-                return self._download_formats(dest_dir, stem, url, output_template, headers, cookie_file, reporter)
+                try:
+                    return self._download_formats(dest_dir, stem, url, output_template, headers, cookie_file, reporter)
+                except RiskControlError:
+                    _defer_bilibili_requests(self._request_pacer)
+                    raise
         try:
             with _bilibili_download_slot(reporter):
                 return download()
@@ -369,8 +378,7 @@ class BilibiliDownloader:
         ffmpeg_path = _resolve_ffmpeg()
         for index, (format_label, format_selector) in enumerate(self._formats):
             reporter.raise_if_cancelled()
-            if self._request_pacer:
-                self._request_pacer.wait(reporter.raise_if_cancelled)
+            _wait_bilibili_request(self._request_pacer, reporter)
             # Keep .part files on the first attempt so a job-level retry can resume.
             # Once yt-dlp falls back to another quality, old partial streams may be
             # incompatible and must be removed before the new selector runs.
@@ -466,10 +474,17 @@ class BilibiliDownloader:
                 if cancelled.is_set():
                     raise DownloadCancelled("下载已取消")
             if process.returncode != 0:
-                failure = _format_yt_dlp_failure(process.returncode, recent_output)
-                if is_risk_control(RuntimeError(failure)):
-                    raise RiskControlError(failure)
-                raise RuntimeError(failure)
+                diagnostic = next(
+                    (line for line in reversed(recent_output) if line.lstrip().startswith("ERROR:")),
+                    "",
+                )
+                failure = classify_download_error(diagnostic)
+                LOGGER.warning(
+                    "yt-dlp failure: code=%s diagnostic=%s",
+                    getattr(failure, "code", "bilibili_risk_control"),
+                    safe_download_diagnostic(recent_output, returncode=process.returncode),
+                )
+                raise failure from RuntimeError(f"yt-dlp 退出码 {process.returncode}")
         except DownloadCancelled:
             if process is not None and process.poll() is None:
                 process.terminate()
@@ -609,6 +624,27 @@ def _bilibili_download_concurrency() -> int:
     return _DOWNLOAD_CONCURRENCY or _DEFAULT_BILIBILI_DOWNLOAD_CONCURRENCY
 
 
+def _defer_bilibili_requests(pacer):
+    if pacer is not None:
+        pacer.defer(_BILIBILI_RISK_COOLDOWN_SECONDS)
+
+
+def _wait_bilibili_request(pacer, reporter):
+    if pacer is None:
+        reporter.raise_if_cancelled()
+        return
+    last_report = None
+
+    def report_wait(remaining):
+        nonlocal last_report
+        seconds = math.ceil(remaining)
+        if last_report is None or last_report - seconds >= 5 or seconds > last_report:
+            reporter.update("download", None, f"B 站触发风控，正在共享冷却等待（约 {seconds} 秒）；可取消，暂不发送新请求。")
+            last_report = seconds
+
+    pacer.wait(reporter.raise_if_cancelled, on_wait=report_wait)
+
+
 def _find_download_outputs(dest_dir: Path, stem: str) -> list[Path]:
     return [
         path
@@ -732,13 +768,6 @@ def _remove_download_outputs(dest_dir: Path, stem: str, *, keep_partials: bool =
         if not path.is_file() or (keep_partials and path.name.endswith(".part")):
             continue
         path.unlink(missing_ok=True)
-
-
-def _format_yt_dlp_failure(returncode: int | None, recent_output: deque[str]) -> str:
-    message = f"yt-dlp 退出码 {returncode}"
-    if not recent_output:
-        return message
-    return f"{message}；最近输出：\n" + "\n".join(recent_output)
 
 
 def _create_drission_page(user_data_dir: str, browser_port: int) -> object:
@@ -1024,7 +1053,8 @@ def _extract_info(url: str, *, request_pacer: RequestPacer | None = None, select
                     # 元数据阶段同样会被 WAF 412 拦下（`Unable to download webpage: HTTP Error 412`）。
                     # 不归一化的话，任务会以 internal_error 结束，用户看不到“风控”这个真实原因。
                     if is_risk_control(error):
-                        raise RiskControlError(str(error)) from error
+                        _defer_bilibili_requests(request_pacer)
+                        raise RiskControlError("B 站风控拦截（HTTP 412），已暂停新的同站请求，请稍后重试或检查登录状态。") from error
                     raise
     payload = extract(selected_cookie if selected_cookie is not None else cookie)
     if not isinstance(payload, dict):
@@ -1055,6 +1085,9 @@ def _extract_view_info(bvid: str, *, request_pacer: RequestPacer | None = None, 
             request_pacer.wait()
         response = httpx.get("https://api.bilibili.com/x/web-interface/view",
             params={"bvid": bvid}, headers=attempt_headers, timeout=20)
+        if response.status_code == 412:
+            _defer_bilibili_requests(request_pacer)
+            raise RiskControlError("B 站资料接口被风控拦截（HTTP 412），已暂停新的同站请求，请稍后重试或检查登录状态。")
         response.raise_for_status()
         payload = response.json()
         if isinstance(payload, dict) and payload.get("code") == -101:

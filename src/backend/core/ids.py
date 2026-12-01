@@ -1,7 +1,8 @@
-"""无需外部依赖的 ULID 生成器。"""
+"""无需外部依赖的 ULID 生成与时间读取。"""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import secrets
 import time
 
@@ -21,3 +22,19 @@ def new_ulid() -> str:
         encoded.append(_CROCKFORD32[value & 31])
         value >>= 5
     return "".join(reversed(encoded))
+
+
+def ulid_created_at(value: object) -> datetime | None:
+    """读取本项目规范 ULID 的 UTC 分配时间，不代表事务提交完成时间。"""
+
+    if not isinstance(value, str) or len(value) != 26:
+        return None
+    if value[0] not in "01234567" or any(character not in _CROCKFORD32 for character in value):
+        return None
+    timestamp_ms = 0
+    for character in value[:10]:
+        timestamp_ms = timestamp_ms * 32 + _CROCKFORD32.index(character)
+    try:
+        return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=timestamp_ms)
+    except OverflowError:
+        return None

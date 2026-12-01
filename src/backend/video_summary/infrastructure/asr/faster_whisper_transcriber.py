@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
+from backend.shared.cache_safety import require_unredirected
 from backend.video_summary.domain.models import Transcript, TranscriptSegment
 
 _CUDA_DLL_HANDLES: list[object] = []
@@ -85,10 +86,19 @@ class FasterWhisperTranscriber:
         self._configured_language = language
         self._decode_options = _build_decode_options(transcription_mode, initial_prompt)
         self._simplify_chinese: Callable[[str], str] | None = None
+        local_model = Path(model_size)
+        if not local_model.is_absolute():
+            raise RuntimeError("faster-whisper只允许完整的本地模型目录，请先在设置中下载或修复模型。")
+        require_unredirected(local_model)
+        required_local = ("model.bin", "config.json", "tokenizer.json")
+        if (not local_model.is_dir() or (os.name == "nt" and local_model.drive.casefold() == "c:")
+                or any(not require_unredirected(local_model / name).is_file() for name in required_local)):
+            raise RuntimeError("faster-whisper只允许完整的非系统盘本地模型目录，请先在设置中下载或修复模型。")
         self._model = WhisperModel(
-            model_size,
+            str(local_model),
             device=resolved_device,
             compute_type=compute_type,
+            local_files_only=True,
         )
 
     def transcribe(

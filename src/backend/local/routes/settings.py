@@ -130,6 +130,11 @@ def _to_workspace_settings_response(settings) -> WorkspaceSettingsResponse:
         note_max_images=settings.note_max_images,
         auto_generate_artifacts=list(settings.auto_generate_artifacts),
         web_search_enabled=settings.web_search_enabled,
+        web_search_engine=settings.web_search_engine,
+        has_exa_api_key=settings.has_exa_api_key,
+        exa_api_key_masked=settings.exa_api_key_masked,
+        has_tavily_api_key=settings.has_tavily_api_key,
+        tavily_api_key_masked=settings.tavily_api_key_masked,
         chaoxing_request_delay_seconds=settings.chaoxing_request_delay_seconds,
         chaoxing_init_course_delay_seconds=settings.chaoxing_init_course_delay_seconds,
         runtime_capabilities=RuntimeCapabilitiesResponse(
@@ -191,6 +196,9 @@ async def update_workspace_settings(
             note_max_images=request.note_max_images,
             auto_generate_artifacts=request.auto_generate_artifacts,
             web_search_enabled=request.web_search_enabled,
+            web_search_engine=request.web_search_engine,
+            exa_api_key=request.exa_api_key,
+            tavily_api_key=request.tavily_api_key,
             chaoxing_request_delay_seconds=request.chaoxing_request_delay_seconds,
             chaoxing_init_course_delay_seconds=request.chaoxing_init_course_delay_seconds,
         )
@@ -586,6 +594,12 @@ def list_rag_models(
                     job_id,
                 ))
                 continue
+            if latest.status == "cancelled":
+                models.append((replace(model, status="cancelled", progress=None, error=None), job_id))
+                continue
+            if latest.status == "succeeded":
+                models.append((replace(model, status="completed" if model.downloaded else "idle", progress=None, error=None), job_id))
+                continue
             models.append((model, job_id))
             continue
         models.append((model, None))
@@ -781,7 +795,7 @@ def _to_asr_model_response(
     snapshot = container.model_download_progress_tracker.get_snapshot(_build_model_download_task_id(provider, model.id))
     status = snapshot.status
     progress = snapshot.progress
-    detail = snapshot.detail
+    detail = getattr(model, "validation_detail", "") or snapshot.detail
     error = snapshot.error
 
     resource_id = f"asr:{provider}:{model.id}"
@@ -810,6 +824,14 @@ def _to_asr_model_response(
             progress = event.progress if event is not None else None
             detail = event.detail if event is not None else None
             error = latest.failure_detail or "ASR 模型准备失败。"
+        elif latest.status == "cancelled":
+            status = "cancelled"
+            progress = None
+            error = None
+        elif latest.status == "succeeded":
+            status = "completed" if model.downloaded else "idle"
+            progress = None
+            error = None
 
     return FasterWhisperModelResponse(
         id=model.id,
@@ -817,10 +839,12 @@ def _to_asr_model_response(
         downloaded=model.downloaded,
         current=model.current,
         recommended=model.recommended,
+        local_path=str(_get_asr_model_manager(provider, container).resolve_model_dir(model.id)),
         status=status,
         progress=progress,
         detail=detail,
         error=error,
+        job_id=latest.id if latest is not None else None,
     )
 
 

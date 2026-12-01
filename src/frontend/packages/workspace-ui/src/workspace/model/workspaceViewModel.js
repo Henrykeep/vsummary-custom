@@ -52,6 +52,22 @@ function asVideoCard(value, label) {
   };
 }
 
+function orderLinkedSourceVideos(videos, isLinked) {
+  if (!isLinked || videos.length < 2) return videos;
+  const firstVideo = videos[0];
+  if (!firstVideo.provider.trim() || !firstVideo.sourceId.trim()) return videos;
+  const itemIndexes = new Set();
+  const hasSourceOrder = videos.every((video) => {
+    if (video.provider !== firstVideo.provider || video.sourceId !== firstVideo.sourceId ||
+      !Number.isSafeInteger(video.itemIndex) || video.itemIndex <= 0 || itemIndexes.has(video.itemIndex)) {
+      return false;
+    }
+    itemIndexes.add(video.itemIndex);
+    return true;
+  });
+  return hasSourceOrder ? [...videos].sort((left, right) => left.itemIndex - right.itemIndex) : videos;
+}
+
 function asTool(value, label) {
   const record = asRecord(value, label);
   return {
@@ -95,6 +111,7 @@ function asKnowledgeCard(value, label) {
     kind: asString(record.kind, `${label}.kind`),
     summary: asString(record.summary, `${label}.summary`),
     details: asString(record.details, `${label}.details`),
+    citations: Array.isArray(record.citations) ? record.citations : [],
     tags: Array.isArray(record.tags) ? asStringList(record.tags, `${label}.tags`) : [],
     keywords: Array.isArray(record.keywords) ? asStringList(record.keywords, `${label}.keywords`) : [],
     relatedCardIds: Array.isArray(record.related_card_ids)
@@ -112,6 +129,7 @@ function asNote(value, label) {
     source: asString(record.source, `${label}.source`),
     createdAt: asString(record.created_at, `${label}.created_at`),
     updatedAt: asString(record.updated_at, `${label}.updated_at`),
+    version: Number.isSafeInteger(record.version) && record.version > 0 ? record.version : null,
   };
 }
 
@@ -174,9 +192,12 @@ function asMindmapNode(value, label) {
     id: asString(record.id, `${label}.id`),
     title: asString(record.title, `${label}.title`),
     summary: asOptionalString(record.summary),
-    start_seconds: typeof record.start_seconds === "number" ? record.start_seconds : 0,
-    end_seconds: typeof record.end_seconds === "number" ? record.end_seconds : 0,
+    start_seconds: typeof record.start_seconds === "number" ? record.start_seconds : null,
+    end_seconds: typeof record.end_seconds === "number" ? record.end_seconds : null,
     children: children.map((child, index) => asMindmapNode(child, `${label}.children[${index}]`)),
+    ...(Array.isArray(record.generation_warnings)
+      ? { generationWarnings: asStringList(record.generation_warnings, `${label}.generation_warnings`) }
+      : {}),
   };
 }
 
@@ -199,6 +220,7 @@ export function toWorkspaceSummary(payload) {
       ? asStringList(record.key_takeaways, "summary.key_takeaways")
       : [],
     chapters: record.chapters.map((chapter, index) => asChapter(chapter, `summary.chapters[${index}]`)),
+    unassigned_transcript_segments: asTranscriptSegments(record.unassigned_transcript_segments, "summary.unassigned_transcript_segments"),
   };
 }
 
@@ -290,15 +312,17 @@ export function toWorkspaceLibrary(payload) {
       if (!Array.isArray(recordVideos)) {
         throw new Error(`library.series[${index}].videos 不是有效列表。`);
       }
+      const isLinked = Boolean(recordItem.is_linked);
+      const videos = recordVideos.map((video, videoIndex) =>
+        asVideoCard(video, `library.series[${index}].videos[${videoIndex}]`),
+      );
       return {
         id: asString(recordItem.id, `library.series[${index}].id`),
         title: asString(recordItem.title, `library.series[${index}].title`),
-        isLinked: Boolean(recordItem.is_linked),
+        isLinked,
         kind: typeof recordItem.kind === "string" && recordItem.kind.trim() ? recordItem.kind : "standard",
         sourceUrl: typeof recordItem.source_url === "string" ? recordItem.source_url : "",
-        videos: recordVideos.map((video, videoIndex) =>
-          asVideoCard(video, `library.series[${index}].videos[${videoIndex}]`),
-        ),
+        videos: orderLinkedSourceVideos(videos, isLinked),
       };
     }),
   };

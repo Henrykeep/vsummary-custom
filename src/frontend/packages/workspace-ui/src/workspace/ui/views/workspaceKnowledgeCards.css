@@ -1,0 +1,114 @@
+.workspace-knowledge-card {
+  padding: 14px 20px 20px;
+}
+
+.workspace-knowledge-directory {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin-block: -10px -8px;
+  padding-block: 4px;
+  background: rgb(var(--surface));
+}
+
+.workspace-knowledge-directory-label {
+  flex-shrink: 0;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+}
+
+.workspace-knowledge-directory-select {
+  min-width: 0;
+  flex: 1;
+}
+
+.workspace-knowledge-directory-select > button {
+  min-height: 40px;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.workspace-knowledge-directory-menu [role="option"] {
+  min-height: 40px;
+  border-radius: 6px;
+}
+
+.workspace-knowledge-directory-menu [role="option"] .truncate {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.workspace-knowledge-title:focus-visible {
+  outline: 2px solid rgb(var(--workspace-accent-color));
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+.workspace-knowledge-meta {
+  min-height: 40px;
+  margin-bottom: 4px;
+}
+
+.workspace-knowledge-card .workspace-knowledge-copy {
+  min-height: 40px;
+  margin-right: -8px;
+  border-radius: 6px;
+  background: transparent;
+  font-weight: 500;
+}
+
+.workspace-knowledge-card .workspace-knowledge-copy:hover {
+  background: rgb(var(--sunken));
+}
+
+.workspace-knowledge-card .workspace-knowledge-copy:focus-visible {
+  outline: 2px solid rgb(var(--accent) / 0.55);
+  outline-offset: -2px;
+}
+
+.workspace-knowledge-title {
+  text-wrap: pretty;
+}
+
+.workspace-knowledge-summary {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: rgb(var(--sunken) / 0.75);
+  color: rgb(var(--strong));
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.workspace-knowledge-details {
+  margin-top: 14px;
+}
+
+.workspace-knowledge-card .markdown-body {
+  line-height: 1.85;
+}
+
+.workspace-knowledge-tags li + li::before {
+  content: "·";
+  margin-right: 12px;
+  color: rgb(var(--faint));
+}
+
+@container (max-width: 480px) {
+  .workspace-knowledge-card {
+    padding: 10px 16px 16px;
+  }
+
+  .workspace-knowledge-title {
+    font-size: 17px;
+    line-height: 1.5;
+  }
+}

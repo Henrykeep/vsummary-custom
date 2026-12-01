@@ -1,0 +1,171 @@
+.workspace-reader-preferences {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 20px;
+  color: rgb(var(--body));
+  font-size: 13px;
+}
+
+.workspace-reader-preferences-description,
+.workspace-reader-preferences-notice,
+.workspace-reader-preferences-footnote {
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.workspace-reader-preferences-field {
+  min-width: 0;
+}
+
+.workspace-reader-preferences-field legend {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: rgb(var(--strong));
+  font-weight: 600;
+}
+
+.workspace-reader-preferences-field legend span {
+  color: rgb(var(--faint));
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.workspace-reader-preferences-options,
+.workspace-reader-preferences-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-reader-preferences-option,
+.workspace-reader-preferences-actions button {
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 1px solid rgb(var(--line));
+  border-radius: 10px;
+  background: rgb(var(--surface));
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.workspace-reader-preferences-option[aria-pressed="true"] {
+  border-color: rgb(var(--workspace-accent-color) / 0.35);
+  background: rgb(var(--workspace-accent-color) / 0.08);
+  color: rgb(var(--strong));
+}
+
+.workspace-reader-preferences-actions .workspace-reader-preferences-save {
+  border-color: transparent;
+  background: rgb(var(--strong));
+  color: rgb(var(--canvas));
+}
+
+.workspace-reader-preferences button:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px rgb(var(--line-strong) / 0.6);
+}
+
+.workspace-reader-preferences button:focus-visible {
+  outline: 2px solid rgb(var(--workspace-accent-color) / 0.55);
+  outline-offset: 2px;
+}
+
+.workspace-reader-preferences button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.workspace-reader-preferences-preview {
+  padding: 20px;
+  border: 1px solid rgb(var(--line-soft));
+  border-radius: 14px;
+  background: rgb(var(--sunken) / 0.7);
+}
+
+.workspace-reader-preferences-conflict {
+  padding: 14px;
+  border: 1px solid rgb(var(--line-strong));
+  border-radius: 12px;
+  background: rgb(var(--sunken));
+  color: rgb(var(--strong));
+  line-height: 1.7;
+}
+
+.workspace-reader-preferences-conflict dl {
+  margin: 10px 0;
+  font-size: 12px;
+}
+
+.workspace-reader-preferences-conflict dt {
+  color: rgb(var(--faint));
+}
+
+.workspace-reader-preferences-error {
+  color: rgb(var(--warning));
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.workspace-reader-preferences-footnote {
+  padding-top: 12px;
+  border-top: 1px solid rgb(var(--line-soft));
+  color: rgb(var(--faint));
+  font-size: 11px;
+}
+
+.workspace-reader-preferences--compact {
+  max-width: 440px;
+  gap: 14px;
+}
+
+.workspace-reading-body[data-reader-preferences] [data-reading-text]:not(h1):not(h2):not(h3):not(h4),
+.workspace-reading-body[data-reader-preferences] [data-reading-text].markdown-body {
+  font-size: var(--reader-font-size, 16px);
+  line-height: var(--reader-line-height, 1.88);
+}
+
+.workspace-reading-body[data-reader-preferences] [data-learning-document][data-reading-source-kind="structured_summary"],
+.workspace-reading-body[data-reader-preferences] [data-learning-document][data-reading-source-kind="manual_note"]:not([data-note-conflict]) {
+  width: 100%;
+  max-width: min(100%, var(--reader-line-width, 768px));
+  margin-inline: auto;
+}
+
+.workspace-reading-body[data-reader-preferences] .workspace-summary-view:not(.workspace-summary-view--with-outline):not(:has(textarea)) {
+  max-width: min(100%, var(--reader-line-width, 768px));
+}
+
+.workspace-reading-body[data-reader-preferences] .workspace-summary-view--with-outline {
+  max-width: min(100%, calc(var(--reader-line-width, 768px) + 288px));
+}
+
+.workspace-reading-body[data-reader-preferences] .workspace-summary-document {
+  width: 100%;
+  max-width: min(100%, var(--reader-line-width, 768px));
+  margin-inline: auto;
+}
+
+.workspace-reading-body[data-reader-preferences] .workspace-content-outline-content {
+  max-width: min(100%, var(--reader-line-width, 768px));
+  margin-inline: auto;
+}
+
+@container (min-width: 820px) {
+  .workspace-reading-body[data-reader-preferences] .workspace-content-outline-layout {
+    max-width: min(100%, calc(var(--reader-line-width, 768px) + 240px));
+    grid-template-columns: minmax(0, var(--reader-line-width, 768px)) 12rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .workspace-reader-preferences button {
+    min-height: 44px;
+  }
+}

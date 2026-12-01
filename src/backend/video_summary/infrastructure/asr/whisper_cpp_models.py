@@ -6,6 +6,7 @@ from pathlib import Path
 
 from backend.video_summary.infrastructure.asr.huggingface_asr_models import AsrModelSpec, HuggingFaceAsrModelManager
 from backend.video_summary.infrastructure.asr.huggingface_model_downloader import HuggingFaceModelDownloader
+from backend.video_summary.infrastructure.asr.asr_model_validation import validate_whisper_cpp
 
 
 SUPPORTED_WHISPER_CPP_MODELS = (
@@ -19,5 +20,14 @@ SUPPORTED_WHISPER_CPP_MODELS = (
 class WhisperCppModelManager(HuggingFaceAsrModelManager):
     """管理供外部 ``whisper-cli`` 使用的 GGML 模型。"""
 
-    def __init__(self, models_dir: Path, *, downloader: HuggingFaceModelDownloader | None = None) -> None:
-        super().__init__(models_dir, specs=SUPPORTED_WHISPER_CPP_MODELS, downloader=downloader)
+    def __init__(self, models_dir: Path, *, downloader: HuggingFaceModelDownloader | None = None, validation_clock=None) -> None:
+        super().__init__(models_dir, specs=SUPPORTED_WHISPER_CPP_MODELS, downloader=downloader,
+            offline_validator=_validate_local_cpp,
+            validation_clock=validation_clock)
+
+
+def _validate_local_cpp(root: Path) -> None:
+    candidates = list(root.glob("ggml-*.bin"))
+    if len(candidates) != 1:
+        raise ValueError("whisper.cpp目录必须包含唯一的GGML模型文件")
+    validate_whisper_cpp(candidates[0])

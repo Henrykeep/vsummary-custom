@@ -17,7 +17,7 @@ export const WORKSPACE_LAYOUT_LIMITS = {
 export const DEFAULT_STUDIO_PANELS = ["preview::default", "ai-summary::default"];
 export const DEFAULT_SERIES_STUDIO_PANELS = ["ai-chat::default"];
 export const STUDIO_PANEL_TYPES = new Set([
-  "studio", "preview", "overview", "ai-summary", "mindmap", "knowledge-cards", "notes", "ai-chat", "series-overview", "series-mindmap",
+  "studio", "preview", "overview", "ai-summary", "mindmap", "knowledge-cards", "practice", "notes", "ai-chat", "series-overview", "series-mindmap",
 ]);
 
 export function loadWorkspaceLayout(scope = "video", storage=window.localStorage) {
@@ -32,9 +32,7 @@ export function loadWorkspaceLayout(scope = "video", storage=window.localStorage
       return defaults;
     }
     const parsed = JSON.parse(raw);
-    // Phones keep one pane. A layout that is still exactly the old default was never customised,
-    // so swap it for the phone default; custom arrangements are tabbed at render time instead.
-    if (matchesNarrowViewport() && isLegacyDefaultLayout(parsed, scope)) {
+    if (scope === "series" && matchesNarrowViewport() && isLegacySeriesDefaultLayout(parsed)) {
       return defaults;
     }
     return normalizeWorkspaceLayout(parsed, scope);
@@ -105,32 +103,26 @@ export function createPanelId(type) {
 
 export function isPanelAllowedForScope(type, scope) {
   if (scope === "series") {
-    return ["studio", "ai-chat", "series-overview", "series-mindmap"].includes(type);
+    return ["studio", "ai-chat", "series-overview", "series-mindmap", "practice"].includes(type);
   }
-  return ["studio", "preview", "overview", "ai-summary", "mindmap", "knowledge-cards", "notes", "ai-chat"].includes(type);
+  return ["studio", "preview", "overview", "ai-summary", "mindmap", "knowledge-cards", "practice", "notes", "ai-chat"].includes(type);
 }
 
-function isLegacyDefaultLayout(value, scope) {
+function isLegacySeriesDefaultLayout(value) {
   if (value?.panelTools && Object.keys(value.panelTools).length) {
     return false;
   }
   const layout = value?.studioLayout
     ?? (Array.isArray(value?.studioPanels) ? createBalancedStudioLayout(value.studioPanels) : null);
   const ids = getStudioPanelIds(layout);
-  // The series scope has had two defaults: the old chat-only one and the short-lived tool-page
-  // one. Both are untouched defaults, not user arrangements, so phones migrate either.
-  const legacySets = scope === "series"
-    ? [DEFAULT_SERIES_STUDIO_PANELS, ["studio::default"]]
-    : [DEFAULT_STUDIO_PANELS];
-  return legacySets.some((legacy) =>
+  return [DEFAULT_SERIES_STUDIO_PANELS, ["studio::default"]].some((legacy) =>
     ids.length === legacy.length && ids.every((id, index) => id === legacy[index]));
 }
 
 function createDefaultWorkspaceLayout(scope) {
-  // One pane on phones: the split layouts were designed for a desktop-width editor.
-  const panels = matchesNarrowViewport()
-    ? (scope === "series" ? ["series-overview::default"] : ["ai-summary::default"])
-    : (scope === "series" ? DEFAULT_SERIES_STUDIO_PANELS : DEFAULT_STUDIO_PANELS);
+  const panels = scope === "series"
+    ? matchesNarrowViewport() ? ["series-overview::default"] : DEFAULT_SERIES_STUDIO_PANELS
+    : DEFAULT_STUDIO_PANELS;
   return {
     version: 2,
     sidebarWidth: WORKSPACE_LAYOUT_LIMITS.sidebarDefaultWidth,
@@ -248,8 +240,11 @@ function insertPanelAdjacentToTarget(node, targetPanelId, newPanelId, direction)
       ? createSplit(direction, [node, newPanelId])
       : node;
   }
-  if (!node || typeof node !== "object" || node.type === "tabs") {
+  if (!node || typeof node !== "object") {
     return node;
+  }
+  if (node.type === "tabs") {
+    return node.tabs.includes(targetPanelId) ? createSplit(direction, [node, newPanelId]) : node;
   }
   const directChildIndex = node.children.findIndex((child) => child === targetPanelId);
   if (directChildIndex >= 0 && node.direction === direction) {

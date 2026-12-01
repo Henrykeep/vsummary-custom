@@ -172,8 +172,9 @@ class VideoNotesStore(Protocol):
         *,
         title: str,
         content: str,
+        expected_version: int,
     ) -> VideoNoteDTO | None:
-        """更新一条已存在的笔记；笔记不存在时返回 `None`。"""
+        """按读取版本原子更新；不存在返回 `None`，版本冲突抛出 VideoNoteVersionConflictError。"""
 
     def delete_video_note(self, series_id: str, video_id: str, note_id: str) -> bool | None:
         """删除一条笔记；`True` 表示实际删除，`False` 表示未找到，`None` 由实现自定义语义。"""
@@ -212,8 +213,9 @@ class VideoAiSummaryStore(Protocol):
         title: str,
         content: str,
         citations: list[CitationReference] | None = None,
+        visual_evidence: list[AiSummaryVisualEvidenceDTO] | None = None,
     ) -> VideoAiSummaryDTO | None:
-        """原子替换唯一 AI 概括。"""
+        """原子替换概括、引用及所提供的视觉证据；空列表清除旧证据。"""
 
     def update_video_ai_summary(
         self,
@@ -357,6 +359,7 @@ class VideoMindmapGenerator(Protocol):
         visual_frame_paths: list[Path] | None = None,
         progress_reporter: ProgressReporter | None = None,
         max_depth: int | None = None,
+        visual_mode: str | None = None,
     ) -> None:
         """基于已生成的总结数据生成思维导图，副作用是落盘到视频制品目录。
 
@@ -405,14 +408,16 @@ class KnowledgeCardGenerator(Protocol):
         self,
         *,
         title: str,
-        summary_data: dict[str, object],
+        transcript: VideoTranscriptDTO,
+        summary_data: dict[str, object] | None = None,
         visual_evidence_text: str = "",
         visual_frame_paths: list[Path] | None = None,
+        visual_mode: str | None = None,
     ) -> list[KnowledgeCardDTO]:
-        """基于总结数据生成知识卡列表；不与文件系统交互。"""
+        """基于完整原文生成知识卡列表；不写入制品。"""
 
-    async def arun(self, *, title: str, summary_data: dict[str, object],
-        visual_evidence_text: str = "", visual_frame_paths: list[Path] | None = None) -> list[KnowledgeCardDTO]:
+    async def arun(self, *, title: str, transcript: VideoTranscriptDTO, summary_data: dict[str, object] | None = None,
+        visual_evidence_text: str = "", visual_frame_paths: list[Path] | None = None, visual_mode: str | None = None) -> list[KnowledgeCardDTO]:
         """异步生成，允许任务取消时中断模型等待。"""
 
 

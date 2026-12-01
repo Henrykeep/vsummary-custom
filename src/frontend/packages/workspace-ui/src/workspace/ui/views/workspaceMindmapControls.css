@@ -1,0 +1,211 @@
+.workspace-mindmap-view {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  container-type: inline-size;
+  container-name: mindmap;
+}
+
+.workspace-mindmap-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid rgb(var(--line-soft));
+  background: rgb(var(--surface));
+}
+
+.workspace-mindmap-controls {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.workspace-mindmap-view-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-left: auto;
+}
+
+.workspace-mindmap-zoom {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+}
+
+.workspace-mindmap-pan-hint {
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.workspace-mindmap-depth {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: rgb(var(--subtle));
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.workspace-mindmap-depth-select {
+  width: 88px;
+}
+
+.workspace-mindmap-depth-hint {
+  flex-basis: 100%;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.workspace-mindmap-depth-select > button {
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.workspace-mindmap-control-action,
+.workspace-mindmap-zoom-action {
+  display: inline-flex;
+  min-height: 40px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: rgb(var(--body));
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.workspace-mindmap-zoom-action {
+  min-width: 40px;
+}
+
+.workspace-mindmap-zoom-action:last-child {
+  margin-left: 6px;
+}
+
+.workspace-mindmap-control-action:hover,
+.workspace-mindmap-zoom-action:hover {
+  background: rgb(var(--sunken));
+  color: rgb(var(--strong));
+}
+
+.workspace-mindmap-control-action:focus-visible,
+.workspace-mindmap-zoom-action:focus-visible {
+  outline: 2px solid rgb(var(--workspace-accent-color));
+  outline-offset: 2px;
+}
+
+.workspace-mindmap-control-action:disabled,
+.workspace-mindmap-zoom-action:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.workspace-mindmap-details {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 35%;
+  overflow: auto;
+  border-top: 1px solid rgb(var(--line-soft));
+  padding: 12px 20px 16px;
+  background: rgb(var(--surface));
+}
+
+.workspace-mindmap-details-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.workspace-mindmap-details-header h3 {
+  flex: 1 1 180px;
+  color: rgb(var(--strong));
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.workspace-mindmap-source-time,
+.workspace-mindmap-source-note {
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.workspace-mindmap-source-time { font-variant-numeric: tabular-nums; }
+.workspace-mindmap-source-note { margin-top: 6px; }
+.workspace-mindmap-details-summary {
+  margin-top: 6px;
+  color: rgb(var(--body));
+  font-size: 14px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mindmap-svg .markmap-node:focus-visible { outline: none; }
+.mindmap-svg .markmap-node:focus-visible > foreignObject {
+  outline: 2px solid rgb(var(--accent));
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.mindmap-svg .markmap-node > circle:focus-visible {
+  outline: 2px solid rgb(var(--accent));
+  outline-offset: 3px;
+}
+
+@container mindmap (max-width: 639px) {
+  .workspace-mindmap-toolbar {
+    gap: 4px;
+    padding: 6px 8px;
+  }
+
+  .workspace-mindmap-details {
+    padding: 10px 12px 12px;
+    max-height: 40%;
+  }
+
+  .workspace-mindmap-controls {
+    width: 100%;
+    gap: 4px;
+  }
+
+  .workspace-mindmap-view-controls {
+    width: 100%;
+    margin-left: 0;
+    border-top: 1px solid rgb(var(--line-soft));
+    padding-top: 4px;
+  }
+
+  .workspace-mindmap-depth {
+    gap: 6px;
+  }
+
+  .workspace-mindmap-depth-select {
+    width: 72px;
+  }
+
+  .workspace-mindmap-control-action {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+}

@@ -1,8 +1,10 @@
 import { createPortal } from "react-dom";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { MoreHorizontal } from "lucide-react";
 
 import { useOutsidePointerUp } from "../../../shared/lib/useOutsidePointerUp";
+import { getFloatingPosition } from "../../../shared/lib/floatingPosition";
+import { getFocusTrapLayer } from "../../../shared/lib/useFocusTrap";
 
 /** A shared overflow menu that escapes scroll containers through a portal. */
 export function WorkspaceOverflowMenu({
@@ -10,21 +12,25 @@ export function WorkspaceOverflowMenu({
   onOpenChange,
   disabled = false,
   label = "更多操作",
+  menuLabel = label,
   placement = "top",
   menuClassName = "min-w-[148px]",
   triggerContent = null,
   triggerClassName = "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-faint transition-colors hover:bg-soft hover:text-body disabled:cursor-not-allowed disabled:opacity-50",
+  triggerRef: externalTriggerRef = null,
   children,
 }) {
-  const triggerRef = useRef(null);
+  const internalTriggerRef = useRef(null);
+  const triggerRef = externalTriggerRef ?? internalTriggerRef;
   const menuRef = useRef(null);
   const focusedOnOpenRef = useRef(false);
+  const focusLastOnOpenRef = useRef(false);
   const menuId = useId();
   const [position, setPosition] = useState(null);
 
   const getMenuItems = () => Array.from(
     menuRef.current?.querySelectorAll('a[href],button:not([disabled]),[tabindex]:not([tabindex="-1"])') ?? [],
-  );
+  ).filter((item) => item.getAttribute("aria-disabled") !== "true");
 
   const updatePosition = () => {
     const bounds = triggerRef.current?.getBoundingClientRect();
@@ -32,24 +38,13 @@ export function WorkspaceOverflowMenu({
     if (!bounds || !menuBounds) {
       return;
     }
-    const edge = 16;
-    const gap = 8;
-    const spaceBelow = window.innerHeight - bounds.bottom - gap - edge;
-    const spaceAbove = bounds.top - gap - edge;
-    const fitsBelow = spaceBelow >= menuBounds.height;
-    const fitsAbove = spaceAbove >= menuBounds.height;
-    const openAbove = placement === "top"
-      ? fitsAbove || (!fitsBelow && spaceAbove >= spaceBelow)
-      : !fitsBelow && (fitsAbove || spaceAbove > spaceBelow);
-    const availableHeight = Math.max(96, openAbove ? spaceAbove : spaceBelow);
-
+    const menuWidth = menuRef.current.offsetWidth || menuBounds.width;
+    const menuHeight = Math.max(menuRef.current.offsetHeight || menuBounds.height,
+      menuRef.current.scrollHeight + menuRef.current.offsetHeight - menuRef.current.clientHeight);
     setPosition({
-      left: Math.max(edge, Math.min(bounds.right - menuBounds.width,
-        window.innerWidth - menuBounds.width - edge)),
-      vertical: openAbove
-        ? { bottom: window.innerHeight - bounds.top + gap }
-        : { top: bounds.bottom + gap },
-      maxHeight: availableHeight,
+      ...getFloatingPosition({ triggerBounds: bounds, menuWidth, menuHeight,
+        viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, placement, align: "end" }),
+      zIndex: getFocusTrapLayer(triggerRef.current),
     });
   };
 
@@ -64,9 +59,9 @@ export function WorkspaceOverflowMenu({
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [open, placement]);
+  }, [open, placement, children]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       focusedOnOpenRef.current = false;
       return;
@@ -74,15 +69,38 @@ export function WorkspaceOverflowMenu({
     if (!position || focusedOnOpenRef.current) {
       return;
     }
-    focusedOnOpenRef.current = true;
     const items = getMenuItems();
     items.forEach((item) => {
       if (!item.hasAttribute("role")) {
         item.setAttribute("role", "menuitem");
       }
     });
-    items[0]?.focus();
+    const target = focusLastOnOpenRef.current ? items.at(-1) : items[0];
+    const focusInitialItem = () => {
+      if (!target || !menuRef.current?.contains(target)) return;
+      target.focus();
+      focusedOnOpenRef.current = document.activeElement === target;
+    };
+    focusInitialItem();
+    if (target && !focusedOnOpenRef.current) {
+      const frame = requestAnimationFrame(focusInitialItem);
+      return () => cancelAnimationFrame(frame);
+    }
   }, [open, position]);
+
+  function handleTriggerKeyDown(event) {
+    if (disabled || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) {
+      return;
+    }
+    event.preventDefault();
+    focusLastOnOpenRef.current = event.key === "ArrowUp";
+    if (open) {
+      const items = getMenuItems();
+      (focusLastOnOpenRef.current ? items.at(-1) : items[0])?.focus();
+    } else {
+      onOpenChange(true);
+    }
+  }
 
   function handleMenuKeyDown(event) {
     const items = getMenuItems();
@@ -104,7 +122,6 @@ export function WorkspaceOverflowMenu({
     } else if (event.key === "Tab") {
       onOpenChange(false);
       triggerRef.current?.focus();
-      event.preventDefault();
       return;
     } else {
       return;
@@ -121,7 +138,11 @@ export function WorkspaceOverflowMenu({
         ref={triggerRef}
         type="button"
         disabled={disabled}
-        onClick={() => onOpenChange(!open)}
+        onClick={() => {
+          focusLastOnOpenRef.current = false;
+          onOpenChange(!open);
+        }}
+        onKeyDown={handleTriggerKeyDown}
         className={triggerClassName}
         title={label}
         aria-label={label}
@@ -136,12 +157,12 @@ export function WorkspaceOverflowMenu({
           id={menuId}
           ref={menuRef}
           role="menu"
-          aria-label={label}
+          aria-label={menuLabel}
           onKeyDown={handleMenuKeyDown}
           className={`fixed z-[70] overflow-y-auto overscroll-contain ${menuClassName} rounded-2xl border border-line bg-surface p-1 shadow-xl motion-fade-scale`}
-          style={{ left: position?.left, ...position?.vertical, maxHeight: position?.maxHeight,
+          style={{ left: position?.left, top: position?.top, maxHeight: position?.maxHeight, zIndex: position?.zIndex,
             maxWidth: 'calc(100vw - 32px)',
-            visibility: position ? 'visible' : 'hidden' }}
+            opacity: position ? undefined : 0, pointerEvents: position ? undefined : 'none' }}
         >
           {children}
         </div>,

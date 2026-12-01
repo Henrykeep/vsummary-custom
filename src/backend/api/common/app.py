@@ -24,6 +24,14 @@ from backend.api.routes.usage import router as usage_router
 from backend.api.routes.preferences import router as preferences_router
 from backend.api.routes.chat_queue import router as chat_queue_router
 from backend.api.routes.import_preview import router as import_preview_router
+from backend.api.routes.practice import router as practice_router
+from backend.api.routes.practice_issues import collection_router as practice_issue_collection_router
+from backend.api.routes.practice_issues import router as practice_issues_router
+from backend.api.routes.reviews import router as reviews_router
+from backend.api.routes.learning_progress import router as learning_progress_router
+from backend.api.routes.workspace_search import router as workspace_search_router
+from backend.api.routes.reading_marks import router as reading_marks_router
+from backend.api.routes.reader_preferences import router as reader_preferences_router
 from backend.core.request_context import bind_workspace_context
 from backend.core.context import WorkspaceContext
 from backend.core.preferences import bind_user_preferences
@@ -71,6 +79,14 @@ def include_common_routers(app: FastAPI) -> None:
     app.include_router(preferences_router)
     app.include_router(chat_queue_router)
     app.include_router(import_preview_router)
+    app.include_router(practice_router)
+    app.include_router(practice_issue_collection_router)
+    app.include_router(practice_issues_router)
+    app.include_router(reviews_router)
+    app.include_router(learning_progress_router)
+    app.include_router(workspace_search_router)
+    app.include_router(reading_marks_router)
+    app.include_router(reader_preferences_router)
 
 
 def create_app(container: ApiContainer) -> FastAPI:

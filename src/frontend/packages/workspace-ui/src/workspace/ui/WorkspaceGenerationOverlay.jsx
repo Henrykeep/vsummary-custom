@@ -64,11 +64,14 @@ export function WorkspaceGenerationOverlay({
       ? snapshot.progress
       : null;
   const isPreparing = !isBatch && ["queued", "claimed", "prepare", "preparing", "initialize"].includes(snapshot.stage);
+  const connectionLost = snapshot.connectionLost === true;
+  const isRetrying = snapshot.status === "retrying" || snapshot.stage === "retrying";
   const hasRealGenerationProgress = progressValue != null && (isBatch || progressValue > 0) && !isPreparing;
   const generationProgressLabel = hasRealGenerationProgress
     ? formatPercent(progressValue)
-    : isPreparing ? "准备中" : "进行中";
-  const activeStageLabel = generationStageLabel(generationSnapshot?.stage);
+    : isPreparing ? "准备中" : isRetrying ? "等待重试" : "进行中";
+  const activeStageLabel = isRetrying ? "等待重试" : generationStageLabel(generationSnapshot?.stage);
+  const activeStageProgress = !isPreparing && !isRetrying ? formatPercent(snapshot.stageProgress) : null;
   const finished = typeof snapshot.finished === "number" ? snapshot.finished : null;
   const batchCountParts = [
     ["succeeded", "成功"],
@@ -94,15 +97,23 @@ export function WorkspaceGenerationOverlay({
   const focusStageProgress = focusVideo ? formatPercent(focusVideo.stageProgress) : null;
   const focusJobProgress = focusVideo ? formatPercent(focusVideo.jobProgress) : null;
   const focusDetail = focusVideo?.detail ?? null;
+  const attemptCount = Number.isSafeInteger(snapshot.attemptCount) ? snapshot.attemptCount : null;
+  const maxAttempts = Number.isSafeInteger(snapshot.maxAttempts) ? snapshot.maxAttempts : null;
+  const attemptLabel = attemptCount != null && (attemptCount > 1 || (maxAttempts ?? 1) > 1)
+    ? maxAttempts != null
+      ? `第 ${attemptCount}/${maxAttempts} 次执行`
+      : `第 ${attemptCount} 次执行`
+    : null;
   const headline = isBatch
     ? batchHeadline ?? "正在处理整个系列"
-    : snapshot.detail ?? "任务已提交，正在准备处理视频";
-  const aggregateLabel = isBatch ? "系列完成度" : activeStageLabel;
+    : snapshot.detail ?? (isRetrying ? "任务等待重试，尚未完成。" : "任务已提交，正在准备处理视频");
+  const aggregateLabel = `${connectionLost ? "上次收到的" : ""}${isBatch ? "系列完成度" : "整体进度"}`;
+  const aggregateProgressLabel = `${aggregateLabel} ${generationProgressLabel}`;
   useEffect(() => {
     if (stepsRef.current) stepsRef.current.scrollTop = stepsRef.current.scrollHeight;
   }, [generationSnapshot?.stage]);
   useEffect(() => {
-    if (!["running", "cancelling"].includes(generationSnapshot?.status)) {
+    if (!["running", "retrying", "cancelling"].includes(generationSnapshot?.status)) {
       localStartedAtRef.current = null;
       setLiveElapsedSeconds(0);
       return undefined;
@@ -143,13 +154,23 @@ export function WorkspaceGenerationOverlay({
         <LoaderCircle size={30} className="shrink-0 animate-spin text-accent" strokeWidth={2.5} />
         <div className="flex min-h-0 w-full flex-col">
           <h3 className="mb-1.5 text-base font-bold text-strong">{title}</h3>
+          {connectionLost && (
+            <p role="status" className="mb-2 text-sm font-semibold text-body">
+              进度连接中断，正在确认任务状态。
+            </p>
+          )}
+          {!isBatch && !connectionLost && (
+            <p className="mb-1 text-xs leading-relaxed text-subtle">
+              当前步骤：{activeStageLabel}{activeStageProgress ? ` · 步骤进度 ${activeStageProgress}` : ""}
+            </p>
+          )}
           <p aria-live="polite" className="mb-2 text-sm font-medium text-subtle">
             {headline}
           </p>
           <p className="mb-3 text-xs font-bold text-accent">
-            {aggregateLabel} · {generationProgressLabel}
+            {aggregateProgressLabel}
           </p>
-          <div role="progressbar" aria-label="生成流程进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={hasRealGenerationProgress ? progressValue : undefined} aria-valuetext={aggregateLabel} className="relative shrink-0 h-1.5 w-full overflow-hidden rounded-full bg-softer/60">
+          <div role="progressbar" aria-label="生成流程进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={hasRealGenerationProgress ? progressValue : undefined} aria-valuetext={aggregateProgressLabel} className="relative shrink-0 h-1.5 w-full overflow-hidden rounded-full bg-softer/60">
             {hasRealGenerationProgress ? (
               <motion.div
                 key="determinate"
@@ -186,16 +207,21 @@ export function WorkspaceGenerationOverlay({
           )}
           <div className="mt-3 flex shrink-0 items-center justify-between text-xs text-faint">
             <span><span>已耗时</span> {elapsedLabel}</span>
+            {attemptLabel && <span>{attemptLabel}</span>}
             {activeCount > 1 && <span>{activeCount} 个视频同时处理</span>}
           </div>
-          <p className="mt-2 shrink-0 text-left text-xs leading-relaxed text-faint">进度随处理步骤更新，AI 阅读和生成内容时可能需要等待。</p>
+          <p className="mt-2 shrink-0 text-left text-xs leading-relaxed text-faint">
+            {connectionLost
+              ? "下方保留上次收到的进度；连接恢复前，暂不能确认任务当前状态。"
+              : "整体进度随处理步骤更新，当前步骤未报告百分比时不会估算。"}
+          </p>
           {isBatch ? activeJobs.length > 0 && (
             <ul aria-label="正在处理的视频" className="mt-3 flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain">
               {activeJobs.slice(0, 5).map((job, index) => {
                 const stagePercent = formatPercent(job.stageProgress);
                 const jobPercent = formatPercent(job.jobProgress);
                 return (
-                  <li key={job.jobId ?? job.videoId ?? index} className="shrink-0 rounded-xl border border-accent/20 bg-accent/8 px-3 py-2 text-left">
+                  <li key={job.jobId ?? job.videoId ?? index} className="shrink-0 rounded-xl border border-accent/20 bg-accent/[0.08] px-3 py-2 text-left">
                     <div className="flex items-center justify-between gap-2">
                       <span className="min-w-0 truncate text-xs font-medium text-body">{jobDisplayName(job)}</span>
                       <span className="shrink-0 text-xs font-semibold text-accent">
@@ -216,9 +242,9 @@ export function WorkspaceGenerationOverlay({
               {steps.map((item) => {
                 const isCurrent = item.status === "running";
                 const isDone = item.status === "completed";
-                const statusLabel = { running: "进行中", completed: "已完成", pending: "待处理", failed: "未完成", cancelled: "已停止" }[item.status];
+                const statusLabel = { running: connectionLost ? "上次进度" : isRetrying ? "等待重试" : "进行中", completed: "已完成", pending: "待处理", failed: "未完成", cancelled: "已停止" }[item.status];
                 return (
-                  <li key={item.id} className={`shrink-0 rounded-xl border px-3 py-2 text-left ${isCurrent ? "border-accent/30 bg-accent/8" : isDone ? "border-success/30 bg-success-subtle" : "border-line/70 bg-muted/70/[0.03]"}`}>
+                  <li key={item.id} className={`shrink-0 rounded-xl border px-3 py-2 text-left ${isCurrent ? "border-accent/30 bg-accent/[0.08]" : isDone ? "border-success/30 bg-success-subtle" : "border-line/70 bg-muted/70"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-body">{item.label}</span>
                       <span className={`shrink-0 text-xs font-semibold ${isCurrent ? "text-accent" : isDone ? "text-success" : "text-faint"}`}>{statusLabel}</span>

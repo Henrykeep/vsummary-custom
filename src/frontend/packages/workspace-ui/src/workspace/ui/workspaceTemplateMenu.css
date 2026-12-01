@@ -1,0 +1,56 @@
+.workspace-template-menu {
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  padding: 8px;
+}
+
+.workspace-template-menu .workspace-template-menu-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.workspace-template-menu .workspace-template-menu-option {
+  display: flex;
+  min-width: 0;
+  min-height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  transition: color 120ms, background-color 120ms;
+}
+
+.workspace-template-menu .workspace-template-menu-option:focus-visible {
+  outline: 2px solid rgb(var(--workspace-accent-color) / 0.55);
+  outline-offset: -2px;
+}
+
+.workspace-template-menu .workspace-template-menu-description {
+  box-sizing: border-box;
+  min-height: 98px;
+  margin-top: 8px;
+  padding: 10px 4px 8px;
+  border-top: 1px solid rgb(var(--line) / 0.7);
+}
+
+.workspace-template-menu .workspace-template-menu-notice {
+  padding: 0 4px 3px;
+  color: rgb(var(--faint));
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+@media (max-width: 400px) {
+  .workspace-template-menu .workspace-template-menu-option {
+    min-height: 42px;
+  }
+
+  .workspace-template-menu .workspace-template-menu-description {
+    min-height: 116px;
+  }
+}

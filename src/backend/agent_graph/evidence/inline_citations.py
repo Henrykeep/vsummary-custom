@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from backend.video_summary.library.markdown_citations import markdown_protected_spans
+
 
 # 匹配回答正文中的 inline 数字引用 `[N]` 或 transcript segment anchor `[N.M]`。
 INLINE_NUMBER_PATTERN = re.compile(r"\[(?P<value>\s*\d+(?:\.\d+)?\s*)\]")
@@ -85,8 +87,8 @@ def resolve_inline_citations(
     used_citation_ids: list[str] = []
     cleaned_parts: list[str] = []
     last_index = 0
-    answer_text = EVIDENCE_ID_MARKER_PATTERN.sub("", answer_text)
-    for match in INLINE_NUMBER_PATTERN.finditer(answer_text):
+    answer_text = _remove_internal_markers(answer_text)
+    for match in _ordinary_markers(answer_text, INLINE_NUMBER_PATTERN):
         cleaned_parts.append(answer_text[last_index:match.start()])
         citation_id = match.group("value").strip()
         source_number = int(citation_id.split(".", 1)[0])
@@ -124,13 +126,62 @@ def filter_inline_citation_markers(answer_text: str, available_ids: set[str]) ->
     Returns:
         过滤后的文本；未知编号的 `[N]` 整段替换为空字符串。
     """
-    def replace_match(match: re.Match[str]) -> str:
+    parts: list[str] = []
+    cursor = 0
+    for match in _ordinary_markers(answer_text, INLINE_NUMBER_PATTERN):
         citation_id = match.group("value").strip()
-        if citation_id in available_ids:
-            return f"[{citation_id}]"
-        return ""
+        parts.append(answer_text[cursor:match.start()])
+        parts.append(f"[{citation_id}]" if citation_id in available_ids else "")
+        cursor = match.end()
+    parts.append(answer_text[cursor:])
+    return "".join(parts)
 
-    return INLINE_NUMBER_PATTERN.sub(replace_match, answer_text)
+
+def _ordinary_markers(text: str, pattern: re.Pattern[str]):
+    """Locate citation syntax in prose, never code, math, links or indexing."""
+    protected = markdown_protected_spans(text)
+    for match in pattern.finditer(text):
+        start, end = match.span()
+        if any(protected[start:end]):
+            continue
+        preceding = text[start - 1] if start else ""
+        following = text[end] if end < len(text) else ""
+        if _follows_index_expression(text, start) or preceding in ("[", "!"):
+            continue
+        if following and (following == "]" or following.isascii() and (following.isalnum() or following == "_")):
+            continue
+        before = text[:start]
+        if (len(before) - len(before.rstrip("\\"))) % 2:
+            continue
+        yield match
+
+
+def _follows_index_expression(text: str, position: int) -> bool:
+    """Trace adjacent index groups back to their identifier/call, not prose [1][2]."""
+    cursor = position
+    while cursor and text[cursor - 1] == "]":
+        depth = 1
+        cursor -= 1
+        while cursor and depth:
+            cursor -= 1
+            if text[cursor] == "]":
+                depth += 1
+            elif text[cursor] == "[":
+                depth -= 1
+        if depth:
+            return False
+    preceding = text[cursor - 1] if cursor else ""
+    return bool(preceding and (preceding == ")" or preceding.isascii() and (preceding.isalnum() or preceding == "_")))
+
+
+def _remove_internal_markers(text: str) -> str:
+    parts: list[str] = []
+    cursor = 0
+    for match in _ordinary_markers(text, EVIDENCE_ID_MARKER_PATTERN):
+        parts.append(text[cursor:match.start()])
+        cursor = match.end()
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def _as_evidence_id(item: dict[str, object]) -> str | None:

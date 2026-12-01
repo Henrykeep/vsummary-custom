@@ -3,6 +3,7 @@
 import {defaultLocalUiSettings} from "./localUiSettings";
 import { MODEL_DOWNLOAD_FAILED_MESSAGE } from "./modelDownloadMessages";
 import {normalizeUiSettings} from "./localUiNormalizer";
+import {markSettingsDraft, runSettingsWrite} from "./settingsWriteLifecycle";
 
 const PROVIDER_TEXT_SETTING_KEYS = new Set(["openaiBaseUrl", "openaiModel", "hfEndpoint"]);
 const ASR_TEXT_SETTING_KEYS = new Set(["asrBaseUrl", "asrCloudModel"]);
@@ -22,13 +23,25 @@ function isCancelledDownloadStatus(payload) {
 
 function canLoadLocalAsrModels(provider, runtimeCapabilities) {
   return provider !== "aliyun_bailian" && (
-    provider !== "faster_whisper" || runtimeCapabilities?.fasterWhisperAvailable !== false
+    provider !== "faster_whisper" || (runtimeCapabilities?.fasterWhisperAvailable ?? runtimeCapabilities?.faster_whisper_available) !== false
   );
 }
 
 export function createWorkspaceSettingsActions({ state, dispatch, api, coreApi }) {
-const {cancelRagModelDownload,cancelFasterWhisperModelDownload,discoverProviderModels,downloadFasterWhisperModel,downloadRagModel,loadApplicationUpdateStatus,loadAsrApiKey,loadFasterWhisperModels,loadOpenaiApiKey,loadRagModels,testAsrSettings,testProviderSettings,updateProviderSettings,updateWorkspaceSettings,scheduleApplicationUpdate,selectLegacyMigrationSource,inspectLegacyMigration,createLegacyMigrationRun,startLegacyMigrationRun,loadLegacyMigrationRun,loadLatestLegacyMigrationRun,cancelLegacyMigrationRun}=api;
+const {cancelRagModelDownload,cancelFasterWhisperModelDownload,discoverProviderModels,downloadFasterWhisperModel,downloadRagModel,loadApplicationUpdateStatus,loadAsrApiKey,loadFasterWhisperModels,loadOpenaiApiKey,loadRagModels,testAsrSettings,testProviderSettings,updateProviderSettings:saveProviderSettings,updateWorkspaceSettings:saveWorkspaceSettings,scheduleApplicationUpdate,selectLegacyMigrationSource,inspectLegacyMigration,createLegacyMigrationRun,startLegacyMigrationRun,loadLegacyMigrationRun,loadLatestLegacyMigrationRun,cancelLegacyMigrationRun}=api;
 const {subscribeDurableJobProgress}=coreApi;
+const updateProviderSettings = settings => runSettingsWrite(dispatch, "provider", () => saveProviderSettings(settings), {
+  acceptedSecretKeys: settings.openaiApiKey.trim() ? ["openaiApiKey"] : [],
+});
+const updateWorkspaceSettings = (settings, options) => runSettingsWrite(dispatch, "workspace", () => (
+  options ? saveWorkspaceSettings(settings, options) : saveWorkspaceSettings(settings)
+), {
+  acceptedSecretKeys: [
+    ...(settings.asrApiKey.trim() ? ["asrApiKey"] : []),
+    ...(options?.includeExaApiKey && settings.exaApiKey.trim() ? ["exaApiKey"] : []),
+    ...(options?.includeTavilyApiKey && settings.tavilyApiKey.trim() ? ["tavilyApiKey"] : []),
+  ],
+});
 const resetUiSettings=()=>({...defaultLocalUiSettings});
   const currentAsrProvider = () => state.ui.asrProvider || "faster_whisper";
 
@@ -65,6 +78,9 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
   }
 
   async function onChangeSetting(key, value) {
+    if (PROVIDER_TEXT_SETTING_KEYS.has(key) || ASR_TEXT_SETTING_KEYS.has(key) || key === "openaiApiKey" || key === "asrApiKey" || key === "exaApiKey" || key === "tavilyApiKey") {
+      markSettingsDraft(dispatch, key);
+    }
     if (PROVIDER_TEXT_SETTING_KEYS.has(key) || ASR_TEXT_SETTING_KEYS.has(key)) {
       dispatch({ type: "workspace_setting_edited", key, value });
       return;
@@ -91,7 +107,6 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
           throw new Error("当前 ASR provider 未提供可用模型");
         }
         nextUi = { ...nextUi, asrModelQuality: recommendedModel.id };
-        dispatch({ type: "faster_whisper_models_loaded", models });
       } catch (error) {
         dispatch({
           type: "load_failed",
@@ -102,33 +117,28 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
     }
     dispatch({ type: "workspace_settings_loaded", settings: nextUi });
 
-    if (key === "openaiApiKey" || key === "asrApiKey") {
+    if (key === "openaiApiKey" || key === "asrApiKey" || key === "exaApiKey" || key === "tavilyApiKey") {
       return;
     }
 
     try {
       if (key === "llmProvider" || key === "openaiBaseUrl" || key === "openaiModel" || key === "hfEndpoint") {
         const savedProviderSettings = await updateProviderSettings(nextUi);
+        if (!savedProviderSettings) return;
         dispatch({
           type: "workspace_settings_loaded",
-          settings: {
-            ...nextUi,
-            ...savedProviderSettings,
-            openaiApiKey: "",
-          },
+          settings: savedProviderSettings,
         });
       } else {
         const savedSettings = await updateWorkspaceSettings(nextUi);
+        if (!savedSettings) return;
         dispatch({
           type: "workspace_settings_loaded",
-          settings: {
-            ...nextUi,
-            ...savedSettings,
-          },
+          settings: savedSettings,
         });
         if (canLoadLocalAsrModels(savedSettings.asrProvider, savedSettings.runtimeCapabilities)) {
           const models = await loadFasterWhisperModels(savedSettings.asrProvider);
-          dispatch({ type: "faster_whisper_models_loaded", models });
+          dispatch({ type: "faster_whisper_models_loaded", provider: savedSettings.asrProvider, models });
         }
       }
     } catch (error) {
@@ -146,13 +156,10 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
     }
     try {
       const savedProviderSettings = await updateProviderSettings(nextUi);
+      if (!savedProviderSettings) return;
       dispatch({
         type: "workspace_settings_loaded",
-        settings: {
-          ...nextUi,
-          ...savedProviderSettings,
-          openaiApiKey: "",
-        },
+        settings: savedProviderSettings,
       });
     } catch (error) {
       dispatch({
@@ -170,18 +177,32 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
     }
     try {
       const savedSettings = await updateWorkspaceSettings(nextUi);
+      if (!savedSettings) return;
       dispatch({
         type: "workspace_settings_loaded",
-        settings: {
-          ...nextUi,
-          ...savedSettings,
-          asrApiKey: "",
-        },
+        settings: savedSettings,
       });
     } catch (error) {
       dispatch({
         type: "load_failed",
         message: error instanceof Error ? error.message : "ASR 设置保存失败",
+      });
+    }
+  }
+
+  async function onSaveWebSearchSettings() {
+    const nextUi = normalizeUiSettings(state.ui);
+    try {
+      const savedSettings = await updateWorkspaceSettings(nextUi, { includeExaApiKey: true, includeTavilyApiKey: true });
+      if (!savedSettings) return;
+      dispatch({
+        type: "workspace_settings_loaded",
+        settings: savedSettings,
+      });
+    } catch (error) {
+      dispatch({
+        type: "load_failed",
+        message: error instanceof Error ? error.message : "联网搜索设置保存失败",
       });
     }
   }
@@ -216,13 +237,10 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
     }
     try {
       const savedProviderSettings = await updateProviderSettings(nextUi);
+      if (!savedProviderSettings) return;
       dispatch({
         type: "workspace_settings_loaded",
-        settings: {
-          ...nextUi,
-          ...savedProviderSettings,
-          openaiApiKey: "",
-        },
+        settings: savedProviderSettings,
       });
     } catch (error) {
       dispatch({
@@ -240,13 +258,10 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
     dispatch({ type: "workspace_setting_edited", key: "openaiModel", value: nextUi.openaiModel });
     try {
       const savedProviderSettings = await updateProviderSettings(nextUi);
+      if (!savedProviderSettings) return;
       dispatch({
         type: "workspace_settings_loaded",
-        settings: {
-          ...nextUi,
-          ...savedProviderSettings,
-          openaiApiKey: "",
-        },
+        settings: savedProviderSettings,
       });
     } catch (error) {
       dispatch({
@@ -295,12 +310,13 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
     const nextUi = normalizeUiSettings(state.ui);
     try {
       const savedSettings = await updateWorkspaceSettings(nextUi);
+      if (!savedSettings) return { ok: false, message: "设置已更新，请重新测试当前 ASR 设置。" };
       const persistedUi = {
         ...nextUi,
         ...savedSettings,
         asrApiKey: "",
       };
-      dispatch({ type: "workspace_settings_loaded", settings: persistedUi });
+      dispatch({ type: "workspace_settings_loaded", settings: savedSettings });
 
       const result = await testAsrSettings(persistedUi);
       return {
@@ -351,16 +367,14 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
 
     try {
       const savedSettings = await updateWorkspaceSettings(nextUi);
+      if (!savedSettings) return;
       dispatch({
         type: "workspace_settings_loaded",
-        settings: {
-          ...nextUi,
-          ...savedSettings,
-        },
+        settings: savedSettings,
       });
-      if (canLoadLocalAsrModels(nextUi.asrProvider, nextUi.runtimeCapabilities)) {
-        const models = await loadFasterWhisperModels(nextUi.asrProvider);
-        dispatch({ type: "faster_whisper_models_loaded", models });
+      if (canLoadLocalAsrModels(savedSettings.asrProvider, savedSettings.runtimeCapabilities)) {
+        const models = await loadFasterWhisperModels(savedSettings.asrProvider);
+        dispatch({ type: "faster_whisper_models_loaded", provider: savedSettings.asrProvider, models });
       }
     } catch (error) {
       dispatch({
@@ -371,14 +385,17 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
   }
 
   async function onDownloadFasterWhisperModel(modelId) {
-    dispatch({ type: "faster_whisper_model_download_started", modelId });
+    const provider = currentAsrProvider();
+    dispatch({ type: "faster_whisper_model_download_started", provider, modelId });
     let unsubscribe = () => {};
     let failedDispatched = false;
-    let cancelled = false;
+    let activeJobId = null;
     const dispatchFailure = (message) => {
       failedDispatched = true;
       dispatch({
         type: "faster_whisper_model_download_failed",
+        provider,
+        jobId: activeJobId,
         modelId,
         message,
       });
@@ -386,6 +403,14 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
     const waitForJob = (jobId) => new Promise((resolve, reject) => {
       unsubscribe = subscribeDurableJobProgress(jobId, (snapshot) => {
         if (snapshot.connectionLost) {
+          dispatch({
+            type: "faster_whisper_model_download_progress_updated",
+            provider,
+            modelId,
+            jobId,
+            progress: snapshot.progress,
+            detail: "下载进度连接中断，正在通过状态接口恢复...",
+          });
           resolve();
           return;
         }
@@ -397,9 +422,12 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
         ) {
           dispatch({
             type: "faster_whisper_model_download_progress_updated",
+            provider,
+            jobId,
             modelId,
             status: snapshot.status,
             progress: snapshot.progress,
+            detail: snapshot.detail,
           });
         }
 
@@ -412,54 +440,46 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
           resolve();
         }
         if (snapshot.status === "cancelled") {
-          cancelled = true;
           resolve();
         }
       });
     });
     try {
-      const started = await downloadFasterWhisperModel(currentAsrProvider(), modelId);
+      const started = await downloadFasterWhisperModel(provider, modelId);
+      activeJobId = started.jobId;
+      dispatch({ type: "faster_whisper_model_download_job_attached", provider, modelId, jobId: activeJobId });
       await waitForJob(started.jobId);
-      if (!cancelled && state.ui.asrModelQuality === modelId) {
-        const savedSettings = await updateWorkspaceSettings({
-          ...state.ui,
-          asrModelQuality: modelId,
-        });
+      try {
+        const models = await loadFasterWhisperModels(provider);
+        dispatch({ type: "faster_whisper_models_loaded", provider, models });
+      } catch {
         dispatch({
-          type: "workspace_settings_loaded",
-          settings: {
-            ...state.ui,
-            ...savedSettings,
-          },
+          type: "faster_whisper_models_load_failed",
+          provider,
+          message: "无法重新同步语音模型状态，正在自动重试；这不代表下载失败。",
         });
-      }
-      if (canLoadLocalAsrModels(currentAsrProvider(), state.ui.runtimeCapabilities)) {
-        const models = await loadFasterWhisperModels(currentAsrProvider());
-        dispatch({ type: "faster_whisper_models_loaded", models });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "语音模型下载失败";
       if (!failedDispatched) {
         dispatchFailure(message);
       }
-      dispatch({
-        type: "load_failed",
-        message,
-      });
     } finally {
       unsubscribe();
     }
   }
 
   async function onCancelFasterWhisperModelDownload(modelId) {
-    dispatch({ type: "faster_whisper_model_download_cancel_requested", modelId });
+    const provider = currentAsrProvider();
+    dispatch({ type: "faster_whisper_model_download_cancel_requested", provider, modelId });
     try {
-      await cancelFasterWhisperModelDownload(currentAsrProvider(), modelId);
+      await cancelFasterWhisperModelDownload(provider, modelId);
     } catch (error) {
       const message = error instanceof Error ? error.message : "语音模型取消失败";
       dispatch({
-        type: "load_failed",
-        message,
+        type: "faster_whisper_models_load_failed",
+        provider,
+        message: `取消请求未确认：${message}；正在同步实际状态。`,
       });
     }
   }
@@ -468,7 +488,6 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
     dispatch({ type: "rag_model_download_started", modelKey });
     let unsubscribe = () => {};
     let failedDispatched = false;
-    let progressConnectionLost = false;
     let activeJobId = null;
     const dispatchFailure = (message) => {
       failedDispatched = true;
@@ -483,12 +502,10 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
       activeJobId = jobId;
       unsubscribe = subscribeDurableJobProgress(jobId, (snapshot) => {
         if (snapshot.connectionLost) {
-          progressConnectionLost = true;
           dispatch({
             type: "rag_model_download_progress_updated",
             modelKey,
             jobId,
-            status: "running",
             progress: snapshot.progress,
             detail: "下载进度连接中断，正在通过状态接口恢复...",
             error: null,
@@ -538,15 +555,10 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
       try {
         const models = await loadRagModels();
         dispatch({ type: "rag_models_loaded", models });
-      } catch (error) {
-        if (!progressConnectionLost) {
-          throw error;
-        }
-        // The SSE channel dropped, but the durable job may still be running.
-        // Keep the model in its active state and let the status poll recover it.
+      } catch {
         dispatch({
           type: "rag_models_load_failed",
-          message: "无法重新同步 RAG 下载状态，正在自动重试。",
+          message: "无法重新同步 RAG 下载状态，正在自动重试；这不代表下载失败。",
         });
       }
     } catch (error) {
@@ -554,10 +566,6 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
       if (!failedDispatched) {
         dispatchFailure(message);
       }
-      dispatch({
-        type: "load_failed",
-        message,
-      });
     } finally {
       unsubscribe();
     }
@@ -569,7 +577,7 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
       await cancelRagModelDownload(modelKey);
     } catch (error) {
       const message = error instanceof Error ? error.message : "RAG 模型取消失败";
-      dispatch({ type: "load_failed", message });
+      dispatch({ type: "rag_models_load_failed", message: `取消请求未确认：${message}；正在同步实际状态。` });
     }
   }
 
@@ -595,6 +603,7 @@ const resetUiSettings=()=>({...defaultLocalUiSettings});
     onDiscoverProviderModels,
     onSaveApiKey,
     onSaveAsrSettings,
+    onSaveWebSearchSettings,
     onRevealAsrApiKey,
     onTestAsrConnection,
     onRevealOpenaiApiKey,

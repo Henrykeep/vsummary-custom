@@ -7,7 +7,7 @@ function activeCueText(track) {
     .join("\n");
 }
 
-export function WorkspaceSubtitleDisplay({ videoRef, subtitleTrackRef, subtitleSource, enabled, style }) {
+export function WorkspaceSubtitleDisplay({ videoRef, subtitleTrackRef, subtitleSource, mediaSource, enabled, style }) {
   const [text, setText] = useState("");
   const [containerHeight, setContainerHeight] = useState(0);
   const dragOriginRef = useRef(null);
@@ -33,7 +33,7 @@ export function WorkspaceSubtitleDisplay({ videoRef, subtitleTrackRef, subtitleS
       video?.removeEventListener("timeupdate", sync);
       video?.removeEventListener("loadeddata", sync);
     };
-  }, [subtitleSource, subtitleTrackRef, videoRef]);
+  }, [subtitleSource, subtitleTrackRef, videoRef, mediaSource]);
 
   useEffect(() => {
     const move = (event) => {

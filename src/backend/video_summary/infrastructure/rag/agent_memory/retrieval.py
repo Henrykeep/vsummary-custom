@@ -1394,6 +1394,10 @@ def _expand_transcript_hit(
     ]
     return {
         **hit,
+        "transcript_version": hashlib.sha256(json.dumps(
+            [(segment.start_seconds, segment.end_seconds, segment.text) for segment in transcript.segments],
+            ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest(),
         "best_match": {
             "start_seconds": hit.get("start_seconds"),
             "end_seconds": hit.get("end_seconds"),

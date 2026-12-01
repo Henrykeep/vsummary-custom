@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ChevronDown, Download, Sparkles } from "lucide-react";
-import { useOutsidePointerUp } from "../../../shared/lib/useOutsidePointerUp";
 import { WorkspaceBackButton } from "./WorkspaceBackButton";
+import { WorkspaceOverflowMenu } from "./WorkspaceOverflowMenu";
 
 export function WorkspaceToolHeader({
   meta,
@@ -51,15 +51,15 @@ export function WorkspaceToolHeader({
   );
 }
 
-export function WorkspaceExportMenu({ exportActions, buttonLabel = "导出" }) {
+export function WorkspaceExportMenu({ exportActions, buttonLabel = "导出", compact = false }) {
   const [open, setOpen] = useState(false);
-  const menuRef = useRef(null);
   const enabledActions = exportActions.filter((action) => action.enabled);
   const disabledReason = exportActions.find((action) => !action.enabled)?.disabledReason ?? "当前内容不可导出";
   const disabled = enabledActions.length === 0;
-  const className = "inline-flex h-7 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition";
-
-  useOutsidePointerUp(open, [menuRef], () => setOpen(false));
+  const accessibleLabel = `${buttonLabel}当前内容`;
+  const className = compact
+    ? "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-medium transition-colors"
+    : "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors";
 
   if (disabled) {
     return (
@@ -67,58 +67,55 @@ export function WorkspaceExportMenu({ exportActions, buttonLabel = "导出" }) {
         type="button"
         disabled
         title={disabledReason}
+        aria-label={accessibleLabel}
         className={`${className} workspace-export-trigger cursor-not-allowed text-faint opacity-50`}
       >
         <Download size={14} />
-        {buttonLabel}
-        <ChevronDown size={13} />
+        {compact ? null : <>{buttonLabel}<ChevronDown size={13} /></>}
       </button>
     );
   }
 
   return (
-    <div ref={menuRef} className="relative shrink-0">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-label={`${buttonLabel}当前内容`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        className={`${className} workspace-export-trigger text-subtle hover:bg-soft hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40`}
-      >
+    <WorkspaceOverflowMenu
+      open={open}
+      onOpenChange={setOpen}
+      label={accessibleLabel}
+      menuLabel={`${buttonLabel}选项`}
+      placement="bottom"
+      menuClassName="w-44"
+      triggerClassName={`${className} workspace-export-trigger text-subtle hover:bg-soft hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40`}
+      triggerContent={compact ? <Download size={15} /> : <>
         <Download size={14} />
         {buttonLabel}
         <ChevronDown size={13} className={`transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-      {open ? (
-        <div role="menu" aria-label={`${buttonLabel}选项`} className="workspace-elevated-panel absolute right-0 z-30 mt-2 w-44 overflow-hidden rounded-2xl border p-1 shadow-xl">
-          {exportActions.map((action) => action.enabled ? (
-            <a
-              key={action.href}
-              href={action.href}
-              download
-              role="menuitem"
-              onClick={() => setOpen(false)}
-              className="workspace-export-item flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-body transition hover:bg-soft hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-            >
-              <Download size={15} />
-              {action.label ?? "导出 MD"}
-            </a>
-          ) : (
-            <button
-              key={action.href}
-              type="button"
-              disabled
-              role="menuitem"
-              title={action.disabledReason ?? "当前内容不可导出"}
-              className="workspace-export-item flex w-full cursor-not-allowed items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-faint opacity-60"
-            >
-              <Download size={15} />
-              {action.label ?? "导出 MD"}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
+      </>}
+    >
+      {exportActions.map((action) => action.enabled ? (
+        <a
+          key={action.href}
+          href={action.href}
+          download
+          role="menuitem"
+          onClick={() => setOpen(false)}
+          className="workspace-export-item flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-body transition hover:bg-soft hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+        >
+          <Download size={15} />
+          {action.label ?? "导出 MD"}
+        </a>
+      ) : (
+        <button
+          key={action.href}
+          type="button"
+          disabled
+          role="menuitem"
+          title={action.disabledReason ?? "当前内容不可导出"}
+          className="workspace-export-item flex w-full cursor-not-allowed items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-faint opacity-60"
+        >
+          <Download size={15} />
+          {action.label ?? "导出 MD"}
+        </button>
+      ))}
+    </WorkspaceOverflowMenu>
   );
 }

@@ -33,8 +33,9 @@ VALID_ASR_PROVIDERS = {"faster_whisper", "whisper_cpp", "aliyun_bailian"}
 VALID_THEMES = {"light", "dark", "system"}
 VALID_TRANSCRIPTION_MODES = {"fast", "balanced", "accurate"}
 VALID_PLANNER_TRANSPORTS = {"structured", "stream_buffered"}
-VALID_WEB_SEARCH_PROVIDERS = {"litellm"}
-VALID_WEB_SEARCH_MODES = {"native"}
+VALID_WEB_SEARCH_PROVIDERS = {"auto", "exa", "tavily", "bing", "litellm"}
+VALID_WEB_SEARCH_MODES = {"auto", "api", "rss", "native"}
+VALID_WEB_SEARCH_ENGINES = {"auto", "exa", "tavily", "bing", "native"}
 VALID_WEB_SEARCH_CONTEXT_SIZES = {"low", "medium", "high"}
 VALID_REASONING_EFFORTS = {"none", "low", "medium", "high"}
 VALID_CHAPTER_VISUAL_MODES = {"off", "screenshots", "multimodal"}
@@ -146,8 +147,8 @@ DEFAULT_NOTE_MAX_IMAGES = 10
 DEFAULT_NOTE_IMAGE_MIN_GAP_SECONDS = 5.0
 DEFAULT_AUTO_GENERATE_ARTIFACTS: tuple[str, ...] = ()
 MAX_VISUAL_INPUT_IMAGES_LIMIT = 20
-DEFAULT_WEB_SEARCH_PROVIDER = "litellm"
-DEFAULT_WEB_SEARCH_MODE = "native"
+DEFAULT_WEB_SEARCH_PROVIDER = "auto"
+DEFAULT_WEB_SEARCH_MODE = "auto"
 DEFAULT_WEB_SEARCH_CONTEXT_SIZE = "medium"
 DEFAULT_WEB_SEARCH_MAX_RESULTS = 5
 DEFAULT_WEB_SEARCH_TIMEOUT_SECONDS = 10
@@ -161,7 +162,10 @@ DEFAULT_ASR_LANGUAGE = "auto"
 DEFAULT_FASTER_WHISPER_INITIAL_PROMPT = ""
 DEFAULT_WHISPER_CPP_BINARY_PATH = "whisper-cli"
 DEFAULT_WHISPER_CPP_MODEL = "large-v3-turbo-q5_0"
-SUPPORTED_HUGGINGFACE_ENV_KEYS = ("HF_ENDPOINT", "HF_HOME", "HUGGINGFACE_HUB_CACHE")
+SUPPORTED_HUGGINGFACE_ENV_KEYS = (
+    "HF_ENDPOINT", "HF_HOME", "HUGGINGFACE_HUB_CACHE", "HF_HUB_CACHE",
+    "HUGGINGFACE_ASSETS_CACHE", "HF_ASSETS_CACHE", "HF_XET_CACHE", "HF_TOKEN_PATH",
+)
 
 
 @dataclass(frozen=True)
@@ -362,8 +366,8 @@ class WebSearchSettings:
 
     Attributes:
         enabled: 是否启用 Web 搜索。
-        provider: 提供方（当前仅 `litellm`）。
-        mode: 搜索模式（`native` 等）。
+        provider: 提供方（`auto` / `exa` / `tavily` / `bing` / `litellm`）。
+        mode: 搜索模式（`auto` / `api` / `rss` / `native`）。
         search_context_size: 搜索上下文粒度（`low` / `medium` / `high`）。
         max_results: 单次搜索返回的最大结果数。
         timeout_seconds: 单次搜索的超时时间。
@@ -1094,6 +1098,23 @@ def replace_web_search_enabled(settings: AppSettings, web_search_enabled: bool) 
     )
 
 
+def replace_web_search_backend(
+    settings: AppSettings,
+    *,
+    provider: str,
+    mode: str,
+) -> AppSettings:
+    """派生替换 Web 搜索提供方与模式的 `AppSettings`。"""
+    return replace(
+        settings,
+        web_search=replace(
+            settings.web_search,
+            provider=provider,
+            mode=mode,
+        ),
+    )
+
+
 def _normalize_douyin_source(value: object) -> str:
     if value is None:
         return "f2"
@@ -1204,13 +1225,28 @@ def apply_runtime_env_overrides(root_dir: Path) -> None:
     `build_release.ps1` 会把 `HF_HOME` 与 `HUGGINGFACE_HUB_CACHE` 指向项目内目录，
     若空值执行 `os.environ.pop` 会把这些外部设置抹掉，导致缓存回落到用户目录。
     """
+    from backend.shared.huggingface_env import HUGGINGFACE_PATH_ENV_KEYS, plan_huggingface_paths, refresh_loaded_huggingface_paths
+
     values = _load_dotenv(root_dir / ".env")
+    updates = {key: values[key].strip() for key in SUPPORTED_HUGGINGFACE_ENV_KEYS if values.get(key, "").strip()}
+    if updates.get("HUGGINGFACE_HUB_CACHE") and not updates.get("HF_HUB_CACHE"):
+        updates["HF_HUB_CACHE"] = updates["HUGGINGFACE_HUB_CACHE"]
+    if updates.get("HUGGINGFACE_ASSETS_CACHE") and not updates.get("HF_ASSETS_CACHE"):
+        updates["HF_ASSETS_CACHE"] = updates["HUGGINGFACE_ASSETS_CACHE"]
+    for key, value in updates.items():
+        if key != "HF_ENDPOINT" and os.name == "nt":
+            cache_path = Path(value)
+            if not cache_path.is_absolute() or cache_path.resolve().drive.upper() == "C:":
+                raise ValueError(f"{key} 必须指向非系统盘的绝对路径，不能把模型缓存写入 C 盘。")
+    hf_paths = plan_huggingface_paths({**os.environ, **updates})
+    updates.update({name: hf_paths[name] for name in HUGGINGFACE_PATH_ENV_KEYS if name in hf_paths})
     for key in SUPPORTED_HUGGINGFACE_ENV_KEYS:
-        if key not in values:
+        if key not in updates:
             continue
-        value = values[key].strip()
+        value = updates[key]
         if value:
             os.environ[key] = value
+    refresh_loaded_huggingface_paths(hf_paths)
     _refresh_loaded_huggingface_hub_endpoint()
 
 
@@ -1469,6 +1505,9 @@ class EnvSettings:
         model: 模型名称。
         api_key: API Key。
         hf_endpoint: HuggingFace 镜像 URL。
+        dashscope_api_key: 阿里云百炼 ASR API Key。
+        exa_api_key: Exa 联网搜索 API Key。
+        tavily_api_key: Tavily 联网搜索 API Key。
     """
 
     provider: str
@@ -1477,6 +1516,8 @@ class EnvSettings:
     api_key: str
     hf_endpoint: str = ""
     dashscope_api_key: str = ""
+    exa_api_key: str = ""
+    tavily_api_key: str = ""
 
 
 def load_env_settings(root_dir: Path) -> EnvSettings:
@@ -1489,6 +1530,8 @@ def load_env_settings(root_dir: Path) -> EnvSettings:
         api_key=values.get("OPENAI_API_KEY", "").strip(),
         hf_endpoint=values.get("HF_ENDPOINT", "").strip(),
         dashscope_api_key=values.get("DASHSCOPE_API_KEY", "").strip(),
+        exa_api_key=values.get("EXA_API_KEY", "").strip(),
+        tavily_api_key=values.get("TAVILY_API_KEY", "").strip(),
     )
 
 
@@ -1503,6 +1546,8 @@ def save_env_settings(root_dir: Path, settings: EnvSettings) -> None:
         "OPENAI_API_KEY": settings.api_key,
         "HF_ENDPOINT": settings.hf_endpoint.strip(),
         "DASHSCOPE_API_KEY": settings.dashscope_api_key.strip(),
+        "EXA_API_KEY": settings.exa_api_key.strip(),
+        "TAVILY_API_KEY": settings.tavily_api_key.strip(),
     }
     next_lines: list[str] = []
     seen_keys: set[str] = set()

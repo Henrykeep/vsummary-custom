@@ -1,10 +1,14 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Sparkles, ArrowUp, LoaderCircle, Square, ChevronLeft, ChevronRight, Wrench, Clock3, BrainCircuit, CheckCircle2, FileText, PlayCircle, Plus, MessagesSquare } from "lucide-react";
+import { Sparkles, ArrowDown, ArrowUp, ChevronDown, LoaderCircle, Square, Check, Wrench, Clock3, BrainCircuit, CheckCircle2, FileText, PlayCircle, Plus, MessagesSquare } from "lucide-react";
 import { formatRange } from "../../shared/lib/time";
 
 import { CopyToClipboardButton } from "./shared/CopyToClipboardButton";
-import { WorkspaceProviderSelect } from "./shared/WorkspaceSettingsControls";
+import { WorkspaceOverflowMenu } from "./shared/WorkspaceOverflowMenu";
+import { WorkspaceDisclosure } from "./shared/WorkspaceDisclosure";
+import "./workspaceChat.css";
+
+const TRACE_DISCLOSURE_CLASS = "rounded-xl border [&>.workspace-disclosure-trigger]:flex [&>.workspace-disclosure-trigger]:w-full [&>.workspace-disclosure-trigger]:gap-3 [&>.workspace-disclosure-trigger]:px-4 [&>.workspace-disclosure-trigger]:py-3 [&>.workspace-disclosure-trigger>span]:min-w-0 [&>.workspace-disclosure-trigger>span]:flex-1 [&>.workspace-disclosure-panel]:pt-0";
 
 const WorkspaceMarkdownMessage = lazy(() =>
   import("./shared/WorkspaceMarkdownMessage").then((module) => ({
@@ -14,80 +18,72 @@ const WorkspaceMarkdownMessage = lazy(() =>
 
 export function WorkspaceChatSessionManager({ chatSessions = [], activeSessionId = null, onSelectChatSession, onStartNewChat }) {
   const [open, setOpen] = useState(false);
+  const managerRef = useRef(null);
   const chatSessionOptions = useMemo(
     () => chatSessions.map((session) => ({ id: session.id, label: session.title || "新话题" })),
     [chatSessions],
   );
+  const activeSessionTitle = chatSessionOptions.find((session) => session.id === activeSessionId)?.label;
+
+  function closeAfterSelection() {
+    setOpen(false);
+    managerRef.current?.querySelector('button[aria-haspopup="menu"]')?.focus();
+  }
 
   return (
-    <div className="relative flex h-full items-center">
-      <button
-        type="button"
-        onClick={() => setOpen((current) => !current)}
-        aria-label={open ? "收起对话管理" : "展开对话管理"}
-        aria-expanded={open}
-        className="inline-flex h-7 items-center gap-1 rounded-lg px-1.5 text-xs font-bold uppercase tracking-widest text-faint transition-colors hover:bg-soft hover:text-accent"
+    <div ref={managerRef} className="workspace-chat-sessions mx-auto flex w-full max-w-3xl min-w-0 items-center justify-between gap-2">
+      <WorkspaceOverflowMenu
+        open={open}
+        onOpenChange={setOpen}
+        disabled={!chatSessionOptions.length && !onStartNewChat}
+        label={open ? "收起对话管理" : "展开对话管理"}
+        menuLabel="对话管理"
+        placement="bottom"
+        menuClassName="w-72"
+        triggerClassName="workspace-chat-session-trigger inline-flex min-h-10 min-w-0 items-center gap-2 rounded-lg px-2 text-sm font-medium text-subtle hover:bg-soft hover:text-strong focus-visible:ring-2 focus-visible:ring-accent/40"
+        triggerContent={<><MessagesSquare size={15} strokeWidth={1.65} aria-hidden="true" /><span className="min-w-0 truncate" title={activeSessionTitle || "对话管理"}>{activeSessionTitle || "对话管理"}</span><ChevronDown size={13} aria-hidden="true" /></>}
       >
-        {open ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-        对话管理
-      </button>
-      <AnimatePresence initial={false}>
-        {open ? (
-          <motion.div
-            initial={{ opacity: 0, x: 10, y: -4 }}
-            animate={{ opacity: 1, x: 0, y: 0 }}
-            exit={{ opacity: 0, x: 10, y: -4 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
-            className="workspace-elevated-panel absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border p-1.5 shadow-lg"
-          >
-            {chatSessionOptions.length ? (
-              <div className="flex items-stretch rounded-xl border border-line transition-colors focus-within:border-accent/40">
-                <WorkspaceProviderSelect
-                  value={activeSessionId}
-                  options={chatSessionOptions}
-                  onChange={(sessionId) => {
-                    onSelectChatSession?.(sessionId);
-                    setOpen(false);
-                  }}
-                  ariaLabel="切换对话"
-                  hideGroupLabels
-                  align="end"
-                  menuClassName="min-w-[14rem]"
-                  className="min-w-0 flex-1"
-                  triggerVariant="bare"
-                  leading={<MessagesSquare size={14} />}
-                />
-                {onStartNewChat ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onStartNewChat();
-                      setOpen(false);
-                    }}
-                    className="inline-flex w-9 shrink-0 items-center justify-center rounded-r-xl border-l border-line text-faint transition-colors hover:bg-accent/10 hover:text-accent"
-                    title="新建话题"
-                    aria-label="新建话题"
-                  >
-                    <Plus size={16} />
-                  </button>
-                ) : null}
-              </div>
-            ) : onStartNewChat ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onStartNewChat();
-                  setOpen(false);
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-subtle transition-colors hover:bg-accent/10 hover:text-accent dark:hover:bg-accent/15"
-              >
-                <Plus size={16} />
-                新对话
-              </button>
-            ) : null}
-          </motion.div>
+        {chatSessionOptions.map((session) => {
+          const selected = session.id === activeSessionId;
+          return (
+            <button
+              key={session.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={selected}
+              title={session.label}
+              onClick={() => {
+                onSelectChatSession?.(session.id);
+                closeAfterSelection();
+              }}
+              className={`flex min-h-11 w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40 ${selected ? "bg-soft font-medium text-strong" : "text-subtle hover:text-strong"}`}
+            >
+              <span className="min-w-0 flex-1 whitespace-normal text-[13.5px] leading-6 [overflow-wrap:anywhere]">{session.label}</span>
+              <Check size={14} aria-hidden="true" className={`mt-1 shrink-0 ${selected ? "opacity-100" : "opacity-0"}`} />
+            </button>
+          );
+        })}
+        {onStartNewChat ? (
+          <>
+            {chatSessionOptions.length ? <div role="separator" className="mx-2 my-1 border-t border-line-soft" /> : null}
+            <button
+              type="button"
+              onClick={() => {
+                onStartNewChat();
+                closeAfterSelection();
+              }}
+              className="flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13.5px] font-medium text-subtle transition-colors hover:bg-soft hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
+            >
+              <Plus size={15} strokeWidth={1.65} aria-hidden="true" />
+              新建话题
+            </button>
+          </>
         ) : null}
-      </AnimatePresence>
+      </WorkspaceOverflowMenu>
+      {onStartNewChat ? <button type="button" onClick={onStartNewChat}
+        className="workspace-chat-new-session inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-sm font-medium text-body hover:border-line-strong hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
+        <Plus size={15} aria-hidden="true" />新建话题
+      </button> : null}
     </div>
   );
 }
@@ -101,6 +97,13 @@ export function WorkspaceChatPanel({
   chatSessions = [],
   activeSessionId = null,
   chatPending = false,
+  chatRecoveryLoading = false,
+  draftError = "",
+  directoryError = "",
+  recoveryError = "",
+  requestError = "",
+  onRetryDirectory,
+  onRetryRecovery,
   ragModels = [],
   knowledgeMemorySnapshot = null,
   draft = "",
@@ -120,14 +123,21 @@ export function WorkspaceChatPanel({
   const chatHistoryRef = useRef(null);
   const composerRef = useRef(null);
   const threadRef = useRef(null);
-  const bottomAlignedSessionRef = useRef(null);
-  const visibleSessionRef = useRef(null);
+  const messageScope = useId();
+  const getMessageElementId = useCallback((messageId) => `chat-message-${messageScope}-${messageId}`, [messageScope]);
+  const followingLatestRef = useRef(true);
+  const composingRef = useRef(false);
+  const [showLatestButton, setShowLatestButton] = useState(false);
   const embeddingModel = ragModels.find((model) => model.key === "embedding") ?? null;
   const seriesRagLocked = selectedContextType === "series" && embeddingModel != null && !embeddingModel.downloaded;
   const seriesIndexingLocked =
     selectedContextType === "series" &&
     knowledgeMemorySnapshot?.status === "running";
-  const interactionDisabled = chatPending || summaryLocked || seriesRagLocked || seriesIndexingLocked;
+  const interactionDisabled = chatPending || chatRecoveryLoading || summaryLocked || seriesRagLocked || seriesIndexingLocked;
+  const lastQuestionIndex = chatMessages.findLastIndex((message) => message.role === "user" && message.kind == null);
+  const currentAssistantIndex = chatMessages.findLastIndex((message) => message.role === "assistant" && message.kind == null);
+  const currentAssistant = chatMessages[currentAssistantIndex];
+  const hasStreamingAnswer = currentAssistantIndex > lastQuestionIndex && currentAssistant?.streamingStatus === "running" && typeof currentAssistant.content === "string" && Boolean(currentAssistant.content.trim());
   // Only surfaced while the composer is blocked — each of these tells the user
   // what to fix. Null in the normal idle state so the row is not rendered.
   const composerHint = summaryLocked
@@ -152,27 +162,22 @@ export function WorkspaceChatPanel({
   ];
 
   useEffect(() => {
-    if (!activeSessionId) {
-      return undefined;
-    }
-    if (visibleSessionRef.current !== activeSessionId) {
-      visibleSessionRef.current = activeSessionId;
-      bottomAlignedSessionRef.current = null;
-    }
-    if (chatMessages.length === 0 || bottomAlignedSessionRef.current === activeSessionId) {
-      return undefined;
-    }
+    followingLatestRef.current = true;
+    setShowLatestButton(false);
+  }, [activeSessionId]);
 
-    const frameId = window.requestAnimationFrame(() => {
+  useEffect(() => {
+    function followLatest() {
       const chatHistory = chatHistoryRef.current;
-      if (!chatHistory) {
-        return;
+      if (chatMessages.length && chatHistory && followingLatestRef.current) {
+        chatHistory.scrollTop = chatHistory.scrollHeight;
       }
-      chatHistory.scrollTop = chatHistory.scrollHeight;
-      bottomAlignedSessionRef.current = activeSessionId;
-    });
-    return () => window.cancelAnimationFrame(frameId);
-  }, [activeSessionId, chatMessages.length]);
+    }
+    const frameId = window.requestAnimationFrame(followLatest);
+    const observer = new ResizeObserver(followLatest);
+    if (threadRef.current) observer.observe(threadRef.current);
+    return () => { window.cancelAnimationFrame(frameId); observer.disconnect(); };
+  }, [activeSessionId, chatMessages]);
 
   // Grow the composer with its content instead of reserving a fixed block.
   // A tall fixed height wasted ~48px of chat space whenever the box was empty,
@@ -198,16 +203,21 @@ export function WorkspaceChatPanel({
     if (!trimmed || interactionDisabled) {
       return;
     }
-    onSubmitChat(trimmed);
-    updateDraft("");
+    const submitted = onSubmitChat?.(trimmed);
+    followingLatestRef.current = true;
+    setShowLatestButton(false);
+    if (!onDraftChange && submitted !== false) updateDraft("");
   }
 
   function jumpToConversationTurn(messageId) {
-    const target = document.getElementById(`chat-message-${messageId}`);
+    followingLatestRef.current = false;
+    setShowLatestButton(true);
+    const targetId = getMessageElementId(messageId);
+    const target = [...(threadRef.current?.children ?? [])].find((element) => element.id === targetId);
     target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }
 
-  function renderMessageContent(message, isAssistant) {
+  const renderMessageContent = useCallback((message, isAssistant) => {
     if (message.kind === "thought-trace") {
       return <WorkspaceThoughtTraceMessage message={message} />;
     }
@@ -234,10 +244,26 @@ export function WorkspaceChatPanel({
         />
       </Suspense>
     );
-  }
+  }, [onOpenSeekReference, onOpenCitationReference]);
 
   return (
-    <div className="@container h-full w-full flex flex-col bg-transparent">
+    <div className="workspace-chat-panel @container flex h-full w-full min-w-0 flex-col bg-surface">
+      {chatSessions.length || onStartNewChat ? (
+        <div className="workspace-chat-session-bar shrink-0 border-b border-line-soft px-4 py-2 @[440px]:px-8">
+          <WorkspaceChatSessionManager chatSessions={chatSessions} activeSessionId={activeSessionId}
+            onSelectChatSession={onSelectChatSession} onStartNewChat={onStartNewChat} />
+        </div>
+      ) : null}
+
+      {draftError || directoryError || recoveryError || requestError ? (
+        <div role="status" className="workspace-chat-feedback border-b border-warning-border/70 bg-warning-subtle/60 px-4 py-3 text-xs leading-5 text-warning">
+          {[draftError, directoryError, recoveryError, requestError].filter(Boolean).map((message, index) => <p key={`${index}-${message}`}>{message}</p>)}
+          <div className="workspace-chat-recovery-actions">
+            {directoryError && onRetryDirectory ? <button type="button" onClick={onRetryDirectory}>重试会话同步</button> : null}
+            {(recoveryError || requestError) && onRetryRecovery ? <button type="button" onClick={onRetryRecovery}>重新读取历史</button> : null}
+          </div>
+        </div>
+      ) : null}
 
       {seriesRagLocked ? (
         <div className="border-b border-warning-border/80 bg-warning-subtle/90 px-6 py-3 text-sm text-warning">
@@ -277,71 +303,55 @@ export function WorkspaceChatPanel({
 
 
 
-      {/* Chat History Area.
-          The thread sits in a centered column whose width matches the composer
-          (`max-w-4xl`), so the two zones line up. Earlier the scroll container
-          used an asymmetric `pl-14 md:pl-16` to clear the jump rail parked at
-          `left-2`; that produced a 56px left gutter against a 32px right one and
-          the whole thread read as shifted off-centre. The rail is now anchored to
-          this container instead, and vertical space was freed at the top (the
-          header lost a line) to offset the gutter it needs. */}
-      <div className={`relative z-0 min-h-0 flex-1 transition ${lockedContentClass}`}>
-        <div ref={chatHistoryRef} className="h-full overflow-auto px-4 py-4 @[440px]:px-6 @[440px]:py-5 md:@[440px]:px-8">
-          <div ref={threadRef} className="mx-auto flex w-full max-w-4xl flex-col gap-4 @[440px]:gap-6">
-            {chatMessages.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center py-10 px-4 mt-8">
-            <div className="w-16 h-16 rounded-full bg-accent/10 flex items-center justify-center mb-6 border border-accent/20 shadow-sm">
-              <Sparkles size={28} className="text-accent" />
-            </div>
-            <h2 className="text-xl font-bold text-body mb-2">想问点什么？</h2>
-            <p className="text-sm text-subtle mb-10 max-w-md text-center">直接输入问题，或者点下面的快捷提问。</p>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full max-w-2xl">
-              {suggestedPrompts.map((prompt, idx) => {
-                const Icon = prompt.icon;
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => updateDraft(prompt.desc)}
-                    disabled={summaryLocked || seriesRagLocked || seriesIndexingLocked}
-                    className="group flex flex-col items-start gap-2 rounded-2xl border border-line/80 bg-surface/60 p-4 text-left transition-all hover:border-accent/40 hover:bg-accent/5 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50 dark:hover:border-accent/30 dark:hover:bg-accent/10"
-                  >
-                    <div className="flex items-center gap-2 text-sm font-bold text-body group-hover:text-accent transition-colors">
-                      <Icon size={16} />
-                      {prompt.title}
-                    </div>
-                    <div className="text-xs text-subtle font-medium leading-relaxed">
+      <div className={`workspace-chat-history-region relative z-0 min-h-0 flex-1 transition ${lockedContentClass}`}>
+        <div ref={chatHistoryRef} data-chat-history onScroll={() => {
+          const history = chatHistoryRef.current;
+          const nearBottom = history.scrollHeight - history.scrollTop - history.clientHeight < 72;
+          followingLatestRef.current = nearBottom;
+          setShowLatestButton(!nearBottom);
+        }} className="h-full overflow-auto px-4 py-4 @[440px]:px-6 @[440px]:py-5 md:@[440px]:px-8">
+          <div ref={threadRef} className="mx-auto flex w-full max-w-3xl flex-col gap-4 @[440px]:gap-6">
+            {chatMessages.length === 0 && !chatRecoveryLoading ? (
+              <section className="py-2 @[500px]:py-6">
+                <h2 className="mb-4 text-2xl font-semibold tracking-tight text-strong">向课程提问</h2>
+                <div className="grid grid-cols-1 gap-2 @[550px]:grid-cols-2">
+                  {suggestedPrompts.map((prompt) => {
+                    const Icon = prompt.icon;
+                    return <button key={prompt.title} type="button" disabled={summaryLocked || seriesRagLocked || seriesIndexingLocked}
+                      onClick={() => { updateDraft(prompt.desc); composerRef.current?.focus(); }}
+                      className="flex min-h-12 items-center gap-3 rounded-lg border border-line bg-surface px-4 py-3 text-left text-sm text-body transition-colors hover:border-accent/45 hover:bg-accent/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50">
+                      <Icon size={16} aria-hidden="true" className="shrink-0 text-accent" />
                       {prompt.desc}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
+                    </button>;
+                  })}
+                </div>
+              </section>
+            ) : null}
 
             {chatMessages.map((message) => (
               <ConversationMessage
                 key={message.id}
+                elementId={getMessageElementId(message.id)}
                 message={message}
                 renderMessageContent={renderMessageContent}
               />
             ))}
 
-            {chatPending && chatMessages.every((message) => message.kind == null) ? (
-              <div className="flex items-start gap-4 max-w-2xl">
-                <div className="w-8 h-8 rounded-2xl bg-accent flex items-center justify-center shrink-0 shadow-sm mt-1">
-                  <LoaderCircle size={16} className="animate-spin text-on-accent" />
-                </div>
-                <div className="workspace-elevated-panel p-4 rounded-2xl rounded-tl-sm border text-subtle">
-                  正在思考…
-                </div>
-              </div>
+            {chatRecoveryLoading && chatMessages.length === 0 ? <div role="status" className="workspace-chat-waiting"><LoaderCircle size={16} className="animate-spin" aria-hidden="true" />正在读取对话记录…</div> : null}
+            {chatPending && !hasStreamingAnswer && chatMessages.every((message) => message.kind == null) ? (
+              <div role="status" className="workspace-chat-waiting"><LoaderCircle size={16} className="animate-spin" aria-hidden="true" />正在思考…</div>
             ) : null}
           </div>
         </div>
-        <ConversationJumpRail turns={conversationTurns} onJump={jumpToConversationTurn} anchorRef={threadRef} />
+        <ConversationJumpRail turns={conversationTurns} onJump={jumpToConversationTurn} anchorRef={threadRef} getMessageElementId={getMessageElementId} />
+        {showLatestButton ? (
+          <button type="button" onClick={() => {
+            followingLatestRef.current = true;
+            setShowLatestButton(false);
+            const history = chatHistoryRef.current;
+            if (history) history.scrollTop = history.scrollHeight;
+          }} className="workspace-elevated-panel absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium text-body shadow-md hover:bg-soft"><ArrowDown size={14} />回到最新</button>
+        ) : null}
       </div>
 
       {/* Floating Composer Area.
@@ -352,11 +362,12 @@ export function WorkspaceChatPanel({
           hugging it. Header and composer now bracket the thread with the same
           optical rhythm. */}
       <div
-        className={`shrink-0 p-3 @[440px]:p-4 md:@[440px]:px-6 md:@[440px]:pb-5 md:@[440px]:pt-3 bg-transparent transition-all ${lockedContentClass}`}
+        className={`workspace-chat-composer shrink-0 p-3 @[440px]:p-4 md:@[440px]:px-6 md:@[440px]:pb-5 md:@[440px]:pt-3 bg-transparent transition-all ${lockedContentClass}`}
       >
-        <div className="max-w-4xl mx-auto relative flex items-end rounded-3xl bg-surface/90 backdrop-blur-xl border border-line/80 shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.2)] focus-within:border-accent/50 focus-within:ring-4 focus-within:ring-accent/10 transition-all group overflow-hidden">
+        <div className="group relative mx-auto flex max-w-3xl items-end overflow-hidden rounded-xl border border-line-strong bg-surface transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/10">
           <textarea
             ref={composerRef}
+            aria-label="对话消息"
             placeholder={
               summaryLocked
                 ? "请先生成 AI 概括..."
@@ -369,12 +380,14 @@ export function WorkspaceChatPanel({
             /* `overflow-y-auto` draws a permanent scrollbar track in some
                browsers even at one line, so the box scrolls only once it is
                actually capped by `max-h-40`. */
-            className="block max-h-40 min-h-[44px] w-full resize-none overflow-y-hidden bg-transparent px-4 py-3 text-base leading-relaxed text-body outline-none placeholder:text-ghost @[440px]:px-5"
+            className="block max-h-40 min-h-[44px] min-w-0 w-full resize-none overflow-y-hidden bg-transparent px-4 py-3 text-base leading-relaxed text-body outline-none placeholder:text-ghost @[440px]:px-5"
           rows={1}
             value={currentDraft}
             onChange={(event) => updateDraft(event.target.value)}
+            onCompositionStart={() => { composingRef.current = true; }}
+            onCompositionEnd={() => { composingRef.current = false; }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
+              if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                 event.preventDefault();
                 handleSubmit();
               }
@@ -384,16 +397,16 @@ export function WorkspaceChatPanel({
           {/* In-flow rather than absolute: `items-end` keeps the button aligned
               to the last line as the box grows, and it can no longer overlap
               the text or collide with the composer edge. */}
-          <div className="p-2 pr-2.5">
+          <div className="shrink-0 p-2 pr-2.5">
             <button
               type="button"
               onClick={chatPending ? onCancelChat : handleSubmit}
               disabled={chatPending ? false : interactionDisabled || !currentDraft.trim()}
               aria-label={chatPending ? "中断对话" : "发送消息"}
               title={chatPending ? "中断对话" : "发送消息"}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-inverse text-on-accent shadow-sm transition-all hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-accent dark:hover:text-strong group-focus-within:bg-accent group-focus-within:text-on-accent"
+              className="workspace-chat-send inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-inverse px-3 text-sm font-medium text-on-inverse transition-colors hover:bg-accent hover:text-on-accent disabled:cursor-not-allowed disabled:opacity-40 group-focus-within:bg-accent group-focus-within:text-on-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2"
             >
-              {chatPending ? <Square size={15} fill="currentColor" /> : <ArrowUp size={18} strokeWidth={2.5} />}
+              {chatPending ? <Square size={12} fill="currentColor" aria-hidden="true" /> : <ArrowUp size={15} strokeWidth={2.2} aria-hidden="true" />}{chatPending ? "停止" : "发送"}
             </button>
           </div>
         </div>
@@ -423,21 +436,28 @@ function AssistantMessageFallback({ content }) {
 // and rendering the list inline recreated this element 60 times a second. As a
 // module-level function it stays reference-equal between renders, so the thread
 // is cheap to re-render while typing.
-function ConversationMessage({ message, renderMessageContent }) {
+const ConversationMessage = memo(function ConversationMessage({ message, elementId, renderMessageContent }) {
   const isAssistant = message.role === "assistant";
+  const isAnswer = isAssistant && message.kind == null;
   const canCopy = message.kind == null && typeof message.content === "string" && message.content.trim();
 
   return (
     <div
-      id={`chat-message-${message.id}`}
-      className={`flex items-start gap-3 max-w-2xl @[440px]:gap-4 ${isAssistant ? "" : "self-end justify-end"}`}
+      id={elementId}
+      data-chat-message-id={message.id}
+      className={`workspace-chat-message flex min-w-0 max-w-[min(42rem,100%)] items-start gap-3 @[440px]:gap-4 ${isAnswer ? "workspace-chat-message--answer" : isAssistant ? "" : "self-end justify-end"}`}
     >
-      {isAssistant ? (
-        <div className="w-8 h-8 rounded-2xl bg-accent flex items-center justify-center shrink-0 shadow-sm mt-1">
-          <Sparkles size={16} className="text-on-accent" />
+      {isAssistant && !isAnswer ? (
+        <div className="w-7 h-7 rounded-xl border border-accent/20 bg-accent/[0.08] flex items-center justify-center shrink-0 mt-1">
+          <Sparkles size={13.5} className="text-accent" />
         </div>
       ) : null}
-      <div className={`flex flex-col gap-2 ${isAssistant ? "" : "items-end"}`}>
+      <div className={`flex min-w-0 max-w-full flex-col gap-2 ${isAnswer ? "w-full" : isAssistant ? "" : "items-end"}`}>
+        {isAnswer ? <div className="workspace-chat-answer-header">
+              <span className="workspace-chat-answer-author"><Sparkles size={14} aria-hidden="true" /><span>{message.meta || "AI 助手"}</span></span>
+          {message.streamingStatus === "running" && canCopy ? <span role="status" className="workspace-chat-answer-progress"><LoaderCircle size={12} className="animate-spin" aria-hidden="true" />正在回答…</span> : null}
+          {canCopy ? <CopyToClipboardButton text={message.content} iconSize={12} className="workspace-chat-copy" /> : null}
+        </div> : null}
         <div
           className={
             message.kind === "thought-trace"
@@ -445,8 +465,8 @@ function ConversationMessage({ message, renderMessageContent }) {
               || message.kind === "seek-reference"
               ? "w-full"
               : isAssistant
-                ? "workspace-elevated-panel markdown-body p-4 rounded-2xl rounded-tl-sm border text-body leading-relaxed"
-                : "px-4 py-3 rounded-2xl rounded-tr-sm bg-accent border border-accent/80 text-on-accent shadow-sm @[440px]:px-5"
+                ? "markdown-body py-1 text-body leading-relaxed"
+                : "max-w-full whitespace-pre-wrap px-4 py-3 rounded-2xl rounded-br-md border border-line/75 bg-muted/85 text-strong [overflow-wrap:anywhere] @[440px]:px-5"
           }
         >
           {renderMessageContent(message, isAssistant)}
@@ -454,22 +474,22 @@ function ConversationMessage({ message, renderMessageContent }) {
         {/* 窄面板下这一行会被压到宽度不足，`复制` 按钮里的两个字被折成竖排
             （复 / 制 各占一行），而 meta 文本也折成两行。两者都禁止换行：
             文本允许截断，按钮整体不参与收缩。 */}
-        <div className={`flex items-center gap-2 text-xs text-faint ${isAssistant ? "ml-1" : ""}`}>
+        {!isAnswer ? <div className={`flex items-center gap-2 text-xs text-faint ${isAssistant ? "ml-1" : ""}`}>
           <span className="min-w-0 truncate">{message.meta}</span>
           {canCopy ? (
             <CopyToClipboardButton
               text={message.content}
               iconSize={12}
-              className="shrink-0 whitespace-nowrap gap-1 rounded-full bg-transparent px-2 py-0.5 font-medium text-faint hover:bg-soft hover:text-body dark:bg-transparent"
+              className="workspace-chat-copy shrink-0 whitespace-nowrap gap-1 rounded-full bg-transparent px-2 py-0.5 font-medium text-faint hover:bg-soft hover:text-body dark:bg-transparent"
             />
           ) : null}
-        </div>
+        </div> : null}
       </div>
     </div>
   );
-}
+});
 
-function ConversationJumpRail({ turns, onJump, anchorRef }) {
+function ConversationJumpRail({ turns, onJump, anchorRef, getMessageElementId }) {
   const [activeTurnId, setActiveTurnId] = useState(null);
   // Keep the rail just outside the centred thread column instead of pinned to
   // the panel edge. At wide widths the thread is centred, so a `left-2` rail
@@ -503,12 +523,12 @@ function ConversationJumpRail({ turns, onJump, anchorRef }) {
     return () => observer.disconnect();
   }, [anchorRef, turns.length]);
 
-  if (!turns.length) {
+  if (turns.length < 2) {
     return null;
   }
 
   function handleRailKeyDown(event, index) {
-    const navigationKeys = ["ArrowDown", "ArrowUp", "Home", "End"];
+    const navigationKeys = ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"];
     if (!navigationKeys.includes(event.key)) {
       return;
     }
@@ -520,7 +540,7 @@ function ConversationJumpRail({ turns, onJump, anchorRef }) {
       ? 0
       : event.key === "End"
         ? buttons.length - 1
-        : event.key === "ArrowDown"
+        : event.key === "ArrowDown" || event.key === "ArrowRight"
           ? Math.min(buttons.length - 1, index + 1)
           : Math.max(0, index - 1);
     buttons[nextIndex]?.focus();
@@ -530,9 +550,10 @@ function ConversationJumpRail({ turns, onJump, anchorRef }) {
     <nav
       aria-label="对话快速跳转（使用上下方向键切换）"
       onMouseLeave={() => setActiveTurnId(null)}
-      className="absolute top-1/2 z-20 -translate-y-1/2"
+      className="workspace-chat-jump-nav absolute top-1/2 z-20 -translate-y-1/2"
       style={{ left: `${railLeft}px` }}
     >
+      <span className="workspace-chat-jump-label">提问</span>
       <div
         data-conversation-jump-rail
         className="relative flex max-h-[min(64dvh,560px)] w-8 flex-col items-start overflow-y-auto overscroll-contain py-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -547,7 +568,7 @@ function ConversationJumpRail({ turns, onJump, anchorRef }) {
               type="button"
               data-conversation-jump-item
               aria-label={`跳转到第 ${index + 1} 条提问：${turn.prompt}`}
-              aria-controls={`chat-message-${turn.id}`}
+              aria-controls={getMessageElementId(turn.id)}
               title={turn.prompt}
               onMouseEnter={() => setActiveTurnId(turn.id)}
               onFocus={() => setActiveTurnId(turn.id)}
@@ -560,9 +581,10 @@ function ConversationJumpRail({ turns, onJump, anchorRef }) {
               }}
               className="group/rail flex h-11 w-8 shrink-0 items-center rounded-md outline-none transition-colors hover:bg-accent/5 focus-visible:bg-accent/10 focus-visible:ring-2 focus-visible:ring-accent/70 @[440px]:h-8"
             >
+              <span aria-hidden="true" className="workspace-chat-jump-number">{index + 1}</span>
               <span
                 aria-hidden="true"
-                className={`block h-1 rounded-full transition-[width,background-color] duration-200 ${
+                className={`workspace-chat-jump-mark block h-1 rounded-full transition-[width,background-color] duration-200 ${
                   selected
                     ? "bg-surface shadow-[0_0_0_1px_rgba(0,0,0,0.16)]"
                     : "bg-softer/80 group-hover/rail:bg-softer"
@@ -576,7 +598,7 @@ function ConversationJumpRail({ turns, onJump, anchorRef }) {
       {activeTurn ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute left-full top-1/2 ml-3 w-52 -translate-y-1/2 rounded-md border border-line/90 bg-surface/95 px-3 py-2 text-xs font-medium leading-5 text-body shadow-lg backdrop-blur"
+          className="workspace-chat-jump-preview pointer-events-none absolute left-full top-1/2 ml-3 w-52 -translate-y-1/2 rounded-md border border-line/90 bg-surface/95 px-3 py-2 text-xs font-medium leading-5 text-body shadow-lg backdrop-blur"
         >
           {truncateConversationPrompt(activeTurn.prompt)}
         </div>
@@ -599,15 +621,14 @@ function WorkspaceToolTraceMessage({ message }) {
   const isCancelled = message.toolTrace?.status === "cancelled";
 
   return (
-    <details className="group rounded-2xl border border-line/80 bg-surface/90 shadow-sm">
-      <summary className="list-none cursor-pointer px-4 py-3.5">
-        <div className="flex items-center gap-3 text-body">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-warning-subtle text-warning">
-            <Wrench size={16} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <strong className="text-base font-semibold">{message.content}</strong>
+    <WorkspaceDisclosure className={`${TRACE_DISCLOSURE_CLASS} border-line/80 bg-surface/90`} label={
+        <span className="flex items-center gap-3 text-body">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warning-subtle text-warning">
+            <Wrench size={15} aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <strong className="text-sm font-semibold">{message.content}</strong>
               {durationLabel ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-soft px-2 py-0.5 text-xs font-medium text-subtle">
                   <Clock3 size={12} />
@@ -628,8 +649,8 @@ function WorkspaceToolTraceMessage({ message }) {
                   已中断
                 </span>
               ) : null}
-            </div>
-            <p className="mt-1 text-xs text-subtle">
+            </span>
+            <span className="mt-1 block text-xs font-normal text-subtle">
               {isRunning
                 ? "正在处理后台任务..."
                 : isFailed
@@ -639,12 +660,10 @@ function WorkspaceToolTraceMessage({ message }) {
                   : isIdle
                     ? "当前步骤已完成，正在准备后续处理"
                     : "展开查看具体的执行步骤说明"}
-            </p>
-          </div>
-          <ChevronRight size={18} className="shrink-0 text-faint transition-transform group-open:rotate-90" />
-        </div>
-      </summary>
-
+            </span>
+          </span>
+        </span>
+      }>
       <div className="border-t border-line/80 px-4 py-3">
         <div className="flex flex-col gap-2.5">
           {steps.map((step, index) => (
@@ -678,7 +697,7 @@ function WorkspaceToolTraceMessage({ message }) {
           ))}
         </div>
       </div>
-    </details>
+    </WorkspaceDisclosure>
   );
 }
 
@@ -690,24 +709,21 @@ function WorkspaceSeekReferenceMessage({ message, onOpenSeekReference }) {
     : "已找到相关转写片段";
 
   return (
-    <details className="group rounded-2xl border border-info/20 bg-info-subtle shadow-sm dark:border-info/10 dark:bg-info-subtle">
-      <summary className="list-none cursor-pointer px-4 py-3.5">
-        <div className="flex items-center gap-3 text-body">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-surface/80 text-accent dark:bg-accent/10 dark:text-accent">
-            <FileText size={16} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <strong className="text-base font-semibold">{title}</strong>
-            </div>
-            <p className="mt-1 text-xs text-subtle">
+    <WorkspaceDisclosure className={`${TRACE_DISCLOSURE_CLASS} border-info/20 bg-info-subtle dark:border-info/10`} label={
+        <span className="flex items-center gap-3 text-body">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface/80 text-accent dark:bg-accent/10 dark:text-accent">
+            <FileText size={15} aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <strong className="text-sm font-semibold">{title}</strong>
+            </span>
+            <span className="mt-1 block text-xs font-normal text-subtle">
               展开查看命中的转写片段，再决定是否跳到视频。
-            </p>
-          </div>
-          <ChevronRight size={18} className="shrink-0 text-faint transition-transform group-open:rotate-90" />
-        </div>
-      </summary>
-
+            </span>
+          </span>
+        </span>
+      }>
       <div className="border-t border-info/20 px-4 py-4 dark:border-info/10">
         {reference.query ? (
           <p className="text-xs font-medium text-subtle">
@@ -734,7 +750,7 @@ function WorkspaceSeekReferenceMessage({ message, onOpenSeekReference }) {
           </button>
         </div>
       </div>
-    </details>
+    </WorkspaceDisclosure>
   );
 }
 
@@ -747,33 +763,35 @@ function WorkspaceThoughtTraceMessage({ message }) {
   const stages = Array.isArray(message.thoughtTrace?.stages) ? message.thoughtTrace.stages : [];
   const hasStages = stages.length > 0;
   const displaySummary = summary || (isRunning ? "正在思考中..." : "暂无思考过程摘要。");
+  const runningStages = stages.filter((stage) => stage.status === "running");
+  const runningStage = [...runningStages].reverse().find((stage) => stage.nodeId === "model_provider") ?? runningStages.at(-1);
+  const runningStageLabel = typeof runningStage?.label === "string" && runningStage.label.trim()
+    ? `正在执行：${runningStage.label.trim()}`
+    : "当前按图节点顺序执行中";
 
   if (hasStages) {
     return (
-      <details className="group rounded-2xl border border-line/80 bg-surface/90 shadow-sm">
-        <summary className="list-none cursor-pointer px-4 py-3.5">
-          <div className="flex items-center gap-3 text-body">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-accent/10 text-accent">
-              {isRunning ? <LoaderCircle size={16} className="animate-spin" /> : <BrainCircuit size={16} />}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <strong className="text-base font-semibold">{message.content}</strong>
+      <WorkspaceDisclosure className={`${TRACE_DISCLOSURE_CLASS} border-line/80 bg-surface/90`} label={
+          <span className="flex items-center gap-3 text-body">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+              {isRunning ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" /> : <BrainCircuit size={15} aria-hidden="true" />}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-2">
+                <strong className="text-sm font-semibold">{message.content}</strong>
                 {durationLabel ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-soft px-2 py-0.5 text-xs font-medium text-subtle">
                     <Clock3 size={12} />
                     用时 {durationLabel}
                   </span>
                 ) : null}
-              </div>
-              <p className="mt-1 text-xs text-subtle">
-                {isRunning ? "当前按图节点顺序执行中" : isFailed ? "本轮图节点执行失败" : isCancelled ? "本轮图节点执行已中断" : "本轮图节点执行已完成"}
-              </p>
-            </div>
-            <ChevronRight size={18} className="shrink-0 text-faint transition-transform group-open:rotate-90" />
-          </div>
-        </summary>
-
+              </span>
+              <span className="mt-1 block text-xs font-normal text-subtle">
+                {isRunning ? runningStageLabel : isFailed ? "本轮图节点执行失败" : isCancelled ? "本轮图节点执行已中断" : "本轮图节点执行已完成"}
+              </span>
+            </span>
+          </span>
+        }>
         <div className="border-t border-line/80 px-4 py-4">
           <div className="flex flex-col gap-3">
             <AnimatePresence initial={false}>
@@ -830,39 +848,36 @@ function WorkspaceThoughtTraceMessage({ message }) {
             </AnimatePresence>
           </div>
         </div>
-      </details>
+      </WorkspaceDisclosure>
     );
   }
 
   return (
-    <details className="group rounded-2xl border border-line/80 bg-surface/90 shadow-sm">
-      <summary className="list-none cursor-pointer px-4 py-3.5">
-        <div className="flex items-center gap-3 text-body">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-accent/10 text-accent">
-            {isRunning ? <LoaderCircle size={16} className="animate-spin" /> : <BrainCircuit size={16} />}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <strong className="text-base font-semibold">{message.content}</strong>
+    <WorkspaceDisclosure className={`${TRACE_DISCLOSURE_CLASS} border-line/80 bg-surface/90`} label={
+        <span className="flex items-center gap-3 text-body">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+            {isRunning ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" /> : <BrainCircuit size={15} aria-hidden="true" />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <strong className="text-sm font-semibold">{message.content}</strong>
               {durationLabel ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-soft px-2 py-0.5 text-xs font-medium text-subtle">
                   <Clock3 size={12} />
                   用时 {durationLabel}
                 </span>
               ) : null}
-            </div>
-            <p className="mt-1 text-xs text-subtle">
+            </span>
+            <span className="mt-1 block text-xs font-normal text-subtle">
               {isRunning ? "正在分析当前问题，思考过程将实时展开" : isFailed ? "思考过程执行失败，展开查看错误摘要" : isCancelled ? "思考过程已中断" : "展开查看对问题的思考过程摘要"}
-            </p>
-          </div>
-          <ChevronRight size={18} className="shrink-0 text-faint transition-transform group-open:rotate-90" />
-        </div>
-      </summary>
-
+            </span>
+          </span>
+        </span>
+      }>
       <div className="border-t border-line/80 px-4 py-3 text-sm leading-6 text-subtle">
         {displaySummary}
       </div>
-    </details>
+    </WorkspaceDisclosure>
   );
 }
 

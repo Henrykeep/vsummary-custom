@@ -112,6 +112,8 @@ class LiteLLMNativeWebSearchGateway:
                 api_key=self._api_key,
                 temperature=0,
                 timeout=timeout_seconds,
+                max_retries=0,
+                num_retries=0,
                 web_search_options={
                     "search_context_size": self._search_context_size,
                 },

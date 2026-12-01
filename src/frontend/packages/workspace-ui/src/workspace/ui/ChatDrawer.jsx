@@ -7,20 +7,24 @@ import { WorkspaceChatPanel } from "./WorkspaceChatPanel";
 
 export function ChatDrawer({ isOpen, onClose, width, onWidthChange, fullWidth = false, restoreFocusRef = null, ...chatPanelProps }) {
   const drawerRef = useRef(null);
-  useFocusTrap(drawerRef, isOpen, { focusFirstField: false, returnFocusRef: restoreFocusRef });
+  const contextTitle = chatPanelProps.selectedContextType === "series" ? chatPanelProps.activeSeries?.title
+    : chatPanelProps.selectedVideo?.title ?? chatPanelProps.activeSeries?.title ?? chatPanelProps.workspaceTitle;
+  const { isTopmost, layer } = useFocusTrap(drawerRef, isOpen, { focusFirstField: false, returnFocusRef: restoreFocusRef });
 
   useEffect(() => {
     if (!isOpen) {
       return undefined;
     }
     function handleKey(event) {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented && isTopmost()) {
+        event.preventDefault();
+        event.stopPropagation();
         onClose();
       }
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isTopmost]);
 
   function beginResize(startEvent) {
     startEvent.preventDefault();
@@ -61,6 +65,7 @@ export function ChatDrawer({ isOpen, onClose, width, onWidthChange, fullWidth = 
         <>
           <motion.div
             className="fixed inset-0 z-30 bg-black/20"
+            style={{ zIndex: layer - 10 }}
             onClick={onClose}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -71,8 +76,8 @@ export function ChatDrawer({ isOpen, onClose, width, onWidthChange, fullWidth = 
           <motion.aside
             ref={drawerRef}
             id="workspace-chat-drawer"
-            className={`workspace-panel fixed z-40 flex flex-col overflow-hidden shadow-[0_18px_60px_rgba(0,0,0,0.18)] ${fullWidth ? "inset-0" : "bottom-0 right-0 top-0 rounded-l-[28px] border-l border-line/70"}`}
-            style={{ width: fullWidth ? "100%" : `min(${width}px, calc(100vw - 32px))` }}
+            className={`workspace-chat-drawer workspace-panel fixed z-40 flex flex-col overflow-hidden shadow-[0_18px_60px_rgba(0,0,0,0.18)] ${fullWidth ? "inset-0" : "bottom-0 right-0 top-0 rounded-l-2xl border-l border-line"}`}
+            style={{ width: fullWidth ? "100%" : `min(${width}px, calc(100vw - 32px))`, zIndex: layer }}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
@@ -100,13 +105,13 @@ export function ChatDrawer({ isOpen, onClose, width, onWidthChange, fullWidth = 
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px] font-semibold tracking-[-0.01em] text-strong">分析助手</p>
-                <p className="truncate text-[11px] text-faint">基于当前工作区上下文</p>
+                <p className="truncate text-xs text-subtle" title={contextTitle || undefined}>{contextTitle || "基于当前工作区上下文"}</p>
               </div>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="关闭对话"
-                className="workspace-drawer-close inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-soft text-subtle transition-colors hover:bg-softer hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                className="workspace-drawer-close inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-soft text-subtle transition-colors hover:bg-softer hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
               >
                 <X size={16} />
               </button>

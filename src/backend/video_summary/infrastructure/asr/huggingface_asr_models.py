@@ -5,12 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
+from typing import Callable
 
+from backend.shared.cache_safety import require_unredirected
 from backend.video_summary.infrastructure.asr.huggingface_model_downloader import (
     HuggingFaceDownloadSpec,
     HuggingFaceModelDownloader,
 )
 from backend.video_summary.infrastructure.config.settings import apply_runtime_env_overrides
+from backend.video_summary.infrastructure.asr.model_validation import (
+    MODEL_MANIFEST, ModelValidation, ModelValidationCache, model_file, read_manifest, verify_manifest,
+)
 
 
 @dataclass(frozen=True)
@@ -23,6 +28,7 @@ class AsrModelSpec:
     required_files: tuple[str, ...]
     allow_patterns: tuple[str, ...]
     recommended: bool = False
+    required_file_patterns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -34,6 +40,7 @@ class AsrModelInfo:
     downloaded: bool
     current: bool
     recommended: bool
+    validation_detail: str = ""
 
 
 class HuggingFaceAsrModelManager:
@@ -45,31 +52,81 @@ class HuggingFaceAsrModelManager:
         *,
         specs: tuple[AsrModelSpec, ...],
         downloader: HuggingFaceModelDownloader | None = None,
+        offline_validator: Callable[[Path], None] | None = None,
+        validation_clock: Callable[[], float] | None = None,
     ) -> None:
         self._models_dir = models_dir
         self._specs = {spec.id: spec for spec in specs}
         self._root_dir = models_dir.parents[2]
         self._downloader = downloader or HuggingFaceModelDownloader()
+        self._offline_validator = offline_validator or (lambda path: None)
+        self._validation = ModelValidationCache(**({"clock": validation_clock} if validation_clock is not None else {}))
 
     def list_models(self, current_model: str) -> list[AsrModelInfo]:
-        return [
-            AsrModelInfo(
+        models = []
+        for spec in self._specs.values():
+            status = self.model_status(spec.id)
+            models.append(AsrModelInfo(
                 id=spec.id,
                 label=spec.label,
-                downloaded=self.is_downloaded(spec.id),
+                downloaded=status.ready,
                 current=spec.id == current_model,
                 recommended=spec.recommended,
-            )
-            for spec in self._specs.values()
-        ]
+                validation_detail=status.detail,
+            ))
+        return models
 
     def is_supported(self, model_id: str) -> bool:
         return model_id in self._specs
 
-    def is_downloaded(self, model_id: str) -> bool:
+    def is_downloaded(self, model_id: str, *, force_validate: bool = False) -> bool:
+        return self.model_status(model_id, force_validate=force_validate).ready
+
+    def model_status(self, model_id: str, *, force_validate: bool = False) -> ModelValidation:
         spec = self._get_spec(model_id)
         model_dir = self.resolve_model_dir(model_id)
-        return all((model_dir / required_file).is_file() for required_file in spec.required_files)
+
+        def files():
+            selected = self._model_files(spec, model_dir)
+            manifest = read_manifest(model_dir)
+            if manifest is not None:
+                selected.extend(model_file(model_dir, item["path"]) for item in manifest["files"])
+                selected.append(model_file(model_dir, MODEL_MANIFEST))
+            return list(dict.fromkeys(selected))
+
+        def validate():
+            selected = self._model_files(spec, model_dir)
+            self._validate_local_model(spec, model_dir)
+            manifest = read_manifest(model_dir)
+            if manifest is not None:
+                if manifest["repo_id"] != self.download_spec(model_id).repo_id:
+                    raise ValueError("校验清单与当前ASR模型仓库不匹配")
+                verify_manifest(model_dir, manifest, expected_files=selected)
+                return ModelValidation(True, True, "全部文件已与下载时的仓库校验值核对，并通过离线格式检查；实际推理在使用时初始化。")
+            return ModelValidation(True, False, "旧版模型已通过本地文件与格式检查，可离线使用；无仓库校验清单，尚未核验远端哈希，不代表完整推理已验证。")
+
+        return self._validation.check(model_id, files=files, validate=validate, force=force_validate)
+
+    def _validate_local_model(self, spec: AsrModelSpec, root: Path) -> None:
+        self._offline_validator(root)
+
+    def _model_files(self, spec: AsrModelSpec, root: Path) -> list[Path]:
+        require_unredirected(root)
+        if not root.is_absolute() or (os.name == "nt" and root.drive.casefold() == "c:"):
+            raise ValueError("ASR模型必须位于D盘或其它非系统盘的绝对目录")
+        paths = [model_file(root, filename) for filename in spec.required_files]
+        for pattern in spec.required_file_patterns:
+            matches = list(root.glob(pattern))
+            if not matches:
+                raise ValueError(f"缺少模型依赖：{pattern}")
+            paths.extend(require_unredirected(path) for path in matches)
+        for pattern in spec.allow_patterns:
+            paths.extend(require_unredirected(path) for path in root.glob(pattern))
+        paths = list(dict.fromkeys(paths))
+        for path in paths:
+            if not path.is_file() or path.stat().st_size == 0:
+                raise ValueError(f"模型文件缺失或为空：{path.name}")
+        return paths
 
     def resolve_model_dir(self, model_id: str) -> Path:
         self._get_spec(model_id)
@@ -85,11 +142,13 @@ class HuggingFaceAsrModelManager:
             raise RuntimeError(f"ASR 模型 '{model_id}' 未提供 Hugging Face 仓库。")
         reporter = progress_reporter or _NullProgressReporter()
         target_dir = self.resolve_model_dir(model_id)
-        if self.is_downloaded(model_id):
-            reporter.update("download", 100.0, "模型已存在于项目目录")
-            reporter.completed("模型已准备就绪")
+        status = self.model_status(model_id, force_validate=True)
+        if status.ready and status.verified:
+            reporter.update("download", 100.0, status.detail)
+            reporter.completed("模型已校验并准备就绪")
             return target_dir
 
+        self._validation.invalidate(model_id)
         apply_runtime_env_overrides(self._root_dir)
         self._downloader.download(
             HuggingFaceDownloadSpec(
@@ -98,11 +157,16 @@ class HuggingFaceAsrModelManager:
                 endpoint=os.environ.get("HF_ENDPOINT", "").strip() or None,
                 allow_patterns=spec.allow_patterns,
                 required_files=spec.required_files,
-                required_file_patterns=(),
+                required_file_patterns=spec.required_file_patterns,
+                offline_validator=lambda root: self._validate_local_model(spec, root),
             ),
             reporter,
         )
-        reporter.completed("模型下载完成")
+        self._validation.invalidate(model_id)
+        status = self.model_status(model_id, force_validate=True)
+        if not status.ready or not status.verified:
+            raise RuntimeError(f"ASR模型下载后校验失败：{status.detail}")
+        reporter.completed("模型下载完成且校验通过")
         return target_dir
 
     def _get_spec(self, model_id: str) -> AsrModelSpec:

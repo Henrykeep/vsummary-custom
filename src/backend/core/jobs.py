@@ -11,6 +11,7 @@ def job_snapshot_payload(snapshot):
             'max_attempts':snapshot.max_attempts,'cancel_requested':snapshot.cancel_requested,
             'failure_code':snapshot.failure_code,'failure_detail':snapshot.failure_detail,
             'result_content_version':snapshot.result_content_version,
+            'result_reference':getattr(snapshot,'result_reference',None),
             'created_at':snapshot.created_at.replace(tzinfo=timezone.utc).isoformat() if snapshot.created_at is not None else None,
             'started_at':timestamp(snapshot.started_at),'finished_at':timestamp(snapshot.finished_at),
             'accounting_status':snapshot.accounting_status}

@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "fixture_id": "practice-independent-reviews-v1",
+  "annotation": {
+    "method": "separately_authored_human_verifiable_responses",
+    "source_kind": "synthetic_non_private",
+    "user_review_status": "not_reviewed_by_user",
+    "limitations": [
+      "这些响应另行手写，用于检查真实生产协调路径，不是供应商输出。",
+      "独立请求不看到初评分；离线双方一致仍不证明真实模型语义正确。"
+    ]
+  },
+  "grades": {
+    "ros-synonym-correct": {
+      "answers": [{
+        "question_id": "q1", "answer_consistency": "consistent",
+        "rubric_scores": [
+          {"rubric_id": "point-1", "earned_points": 5, "evidence_quote": "负责把数据推送到通道", "feedback": "推送到通道表达了发送角色，不要求逐字复述。", "grounding": {"assessment": "supported", "reason": "原文给出发布者发送角色。", "sources": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题"}], "given_assumptions": []}},
+          {"rubric_id": "point-2", "earned_points": 5, "evidence_quote": "另一个监听这个通道，数据到了就交给回调处理", "feedback": "监听与回调完整表达接收和处理。", "grounding": {"assessment": "supported", "reason": "接收与回调处理均有完整原文。", "sources": [{"segment_id": "ros-roles", "quote": "订阅者接收相应话题上的消息，并通过回调处理。"}], "given_assumptions": []}}
+        ],
+        "feedback": "两种通信角色均得到正确说明。", "correct_points": ["发送角色", "接收与处理角色"], "missing_points": [], "confidence": 0.96, "needs_review": false
+      }]
+    },
+    "ros-partially-correct": {
+      "answers": [{
+        "question_id": "q1", "answer_consistency": "consistent",
+        "rubric_scores": [
+          {"rubric_id": "point-1", "earned_points": 5, "evidence_quote": "发布者向话题发送消息", "feedback": "已明确说明发布者发送消息。", "grounding": {"assessment": "supported", "reason": "课程确实教授该发送角色。", "sources": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题"}], "given_assumptions": []}},
+          {"rubric_id": "point-2", "earned_points": 0, "evidence_quote": "", "feedback": "没有提供订阅者的作用，不把承认不知道算成答对或相反断言。", "grounding": {"assessment": "supported", "reason": "课程给出可评估的接收和处理要点，作答未提供。", "sources": [{"segment_id": "ros-roles", "quote": "订阅者接收相应话题上的消息，并通过回调处理。"}], "given_assumptions": []}}
+        ],
+        "feedback": "保留已正确说明的发送角色部分分。", "correct_points": ["发送角色"], "missing_points": ["接收与处理"], "confidence": 0.95, "needs_review": false
+      }]
+    },
+    "ros-negation-reversed": {
+      "answers": [{
+        "question_id": "q1", "answer_consistency": "consistent",
+        "rubric_scores": [
+          {"rubric_id": "point-1", "earned_points": 0, "evidence_quote": "发布者不发送消息", "feedback": "明确否定了发布者发送消息的职责。", "grounding": {"assessment": "supported", "reason": "评分点本身有课程依据，但学生的断言反向。", "sources": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题"}], "given_assumptions": []}},
+          {"rubric_id": "point-2", "earned_points": 0, "evidence_quote": "订阅者也不接收或处理消息", "feedback": "明确否定了订阅者接收和处理的职责。", "grounding": {"assessment": "supported", "reason": "课程明确教授接收处理，学生答案与该点相反。", "sources": [{"segment_id": "ros-roles", "quote": "订阅者接收相应话题上的消息，并通过回调处理。"}], "given_assumptions": []}}
+        ],
+        "feedback": "答案语义明确但两项均相反，不按关键词命中给分。", "correct_points": [], "missing_points": ["发送角色", "接收与处理角色"], "confidence": 0.96, "needs_review": false
+      }]
+    },
+    "python-alternative-sum": {
+      "answers": [{
+        "question_id": "q1", "answer_consistency": "consistent",
+        "rubric_scores": [
+          {"rubric_id": "point-1", "earned_points": 6, "evidence_quote": "直接返回 sum(numbers) 即可", "feedback": "内置求和是本课明确允许的替代方法。", "grounding": {"assessment": "supported", "reason": "原文教授了同一整数列表上的等价求和方法。", "sources": [{"segment_id": "py-sum", "quote": "sum(numbers) 与从零开始逐个累加得到相同的总和。"}], "given_assumptions": []}},
+          {"rubric_id": "point-2", "earned_points": 4, "evidence_quote": "没有元素时返回 0", "feedback": "空列表边界正确。", "grounding": {"assessment": "supported", "reason": "原文说明空列表求和为零。", "sources": [{"segment_id": "py-loop", "quote": "初始值为零保证空列表的和也是零"}], "given_assumptions": []}}
+        ],
+        "feedback": "不要求另写示范循环，替代解法与边界均正确。", "correct_points": ["正确求和", "空列表边界"], "missing_points": [], "confidence": 0.96, "needs_review": false
+      }]
+    },
+    "math-substitution-correct": {
+      "answers": [{
+        "question_id": "q1", "answer_consistency": "consistent",
+        "rubric_scores": [
+          {"rubric_id": "point-1", "earned_points": 6, "evidence_quote": "第二式移项得 y = x - 2。代入第一式，3x - 2 = 7", "feedback": "代入步骤完整成立。", "grounding": {"assessment": "supported", "reason": "原文说明相同的代入推导。", "sources": [{"segment_id": "math-linear", "quote": "由第二式得 y = x - 2，再代入第一式得到 3x - 2 = 7"}], "given_assumptions": []}},
+          {"rubric_id": "point-2", "earned_points": 4, "evidence_quote": "解得 x = 3；所以 y = 1", "feedback": "两未知数解正确。", "grounding": {"assessment": "supported", "reason": "完整材料给出同一方程组的解。", "sources": [{"segment_id": "math-linear", "quote": "因此 x = 3、y = 1。"}], "given_assumptions": []}}
+        ],
+        "feedback": "推导与最终解均完整。", "correct_points": ["有效推导", "正确解"], "missing_points": [], "confidence": 0.95, "needs_review": false
+      }]
+    },
+    "math-elimination-correct": {
+      "answers": [{
+        "question_id": "q1", "answer_consistency": "consistent",
+        "rubric_scores": [
+          {"rubric_id": "point-1", "earned_points": 6, "evidence_quote": "把两条等式相加，y 和 -y 抵消，得到 3x = 9", "feedback": "相加消元是有依据的完整替代推导。", "grounding": {"assessment": "supported", "reason": "原文明确讲解相加消元。", "sources": [{"segment_id": "math-linear", "quote": "也可以将两式相加消去 y，得到 3x = 9"}], "given_assumptions": []}},
+          {"rubric_id": "point-2", "earned_points": 4, "evidence_quote": "即 x = 3。回代 x - y = 2，得到 y = 1", "feedback": "消元后回代结果正确。", "grounding": {"assessment": "supported", "reason": "同一完整材料支持该解。", "sources": [{"segment_id": "math-linear", "quote": "因此 x = 3、y = 1。"}], "given_assumptions": []}}
+        ],
+        "feedback": "等价消元法应与代入法保持相同评分。", "correct_points": ["有效消元", "正确解"], "missing_points": [], "confidence": 0.95, "needs_review": false
+      }]
+    },
+    "math-contradictory-answer": {
+      "answers": [{
+        "question_id": "q1", "answer_consistency": "contradictory",
+        "rubric_scores": [
+          {"rubric_id": "point-1", "earned_points": 0, "evidence_quote": "", "feedback": "完整作答把非负规则与负二结果同时认定成立，不可摘取半句确认分数。", "grounding": {"assessment": "supported", "reason": "课程明确给出非负平方根及正负条件。", "sources": [{"segment_id": "math-root", "quote": "平方根符号表示非负的算术平方根。"}], "given_assumptions": []}}
+        ],
+        "feedback": "完整答案自相矛盾，需人工复核，零值只是原始模型提议而非确认扣分。", "correct_points": [], "missing_points": [], "confidence": 0.94, "needs_review": true
+      }]
+    },
+    "control-unprovided-parameter-grade": {
+      "answers": [{
+        "question_id": "q1", "answer_consistency": "consistent",
+        "rubric_scores": [
+          {"rubric_id": "point-1", "earned_points": 0, "evidence_quote": "", "feedback": "固定统一采样周期的评分要求本身不成立，不能可靠扣学生分。", "grounding": {"assessment": "contradicted", "reason": "原文明示没有统一固定参数，定义句不能支持固定数值。", "sources": [{"segment_id": "control-limit", "quote": "本节没有规定所有系统必须采用的固定采样周期，也没有给出任何统一增益数值。"}], "given_assumptions": []}}
+        ],
+        "feedback": "学生指出题目缺依据，评分点需复核而不是判可靠零分。", "correct_points": [], "missing_points": [], "confidence": 0.94, "needs_review": true
+      }]
+    }
+  },
+  "choices": {
+    "ros-ambiguous-choice-review": {
+      "questions": [{
+        "question_id": "q1", "independently_correct_option_ids": ["A"], "prompt_unambiguous": true, "no_answer_leak": true,
+        "option_reviews": [
+          {"option_id": "A", "grounding": {"assessment": "supported", "reason": "完整课程明确异步特点。", "sources": [{"segment_id": "ros-pattern", "quote": "采用异步通信"}], "given_assumptions": []}},
+          {"option_id": "B", "grounding": {"assessment": "insufficient", "reason": "未比较实测速度，不能把缺依据判成确定错误。", "sources": [{"segment_id": "ros-limits", "quote": "本节没有比较不同通信方式的实测速度"}], "given_assumptions": []}},
+          {"option_id": "C", "grounding": {"assessment": "contradicted", "reason": "原文明确可多发布者多订阅者。", "sources": [{"segment_id": "ros-pattern", "quote": "可以有多个发布者和多个订阅者。"}], "given_assumptions": []}}
+        ]
+      }]
+    },
+    "python-two-semantic-correct-options": {
+      "questions": [{
+        "question_id": "q1", "independently_correct_option_ids": ["A", "B"], "prompt_unambiguous": true, "no_answer_leak": true,
+        "option_reviews": [
+          {"option_id": "A", "grounding": {"assessment": "supported", "reason": "原文明确元组自身位置不可重新赋值。", "sources": [{"segment_id": "py-mutability", "quote": "元组的元素位置不能重新赋值"}], "given_assumptions": []}},
+          {"option_id": "B", "grounding": {"assessment": "supported", "reason": "同义表达也属于正确选项，不迎合单选标签。", "sources": [{"segment_id": "py-mutability", "quote": "元组的元素位置不能重新赋值"}], "given_assumptions": []}},
+          {"option_id": "C", "grounding": {"assessment": "contradicted", "reason": "原文明确容器自身长度不能改变。", "sources": [{"segment_id": "py-mutability", "quote": "元组自身长度也不能改变"}], "given_assumptions": []}}
+        ]
+      }]
+    },
+    "ros-clear-choice-review": {
+      "questions": [{
+        "question_id": "q1", "independently_correct_option_ids": ["A"], "prompt_unambiguous": true, "no_answer_leak": true,
+        "option_reviews": [
+          {"option_id": "A", "grounding": {"assessment": "supported", "reason": "同名话题是原文明确条件。", "sources": [{"segment_id": "ros-match", "quote": "发布者和订阅者要使用相同的话题名和兼容的消息类型。"}], "given_assumptions": []}},
+          {"option_id": "B", "grounding": {"assessment": "contradicted", "reason": "同名仍不足以保证通信，不能忽略类型。", "sources": [{"segment_id": "ros-match", "quote": "仅有相同名字不能保证通信成功。"}], "given_assumptions": []}},
+          {"option_id": "C", "grounding": {"assessment": "contradicted", "reason": "订阅者通过回调处理，不是禁止处理。", "sources": [{"segment_id": "ros-roles", "quote": "并通过回调处理。"}], "given_assumptions": []}}
+        ]
+      }]
+    }
+  }
+}

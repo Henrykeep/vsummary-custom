@@ -1,0 +1,50 @@
+.workspace-reading-tutorial {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1rem;
+  padding: 1.15rem;
+  border: 1px solid rgb(var(--line));
+  border-radius: 1rem;
+  background: rgb(var(--surface));
+  color: rgb(var(--body));
+}
+.workspace-reading-tutorial-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+.workspace-reading-tutorial-header > div { min-width: 0; }
+.workspace-reading-tutorial-badge { margin-bottom: .65rem; font-size: .7rem; line-height: 1.5; color: rgb(var(--subtle)); }
+.workspace-reading-tutorial-header h4 { display: flex; align-items: center; gap: .5rem; font-family: var(--font-editorial); font-size: 1.15rem; font-weight: 600; line-height: 1.5; color: rgb(var(--strong)); }
+.workspace-reading-tutorial-header h4 > svg { flex-shrink: 0; color: rgb(var(--workspace-accent-color)); }
+.workspace-reading-tutorial-close { flex-shrink: 0; padding: .4rem; border-radius: .5rem; color: rgb(var(--subtle)); }
+.workspace-reading-tutorial-kinds { display: flex; flex-wrap: wrap; gap: .35rem; padding: .25rem; border: 1px solid rgb(var(--line)); border-radius: .65rem; background: rgb(var(--sunken) / .5); }
+.workspace-reading-tutorial-kinds button { flex: 1; min-width: 7rem; min-height: 2.15rem; padding: .35rem .6rem; border: 1px solid transparent; border-radius: .45rem; font-size: .78rem; line-height: 1.5; color: rgb(var(--subtle)); }
+.workspace-reading-tutorial-kinds button[aria-pressed="true"] { border-color: rgb(var(--line)); background: rgb(var(--surface)); color: rgb(var(--strong)); }
+.workspace-reading-tutorial-step { display: flex; align-items: center; gap: .45rem; font-size: .83rem; font-weight: 500; line-height: 1.5; color: rgb(var(--strong)); }
+.workspace-reading-tutorial-step > svg { color: rgb(var(--workspace-accent-color)); }
+.workspace-reading-tutorial-hint { font-size: .8rem; line-height: 1.7; color: rgb(var(--subtle)); }
+.workspace-reading-tutorial-paper, .workspace-reading-tutorial-card { min-width: 0; padding: 1rem; border: 1px solid rgb(var(--line)); border-radius: .8rem; background: rgb(var(--sunken) / .5); }
+.workspace-reading-tutorial-source-label { font-size: .7rem; line-height: 1.5; color: rgb(var(--faint)); }
+.workspace-reading-tutorial-text { margin-top: .6rem; font-size: .95rem; line-height: 1.9; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+.workspace-reading-tutorial-text::selection, .workspace-reading-tutorial-text > mark::selection { background: rgb(var(--workspace-accent-color) / .22); }
+.workspace-reading-tutorial-text > mark { border-radius: .2rem; padding: .05rem 0; background: rgb(var(--workspace-accent-color) / .16); color: inherit; }
+.workspace-reading-tutorial-card { display: flex; flex-direction: column; gap: .85rem; }
+.workspace-reading-tutorial-card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.workspace-reading-tutorial-card-heading > strong { display: inline-flex; align-items: center; gap: .4rem; font-size: .88rem; font-weight: 500; color: rgb(var(--strong)); }
+.workspace-reading-tutorial-card-heading > span { flex-shrink: 0; font-size: .68rem; color: rgb(var(--faint)); }
+.workspace-reading-tutorial-card > blockquote { border-left: 2px solid rgb(var(--workspace-accent-color) / .35); padding-left: .75rem; font-size: .88rem; line-height: 1.8; overflow-wrap: anywhere; white-space: pre-wrap; }
+.workspace-reading-tutorial-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.workspace-reading-tutorial-primary, .workspace-reading-tutorial-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.75rem; padding: .65rem 1rem; border: 1px solid transparent; border-radius: .7rem; font-size: .82rem; line-height: 1.5; }
+.workspace-reading-tutorial .workspace-reading-tutorial-primary { background: rgb(var(--strong)); border-color: rgb(var(--strong)); color: rgb(var(--surface)); }
+.workspace-reading-tutorial .workspace-reading-tutorial-secondary { color: rgb(var(--subtle)); }
+.workspace-reading-tutorial-card > .workspace-reading-tutorial-primary { align-self: flex-start; }
+.workspace-reading-tutorial-skip { display: inline-flex; align-items: center; gap: .35rem; align-self: flex-start; padding: .3rem 0; font-size: .76rem; line-height: 1.6; color: rgb(var(--subtle)); }
+.workspace-reading-tutorial-close:hover, .workspace-reading-tutorial-secondary:hover { background: rgb(var(--sunken)); color: rgb(var(--strong)); }
+.workspace-reading-tutorial-skip:hover { color: rgb(var(--strong)); }
+.workspace-reading-tutorial button:focus-visible { outline: 2px solid rgb(var(--workspace-accent-color)); outline-offset: 3px; }
+.workspace-reading-tutorial button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 480px) {
+  .workspace-reading-tutorial { padding: .9rem; gap: .85rem; }
+  .workspace-reading-tutorial-header h4 { font-size: 1.05rem; }
+  .workspace-reading-tutorial-paper, .workspace-reading-tutorial-card { padding: .85rem; }
+  .workspace-reading-tutorial-actions { align-items: stretch; }
+  .workspace-reading-tutorial-primary, .workspace-reading-tutorial-card > .workspace-reading-tutorial-primary { width: 100%; }
+}

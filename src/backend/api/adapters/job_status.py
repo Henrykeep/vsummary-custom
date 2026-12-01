@@ -36,12 +36,15 @@ _STAGE_BANDS: dict[str, tuple[float, float]] = {
     "transcribe": (32.0, 55.0),
     "enhance_transcript": (55.0, 60.0),
     "organize": (55.0, 60.0),
+    "parallel_generation": (60.0, 60.0),
     "summarize": (60.0, 70.0),
     "extract_screenshots": (70.0, 76.0),
     "chapter_images": (70.0, 76.0),
     "sample_frames": (55.0, 62.0),
     "generate_ai_summary": (62.0, 82.0),
     "understand_frames": (62.0, 82.0),
+    "reviewing_ai_summary": (82.0, 84.0),
+    "rechecking_ai_summary": (82.0, 84.0),
     "note_images": (82.0, 84.0),
     "finalize_ai_summary": (84.0, 90.0),
     "ai_summary_completed": (90.0, 90.0),
@@ -63,6 +66,44 @@ _STAGE_BANDS: dict[str, tuple[float, float]] = {
 }
 
 
+_PARALLEL_BRANCH_BANDS = {
+    "summarize": ("main", 0.0, 50.0),
+    "extract_screenshots": ("main", 50.0, 80.0),
+    "chapter_images": ("main", 50.0, 80.0),
+    "enrich_visual_summary": ("main", 80.0, 100.0),
+    "finalize_ai_summary": ("main", 100.0, 100.0),
+    "sample_frames": ("ai", 0.0, 20.0),
+    "generate_ai_summary": ("ai", 20.0, 85.0),
+    "understand_frames": ("ai", 20.0, 85.0),
+    "reviewing_ai_summary": ("ai", 85.0, 85.0),
+    "rechecking_ai_summary": ("ai", 85.0, 85.0),
+    "note_images": ("ai", 85.0, 100.0),
+    "ai_summary_completed": ("ai", 100.0, 100.0),
+}
+_UNQUANTIFIED_STAGES = {
+    "enhance_transcript", "organize", "summarize", "generate_ai_summary",
+    "understand_frames", "enrich_visual_summary", "finalize_ai_summary", "generate",
+    "reviewing_ai_summary", "rechecking_ai_summary",
+    "llm_queue_wait", "llm_queue_ready", "llm_queue_cancelled",
+    "llm_queue_interrupted", "llm_request_interrupted", "llm_queue_requeued",
+    "llm_retry_wait", "llm_retry_ready",
+}
+
+
+def stage_progress_value(
+    stage: str | None,
+    stage_progress: float | None,
+    detail: str | None = None,
+) -> float | None:
+    """Keep unknown LLM progress unknown; only measured counts imply a percent."""
+
+    local = _coerce_percent(stage_progress)
+    if local is not None or (stage or "").strip().lower() in _UNQUANTIFIED_STAGES:
+        return local
+    ratio = _detail_completion(detail)
+    return None if ratio is None else ratio * 100.0
+
+
 def normalize_stage_progress(
     stage: str | None,
     stage_progress: float | None,
@@ -70,10 +111,7 @@ def normalize_stage_progress(
 ) -> float:
     """Map a child's stage-local reading into a 0..100 whole-job percentage."""
 
-    local = _coerce_percent(stage_progress)
-    if local is None:
-        ratio = _detail_completion(detail)
-        local = 0.0 if ratio is None else ratio * 100.0
+    local = stage_progress_value(stage, stage_progress, detail) or 0.0
     band = _STAGE_BANDS.get((stage or "").strip().lower())
     if band is None:
         # Unknown stages are treated conservatively: a raw 100% must not make
@@ -110,6 +148,45 @@ def normalize_job_progress(
     return normalize_stage_progress(stage, stage_progress, detail)
 
 
+class JobProgressAccumulator:
+    """Replay measured stages with separate parallel lanes and a monotonic peak.
+
+    Parallel generation occupies 60..90 percent of the job. Each required lane
+    contributes half of that interval, so one completed lane cannot impersonate
+    completion of both. A new attempt resets lane state but not the displayed
+    peak; percentages are weighted milestones, not a prediction of time left.
+    """
+
+    def __init__(self, operation: str | None = None) -> None:
+        self._operation = operation
+        self._parallel = False
+        self._branches = {"main": 0.0, "ai": 0.0}
+        self._peak = 0.0
+
+    def advance(
+        self,
+        stage: str | None,
+        stage_progress: float | None,
+        detail: str | None = None,
+        *,
+        terminal: bool = False,
+    ) -> float:
+        stage = (stage or "").strip().lower()
+        if stage in {"claimed", "retrying", "lease_recovered", "parallel_generation"}:
+            self._parallel = stage == "parallel_generation"
+            self._branches = {"main": 0.0, "ai": 0.0}
+        band = _PARALLEL_BRANCH_BANDS.get(stage) if self._parallel else None
+        if band is not None and self._operation not in _MODEL_PREP_OPERATIONS:
+            branch, start, end = band
+            local = stage_progress_value(stage, stage_progress, detail) or 0.0
+            self._branches[branch] = max(self._branches[branch], start + (end - start) * local / 100.0)
+            progress = 60.0 + sum(self._branches.values()) * 0.15
+        else:
+            progress = normalize_job_progress(self._operation, stage, stage_progress, detail, terminal=terminal)
+        self._peak = max(self._peak, min(progress, 99.0))
+        return 100.0 if terminal else self._peak
+
+
 def _coerce_percent(value: float | None) -> float | None:
     if value is None:
         return None
@@ -139,8 +216,12 @@ def _detail_completion(detail: str | None) -> float | None:
     return None
 
 
-def _event_progress(event) -> float:
-    return normalize_stage_progress(event.stage, event.progress, event.detail)
+def _history_progress(history: list, operation: str | None = None) -> float:
+    accumulator = JobProgressAccumulator(operation)
+    progress = 0.0
+    for event in history:
+        progress = accumulator.advance(event.stage, event.progress, event.detail)
+    return progress
 
 
 def _child_progress(status: str, history: list) -> float:
@@ -148,14 +229,13 @@ def _child_progress(status: str, history: list) -> float:
         return 100.0
     if status in {"failed", "cancelled", "queued"}:
         return 0.0
-    progress = max((_event_progress(event) for event in history), default=0.0)
-    return min(progress, 99.0)
+    return _history_progress(history)
 
 
-def _single_job_progress(status: str, history: list) -> float:
+def _single_job_progress(status: str, history: list, operation: str | None = None) -> float:
     if status == "succeeded":
         return 100.0
-    progress = max((_event_progress(event) for event in history), default=0.0)
+    progress = _history_progress(history, operation)
     # A completed stage is not the same thing as a completed job. Until the
     # durable job itself reaches ``succeeded`` the UI must not show 100%.
     return min(progress, 99.0)
@@ -172,12 +252,7 @@ def _event_payload(event) -> dict[str, object]:
 
 def _active_job(child, history: list) -> dict[str, object]:
     event = history[-1] if history else None
-    stage_progress = (
-        _coerce_percent(event.progress) if event is not None else None
-    )
-    if event is not None and stage_progress is None:
-        ratio = _detail_completion(event.detail)
-        stage_progress = None if ratio is None else ratio * 100.0
+    stage_progress = stage_progress_value(event.stage, event.progress, event.detail) if event is not None else None
     return {
         "job_id": child.id,
         "video_id": child.resource_id,
@@ -191,16 +266,19 @@ def _active_job(child, history: list) -> dict[str, object]:
 
 
 def _child_histories(repository, children, *, workspace_id: str) -> dict[str, list]:
-    """Fetch compact histories in one query when the repository supports it."""
+    """Replay active children without mixing stage peaks from different attempts.
+
+    Finished children contribute a fixed 100 percent to queue completion and do
+    not need event reads. Per-stage compact histories lose attempt boundaries,
+    so only the small running/retrying set needs full ordered history.
+    """
 
     if not children:
         return {}
-    loader = getattr(repository, "compact_event_histories", None)
-    if callable(loader):
-        return loader(tuple(child.id for child in children), workspace_id=workspace_id)
     return {
         child.id: repository.events(child.id, after_sequence=0, workspace_id=workspace_id)
         for child in children
+        if child.status in _ACTIVE_STATUSES
     }
 
 
@@ -222,7 +300,7 @@ def durable_status(repository, *, workspace_id: str, resource_id: str, operation
     queued = sum(child.status == "queued" for child in children)
 
     if children:
-        if finished == total:
+        if finished == total and (job.status == "waiting_children" or job.status in _TERMINAL_STATUSES):
             if job.cancel_requested or cancelled:
                 status = "cancelled"
             elif failed:
@@ -279,7 +357,7 @@ def durable_status(repository, *, workspace_id: str, resource_id: str, operation
     else:
         history = repository.events(job.id, after_sequence=0, workspace_id=workspace_id)
         event = history[-1] if history else None
-        progress = _single_job_progress(job.status, history)
+        progress = _single_job_progress(job.status, history, job.operation)
         detail = job.failure_detail or (event.detail if event else None)
         events = [_event_payload(item) for item in history]
         events_job_id = job.id
@@ -299,8 +377,14 @@ def durable_status(repository, *, workspace_id: str, resource_id: str, operation
         "stage": event.stage if event else status,
         "sequence": event.sequence if event and not batch else None,
         "progress": progress,
+        "job_progress": progress,
+        "stage_progress": stage_progress_value(event.stage, event.progress, event.detail) if event else None,
         "detail": detail,
         "error": error,
+        "attempt_count": job.attempt_count,
+        "max_attempts": job.max_attempts,
+        "cancel_requested": job.cancel_requested,
+        "result_content_version": job.result_content_version,
         "started_at": job.started_at.timestamp() if job.started_at else None,
         "elapsed_seconds": max(0, (event.occurred_at - job.started_at).total_seconds()) if event and job.started_at else None,
         "total": total,

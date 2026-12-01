@@ -4,6 +4,9 @@ import { Download } from "lucide-react";
 import { DEFAULT_SUBTITLE_STYLE } from "./WorkspaceNativeSubtitleSettings";
 import { WorkspaceSubtitleDisplay } from "./WorkspaceSubtitleDisplay";
 import { useNativeFullscreenSubtitles } from "./useNativeFullscreenSubtitles";
+import { WorkspaceVideoControls } from "./shared/WorkspaceVideoControls";
+import { useStableNativeVideoControls } from "./shared/useStableNativeVideoControls";
+import "./workspaceVideoPlayer.css";
 
 export function WorkspaceVideoPlayer({
   videoSource,
@@ -12,7 +15,13 @@ export function WorkspaceVideoPlayer({
   videoSourceType = "video",
   onTimeUpdate,
   resumeSeconds = null,
+  resumeRevision = 0,
+  resumeScopeKey = "",
+  onSeekApplied,
   onPlaybackEnded,
+  playbackRate,
+  onPlaybackRateChange,
+  onUserSeek,
   subtitlesEnabled = Boolean(subtitleSource),
   onSubtitlesEnabledChange = () => {},
   subtitleStyle = DEFAULT_SUBTITLE_STYLE,
@@ -20,14 +29,21 @@ export function WorkspaceVideoPlayer({
   onPlaybackStateChange = () => {},
 }) {
   const videoRef = useRef(null);
+  const stageRef = useRef(null);
   const subtitleTrackRef = useRef(null);
   const resumedVideoSourceRef = useRef(null);
   const isAudioSource = videoSourceType === "audio";
+  const nativeControlsVisible = useStableNativeVideoControls(stageRef, {
+    enabled: !isAudioSource && Boolean(videoSource),
+    resetKey: videoSource,
+  });
+  const resumeIdentity = `${resumeScopeKey}:${videoSource}:${resumeRevision}`;
   const nativeFullscreen = useNativeFullscreenSubtitles({
     videoRef,
     subtitleTrackRef,
     subtitleSource,
     subtitlesEnabled,
+    mediaSource: videoSource,
   });
 
   useEffect(() => {
@@ -39,7 +55,7 @@ export function WorkspaceVideoPlayer({
   }, []);
 
   useEffect(() => {
-    if (isAudioSource || !playerSeekRequest || !videoRef.current) {
+    if (isAudioSource || !Number.isFinite(playerSeekRequest?.seconds) || !videoRef.current) {
       return;
     }
 
@@ -54,6 +70,9 @@ export function WorkspaceVideoPlayer({
           ? Math.max(0, playerSeekRequest.seconds)
           : Math.min(Math.max(0, playerSeekRequest.seconds), duration);
       video.currentTime = nextSeconds;
+      resumedVideoSourceRef.current = resumeIdentity;
+      onSeekApplied?.(playerSeekRequest, nextSeconds);
+      onTimeUpdate?.(nextSeconds);
       video.play().catch(() => { /* user-gesture rules; ignore failures (e.g., past-end) */ });
     };
 
@@ -66,23 +85,23 @@ export function WorkspaceVideoPlayer({
     return () => {
       video.removeEventListener("loadedmetadata", seekTo);
     };
-  }, [isAudioSource, playerSeekRequest, videoSource]);
+  }, [isAudioSource, playerSeekRequest, videoSource, resumeIdentity]);
 
   useEffect(() => {
-    if (isAudioSource || !Number.isFinite(resumeSeconds) || resumeSeconds <= 0 || !videoRef.current) {
+    if (isAudioSource || Number.isFinite(playerSeekRequest?.seconds) || !Number.isFinite(resumeSeconds) || resumeSeconds <= 0 || !videoRef.current) {
       return;
     }
-    if (resumedVideoSourceRef.current === videoSource) {
+    if (resumedVideoSourceRef.current === resumeIdentity) {
       return;
     }
-    resumedVideoSourceRef.current = videoSource;
-
     const video = videoRef.current;
     const resume = () => {
+      if (resumedVideoSourceRef.current === resumeIdentity) return;
       const duration = Number.isFinite(video.duration) ? video.duration : null;
       video.currentTime = duration == null
         ? resumeSeconds
         : Math.min(resumeSeconds, Math.max(0, duration - 0.1));
+      resumedVideoSourceRef.current = resumeIdentity;
     };
 
     if (video.readyState >= 1) {
@@ -92,24 +111,24 @@ export function WorkspaceVideoPlayer({
 
     video.addEventListener("loadedmetadata", resume, { once: true });
     return () => video.removeEventListener("loadedmetadata", resume);
-  }, [isAudioSource, resumeSeconds, videoSource]);
+  }, [isAudioSource, playerSeekRequest, resumeSeconds, videoSource, resumeIdentity]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="workspace-video-player flex h-full min-h-0 flex-col">
       {isAudioSource ? (
         <div className="workspace-elevated-panel rounded-3xl border p-8 text-center text-sm font-semibold text-subtle shadow-sm">
           音频文件暂不支持预览
         </div>
       ) : videoSource ? (
-        <div className="workspace-video-stage flex min-h-0 flex-1 items-center justify-center overflow-hidden">
-          <div className="workspace-video-frame relative overflow-hidden rounded-3xl border border-line bg-soft shadow-sm">
+        <div ref={stageRef} className="workspace-video-stage flex min-h-0 items-center justify-center overflow-hidden">
+          <div className="workspace-video-frame relative overflow-hidden bg-black">
             <video
               key={videoSource}
               ref={videoRef}
-              className="h-full w-full object-contain"
-              controls
-              controlsList="nodownload noplaybackrate noremoteplayback"
-              disablePictureInPicture
+              className="absolute inset-0 block h-full w-full bg-black object-contain"
+              controls={nativeControlsVisible}
+              controlsList="nodownload noremoteplayback"
+              playsInline
               preload="metadata"
               onPlay={() => onPlaybackStateChange(true)}
               onPause={() => onPlaybackStateChange(false)}
@@ -133,6 +152,7 @@ export function WorkspaceVideoPlayer({
             {!nativeFullscreen ? (
               <WorkspaceSubtitleDisplay
                 videoRef={videoRef}
+                mediaSource={videoSource}
                 subtitleTrackRef={subtitleTrackRef}
                 subtitleSource={subtitleSource}
                 enabled={subtitlesEnabled}
@@ -154,6 +174,12 @@ export function WorkspaceVideoPlayer({
           </p>
         </div>
       )}
+      {!isAudioSource && videoSource ? <WorkspaceVideoControls videoRef={videoRef} mediaSource={videoSource}
+        playbackRate={playbackRate} onPlaybackRateChange={onPlaybackRateChange} onSeek={seconds => {
+          resumedVideoSourceRef.current = resumeIdentity;
+          onTimeUpdate?.(seconds);
+          onUserSeek?.(seconds);
+        }} /> : null}
     </div>
   );
 }

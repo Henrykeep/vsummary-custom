@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 
 from backend.shared.llm import LiteLLMCompletionGateway, build_multimodal_user_content
 from backend.video_summary.domain.models import SummaryDocument, Transcript, VideoAsset
 from backend.video_summary.generation import MultimodalSummaryPayload, VisualEvidencePayload, render_markdown
 from backend.video_summary.generation.cancellation import GenerationCancellationContext, cancellable_await
+from backend.video_summary.generation.prompts import format_timestamp
 from backend.video_summary.generation.visuals import ExtractedChapterFrame
 
 
 class LiteLLMVisualSummaryEnricher:
-    """一次视觉模型调用同时生成最终概况与可检索逐帧描述。"""
+    """读取逐帧视觉增量，由程序合并到原文，不让模型重写整篇概况。"""
 
     def __init__(self, gateway: LiteLLMCompletionGateway) -> None:
         self._gateway = gateway
@@ -38,10 +40,11 @@ class LiteLLMVisualSummaryEnricher:
             payload = await cancellable_await(request, cancellation) if cancellation else await request
         except Exception as error:
             raise RuntimeError("多模态视觉增强失败；请确认当前模型支持图片输入。") from error
-        summary_data = payload.summary.model_dump(mode="json")
-        _validate_enriched_summary(draft=draft, summary_data=summary_data)
-        _restore_frame_references(summary_data=summary_data, frames=frames)
         evidence = _validate_visual_evidence(payload.visual_evidence, frames)
+        if not evidence.frames:
+            return draft, evidence
+        summary_data = _merge_visual_additions(draft=draft, evidence=evidence)
+        _restore_frame_references(summary_data=summary_data, frames=frames)
         return SummaryDocument(markdown=render_markdown(summary_data), summary_data=summary_data, mindmap_data=draft.mindmap_data), evidence
 
 
@@ -64,11 +67,11 @@ def _build_visual_summary_prompt(
             }
         )
     return (
-        "请结合视频转写、总结草稿和随附截图，输出结构化 JSON。\n"
+        "请结合视频转写、总结草稿和随附截图，只提取可确认的视觉增量，输出结构化 JSON。\n"
         f"视频标题：{video.title}\n"
         f"视频时长（秒）：{video.duration_seconds}\n\n"
         "规则：\n"
-        "1. summary 必须保留草稿所有章节的 id、顺序、start_seconds 和 end_seconds；只可补充由画面确认的信息。\n"
+        "1. 不要重写或缩写总结草稿，不返回 summary；只返回 visual_evidence 对象，其 frames 数组记录由画面确认且值得保留的信息。程序会将这些增量附加到原章节，原有正文、步骤和要点全部保留。\n"
         "2. 不要根据常识编造；截图没有新增知识时可以不产生对应视觉证据。\n"
         "3. visual_evidence 的每条必须引用下方给出的 chapter_id、timestamp_seconds 和 image_filename，且 text 必须可脱离图片理解。\n"
         "4. 截图按下方 frame_context 顺序附在本消息之后。\n\n"
@@ -88,19 +91,24 @@ def _nearby_transcript(transcript: Transcript, timestamp_seconds: float, window_
     return "\n".join(lines)
 
 
-def _validate_enriched_summary(*, draft: SummaryDocument, summary_data: dict[str, object]) -> None:
-    draft_chapters = draft.summary_data.get("chapters")
-    enriched_chapters = summary_data.get("chapters")
-    if not isinstance(draft_chapters, list) or not isinstance(enriched_chapters, list):
+def _merge_visual_additions(*, draft: SummaryDocument, evidence: VisualEvidencePayload) -> dict[str, object]:
+    summary_data = deepcopy(draft.summary_data)
+    chapters = summary_data.get("chapters")
+    if not isinstance(chapters, list) or any(not isinstance(chapter, dict) for chapter in chapters):
         raise ValueError("多模态总结缺少章节数据。")
-    if len(draft_chapters) != len(enriched_chapters):
-        raise ValueError("多模态总结不能新增、删除或重排章节。")
-    for draft_chapter, enriched_chapter in zip(draft_chapters, enriched_chapters, strict=True):
-        if not isinstance(draft_chapter, dict) or not isinstance(enriched_chapter, dict):
-            raise ValueError("多模态总结章节格式无效。")
-        for field in ("id", "start_seconds", "end_seconds"):
-            if enriched_chapter.get(field) != draft_chapter.get(field):
-                raise ValueError(f"多模态总结不能修改章节 {field}。")
+    by_chapter = {chapter.get("id"): chapter for chapter in chapters}
+    if len(by_chapter) != len(chapters):
+        raise ValueError("多模态总结章节 id 不能重复。")
+    for frame in evidence.frames:
+        chapter = by_chapter.get(frame.chapter_id)
+        if chapter is None or not chapter["start_seconds"] <= frame.timestamp_seconds <= chapter["end_seconds"]:
+            raise ValueError("视觉证据不属于原章节的时间范围。")
+        original = str(chapter.get("summary", ""))
+        if frame.text in (paragraph.strip() for paragraph in original.split("\n\n")):
+            continue
+        addition = f"**画面补充（{format_timestamp(frame.timestamp_seconds)}）：**\n\n{frame.text}"
+        chapter["summary"] = f"{original}\n\n{addition}" if original else addition
+    return summary_data
 
 
 def _restore_frame_references(*, summary_data: dict[str, object], frames: list[ExtractedChapterFrame]) -> None:
@@ -111,8 +119,6 @@ def _restore_frame_references(*, summary_data: dict[str, object], frames: list[E
     for chapter in chapters:
         if not isinstance(chapter, dict):
             continue
-        chapter.pop("image_timestamp_seconds", None)
-        chapter.pop("image_filename", None)
         frame = by_chapter.get(str(chapter.get("id", "")))
         if frame is not None:
             chapter["image_timestamp_seconds"] = frame.timestamp_seconds

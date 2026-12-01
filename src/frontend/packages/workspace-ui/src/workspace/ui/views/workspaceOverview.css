@@ -1,0 +1,184 @@
+.workspace-overview-view .workspace-overview-toolbar {
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+}
+
+.workspace-overview-view {
+  gap: 12px;
+}
+
+.workspace-overview-view .workspace-overview-toolbar h2 {
+  font-size: 20px;
+}
+
+.workspace-overview-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-left: auto;
+  gap: 4px 8px;
+}
+
+.workspace-overview-actions .workspace-summary-reading-action {
+  min-height: 40px;
+  padding-inline: 4px;
+  font-size: 12px;
+}
+
+.workspace-overview-document {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.workspace-overview-provenance {
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.workspace-overview-intro {
+  display: grid;
+  gap: 4px;
+}
+
+.workspace-overview-section-label {
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.workspace-overview-core-problem {
+  color: rgb(var(--strong));
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.workspace-overview-chapters {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.workspace-overview-section-heading {
+  scroll-margin-top: 64px;
+  color: rgb(var(--strong));
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.workspace-overview-chapter {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding-block: 0 20px;
+  border-bottom: 1px solid rgb(var(--line-soft));
+  scroll-margin-top: 64px;
+}
+
+.workspace-overview-chapter-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 40px;
+  width: 100%;
+  padding-block: 4px;
+  border-radius: 6px;
+  text-align: left;
+}
+
+.workspace-overview-chapter-title {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 210px;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.workspace-overview-chapter-title h3,
+.workspace-overview-chapter-title h4 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-overview-chapter-number {
+  flex-shrink: 0;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-overview-chapter-time {
+  flex-shrink: 0;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-overview-chapter.is-current .workspace-overview-chapter-heading {
+  color: rgb(var(--accent));
+  box-shadow: inset 2px 0 rgb(var(--accent));
+  padding-left: 10px;
+}
+
+.workspace-overview-takeaways {
+  scroll-margin-top: 64px;
+  padding-top: 4px;
+}
+
+.workspace-overview-takeaways-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.workspace-overview-return {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 6px;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+}
+
+.workspace-overview-return:hover {
+  color: rgb(var(--strong));
+  background: rgb(var(--sunken));
+}
+
+.workspace-overview-return:focus-visible,
+.workspace-overview-section-heading:focus-visible,
+.workspace-overview-chapter [data-overview-chapter-title]:focus-visible,
+.workspace-overview-chapter-heading:focus-visible {
+  outline: 2px solid rgb(var(--workspace-accent-color));
+  outline-offset: 2px;
+}
+
+.workspace-overview-takeaway-list {
+  display: grid;
+  gap: 10px;
+  padding-left: 20px;
+  list-style: disc;
+  color: rgb(var(--body));
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.workspace-overview-takeaway-list > li::marker {
+  color: rgb(var(--accent));
+}

@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
 from string import Template
 
 from backend.video_summary.domain.models import Transcript, TranscriptSegment, VideoAsset
@@ -26,7 +28,8 @@ CHUNK_SUMMARY_PROMPT_TEMPLATE = (
     "## 片段主题\n"
     "- 用 1 句话概括本片段在讲什么\n"
     "## 关键要点\n"
-    "- 3 到 6 条要点\n"
+    "- 按内容密度列出要点，不为条数省略独立知识点\n"
+    "- 保留关键前提、推导或操作步骤、公式及变量含义、例子、反例与适用边界，并标注原文时间\n"
     "## 重要术语\n"
     "- 列出术语及简短解释\n"
     "## 可用于思维导图的层级\n"
@@ -51,10 +54,11 @@ DOCUMENT_SUMMARY_PROMPT_TEMPLATE = (
     "1. 只输出 JSON，不要输出额外解释。\n"
     "2. 不要编造原文没有提到的内容。\n"
     "3. 章节必须给出 start_seconds 和 end_seconds，单位为秒，并严格满足 start_seconds < end_seconds。\n"
-    "4. 关键结论控制在 5 到 10 条。\n"
+    "4. 关键结论用于速览，通常 5 到 10 条；章节内容必须覆盖所有实质主题，不因结论条数省略知识点。\n"
     "5. 每章都必须给出 image_timestamp_seconds：选择该章节范围内最具代表性的一刻，供该章节展示图片使用；不得填 null。\n"
-    "6. 不要输出对转写质量的评价，不要写“后文文本混乱”“文本识别不完整”这类内容；如果某处信息不足，直接忽略不确定部分，专注总结可确认内容。\n"
-    "7. 章节 id 必须唯一，章节按时间排序且互不重叠，后一章 start_seconds >= 前一章 end_seconds；"
+    "6. 不要泛泛评价转写质量；关键术语、数字或步骤无法确认时标注“待核验”及对应时间，不猜测补全。\n"
+    "7. 每章保留原文确有的前提、推导或操作步骤、公式、例子、反例与适用边界；输出前按片段逐项检查遗漏。不得用一般常识补造缺失推导。\n"
+    "8. 章节 id 必须唯一，章节按时间排序且互不重叠，后一章 start_seconds >= 前一章 end_seconds；"
     "同一条原文转写只能归属一个章节，按转写 start_seconds 所在的 [章节 start_seconds, 章节 end_seconds) 区间归属，"
     "章节边界尽量选择原文转写的起始时间，不要把同一条转写跨章重复使用。\n\n"
     "JSON 结构：\n"
@@ -69,8 +73,8 @@ DOCUMENT_SUMMARY_PROMPT_TEMPLATE = (
     '      "start_seconds": 0,\n'
     '      "end_seconds": 120,\n'
     '      "image_timestamp_seconds": 64.5,\n'
-    '      "summary": "章节小结",\n'
-    '      "key_points": ["要点1", "要点2"]\n'
+    '      "summary": "本章完整导读：解释概念、因果或操作过程，不只是主题名和一句结论；保留材料给出的具体参数及其条件",\n'
+    '      "key_points": ["按独立知识点展开，包含实例中的具体配置、对比条件与验证结果，不固定条数"]\n'
     "    }\n"
     "  ],\n"
     '  "key_takeaways": ["结论1", "结论2"]\n'
@@ -95,10 +99,11 @@ TRANSCRIPT_DOCUMENT_SUMMARY_PROMPT_TEMPLATE = (
     "1. 只输出 JSON，不要输出额外解释。\n"
     "2. 不要编造原文没有提到的内容。\n"
     "3. 章节必须按时间顺序组织，并给出 start_seconds 和 end_seconds，单位为秒；每章必须严格满足 start_seconds < end_seconds。\n"
-    "4. 关键结论控制在 5 到 10 条。\n"
+    "4. 关键结论用于速览，通常 5 到 10 条；章节内容必须覆盖所有实质主题，不因结论条数省略知识点。\n"
     "5. 每章都必须给出 image_timestamp_seconds：选择该章节范围内最具代表性的一刻，供该章节展示图片使用；不得填 null。\n"
-    "6. 不要输出对转写质量的评价，不要写“后文文本混乱”“文本识别不完整”这类内容；如果某处信息不足，直接忽略不确定部分，专注总结可确认内容。\n"
-    "7. 章节 id 必须唯一，章节按时间排序且互不重叠，后一章 start_seconds >= 前一章 end_seconds；"
+    "6. 不要泛泛评价转写质量；关键术语、数字或步骤无法确认时标注“待核验”及对应时间，不猜测补全。\n"
+    "7. 每章保留原文确有的前提、推导或操作步骤、公式、例子、反例与适用边界；输出前按原文从头到尾检查主题覆盖。不得用一般常识补造缺失推导。\n"
+    "8. 章节 id 必须唯一，章节按时间排序且互不重叠，后一章 start_seconds >= 前一章 end_seconds；"
     "同一条原文转写只能归属一个章节，按转写 start_seconds 所在的 [章节 start_seconds, 章节 end_seconds) 区间归属，"
     "章节边界尽量选择原文转写的起始时间，不要把同一条转写跨章重复使用。\n\n"
     "JSON 结构：\n"
@@ -113,8 +118,8 @@ TRANSCRIPT_DOCUMENT_SUMMARY_PROMPT_TEMPLATE = (
     '      "start_seconds": 0,\n'
     '      "end_seconds": 120,\n'
     '      "image_timestamp_seconds": 64.5,\n'
-    '      "summary": "章节小结",\n'
-    '      "key_points": ["要点1", "要点2"]\n'
+    '      "summary": "本章完整导读：解释概念、因果或操作过程，不只是主题名和一句结论；保留材料给出的具体参数及其条件",\n'
+    '      "key_points": ["按独立知识点展开，包含实例中的具体配置、对比条件与验证结果，不固定条数"]\n'
     "    }\n"
     "  ],\n"
     '  "key_takeaways": ["结论1", "结论2"]\n'
@@ -143,40 +148,69 @@ def format_timestamp(seconds: float) -> str:
     return f"{minutes:02d}:{remaining_seconds:02d}"
 
 
-def chunk_segments(segments: list[TranscriptSegment], max_chars: int = 12000) -> list[list[TranscriptSegment]]:
-    """把转写片段按字符预算切分成多个分片。
+def chunk_segments(
+    segments: list[TranscriptSegment],
+    max_chars: int | None = 12000,
+    *,
+    fits: Callable[[list[TranscriptSegment]], bool] | None = None,
+) -> list[list[TranscriptSegment]]:
+    """按字符或完整请求预算分片；超长单段保留全文及原始时间，不推算子段时间。"""
+    if max_chars is not None and max_chars <= 0:
+        raise ValueError("max_chars must be positive")
 
-    累计加入片段会让当前分片超过 `max_chars` 时，先把已积累的分片
-    提交为一份，再开始新的分片；空文本片段会被跳过；不会把单个
-    片段切碎（即使它本身就超过 `max_chars`）。
+    def within_budget(candidate: list[TranscriptSegment]) -> bool:
+        return (
+            (max_chars is None or sum(len(segment.text) + 32 for segment in candidate) <= max_chars)
+            and (fits is None or fits(candidate))
+        )
 
-    Args:
-        segments: 按时间顺序排列的转写片段。
-        max_chars: 单个分片的字符数预算（含 32 字符/片段的固定开销估算）。
-
-    Returns:
-        分片后的转写片段列表；输入为空时返回空列表。
-    """
     chunks: list[list[TranscriptSegment]] = []
     current: list[TranscriptSegment] = []
-    current_size = 0
-
     for segment in segments:
-        segment_text = segment.text.strip()
-        if not segment_text:
+        if not segment.text.strip():
             continue
-        candidate_size = current_size + len(segment_text) + 32
-        if current and candidate_size > max_chars:
-            chunks.append(current)
-            current = []
-            current_size = 0
-        current.append(segment)
-        current_size += len(segment_text) + 32
-
+        fragments = split_text_to_fit(
+            segment.text,
+            lambda text: within_budget([replace(segment, text=text)]),
+        )
+        for fragment in fragments:
+            part = replace(segment, text=fragment)
+            if current and not within_budget([*current, part]):
+                chunks.append(current)
+                current = []
+            current.append(part)
     if current:
         chunks.append(current)
-
     return chunks
+
+
+def split_text_to_fit(text: str, fits: Callable[[str], bool]) -> list[str]:
+    """按连续行优先分割完整文本；单行过长时二分边界，保留每一个字符。"""
+    if fits(text):
+        return [text]
+    parts: list[str] = []
+    start = 0
+    while start < len(text):
+        lower, upper = start + 1, len(text)
+        end = start
+        while lower <= upper:
+            middle = (lower + upper) // 2
+            if fits(text[start:middle]):
+                end = middle
+                lower = middle + 1
+            else:
+                upper = middle - 1
+        if end == start:
+            raise ValueError("Context cannot fit a single character")
+        if end < len(text):
+            boundary = text.rfind("\n", start, end)
+            if boundary > start:
+                end = boundary + 1
+        parts.append(text[start:end])
+        start = end
+    if not parts:
+        raise ValueError("Context cannot fit the request instructions")
+    return parts
 
 
 def build_chunk_prompt(video: VideoAsset, chunk: list[TranscriptSegment], index: int) -> str:

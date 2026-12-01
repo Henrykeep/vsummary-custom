@@ -8,7 +8,8 @@
 进度上报：
 - 阶段名（`stage`）：`probe` / `extract_audio` / `transcribe` /
   `enhance_transcript` / `summarize`；
-- 转写阶段会按 0.0-1.0 的 ratio 把进度插值到 20%-75% 区间；
+- 每个阶段只上报自身 0%-100%；总任务进度由消费端统一换算；
+- 无法量化的 LLM 调用上报 `None`，完成后才上报阶段完成；
 - 失败/取消会被翻译为 SSE 事件，由 `ProgressReporter` 实现方路由。
 
 错误处理与重试：
@@ -48,6 +49,7 @@ from backend.video_summary.generation.ports import (
     SubtitleTranscriptSource,
     Summarizer,
     TranscriptEnhancer,
+    TranscriptEnhancementResult,
     Transcriber,
     VisualSummaryEnricher,
 )
@@ -142,6 +144,7 @@ class GenerateVideoSummary:
         on_ai_summary_completed: Callable[[], None] | None = None,
         source_url: str = "",
         cache_dir: Path | None = None,
+        video_title: str | None = None,
     ) -> SummaryDocument | None:
         """为指定视频生成结构化总结文档。
 
@@ -184,6 +187,7 @@ class GenerateVideoSummary:
                 ai_summary_template=ai_summary_template,
                 on_ai_summary_completed=on_ai_summary_completed,
                 source_url=source_url,
+                video_title=video_title,
                 cache_dir=cache_dir if cache_dir is not None else output_dir / ".cache",
             )
         except (asyncio.CancelledError, GenerateCancelledError):
@@ -210,6 +214,7 @@ class GenerateVideoSummary:
         on_ai_summary_completed: Callable[[], None] | None,
         source_url: str,
         cache_dir: Path,
+        video_title: str | None,
     ) -> SummaryDocument | None:
         """前置取消检查 → 准备 staging 目录 → 跑核心流水线 → 清理 staging。
 
@@ -222,6 +227,7 @@ class GenerateVideoSummary:
         for attempt in range(2):
             staging_dir = output_dir.parent / f".{output_dir.name}.generation-{uuid4().hex}.tmp"
             await asyncio.to_thread(staging_dir.mkdir, parents=True, exist_ok=False)
+            attempt_tasks: list[asyncio.Task[None]] = []
             try:
                 return await self._run_to_staging(
                     video_path=video_path,
@@ -235,13 +241,20 @@ class GenerateVideoSummary:
                     ai_summary_template=ai_summary_template,
                     on_ai_summary_completed=on_ai_summary_completed,
                     source_url=source_url,
+                    video_title=video_title,
                     cache_dir=cache_dir,
+                    attempt_tasks=attempt_tasks,
                 )
             except FileNotFoundError:
                 if attempt == 0 and not staging_dir.exists():
                     continue
                 raise
             finally:
+                for task in attempt_tasks:
+                    if not task.done():
+                        task.cancel()
+                if attempt_tasks:
+                    await asyncio.gather(*attempt_tasks, return_exceptions=True)
                 await asyncio.to_thread(_remove_tree_if_exists, staging_dir)
 
     async def _run_to_staging(
@@ -259,6 +272,8 @@ class GenerateVideoSummary:
         on_ai_summary_completed: Callable[[], None] | None,
         source_url: str,
         cache_dir: Path,
+        attempt_tasks: list[asyncio.Task[None]],
+        video_title: str | None,
     ) -> SummaryDocument | None:
         """在 staging 目录下依次跑各生成阶段，全部成功后原子提交到 `output_dir`。
 
@@ -268,6 +283,7 @@ class GenerateVideoSummary:
         3. 在阻塞调用之前检查取消信号，避免浪费昂贵的计算。
         """
         stage_cache = GenerationStageCache(cache_dir, video_path)
+        resolved_video_title = video_title.strip() if isinstance(video_title, str) and video_title.strip() else video_path.stem
         resolved_manual_transcript = manual_transcript
         if resolved_manual_transcript is None and use_saved_manual_transcript and self._manual_transcript_provider is not None:
             resolved_manual_transcript = await asyncio.to_thread(
@@ -289,25 +305,25 @@ class GenerateVideoSummary:
             transcript = resolved_manual_transcript.transcript
             video = VideoAsset(
                 source_path=video_path,
-                title=video_path.stem,
+                title=resolved_video_title,
                 duration_seconds=max(segment.end_seconds for segment in transcript.segments),
             )
             transcript_source_identity = "manual-srt-v1"
             if progress_reporter is not None:
-                progress_reporter.update("load_manual_srt", 20.0, "正在使用你提供的字幕，无需重新识别讲话")
+                progress_reporter.update("load_manual_srt", 100.0, "已读取你提供的字幕，无需重新识别讲话")
         elif saved_transcript is not None:
             transcript = saved_transcript
             video = VideoAsset(
                 source_path=video_path,
-                title=video_path.stem,
+                title=resolved_video_title,
                 duration_seconds=max(segment.end_seconds for segment in transcript.segments),
             )
             transcript_source_identity = "saved-transcript-v1"
             if progress_reporter is not None:
-                progress_reporter.update("load_transcript", 80.0, "正在使用已有文字，无需重新识别讲话")
+                progress_reporter.update("load_transcript", 100.0, "已读取已有文字，无需重新识别讲话")
         elif self._subtitle_provider is not None:
             if progress_reporter is not None:
-                progress_reporter.update("probe_subtitles", 5.0, "正在检查视频是否自带可用字幕")
+                progress_reporter.update("probe_subtitles", None, "正在检查视频是否自带可用字幕")
             try:
                 subtitle_identity = f"{_cache_identity(self._subtitle_provider)}|source={source_url}"
                 subtitle_transcript = await asyncio.to_thread(stage_cache.load_transcript, "subtitles", identity=subtitle_identity)
@@ -322,16 +338,19 @@ class GenerateVideoSummary:
                 raise GenerateCancelledError(str(error) or "生成已取消") from error
             _raise_if_cancelled(progress_reporter, cancellation)
 
+            if progress_reporter is not None:
+                progress_reporter.update("probe_subtitles", 100.0, "视频字幕检查完成")
+
         if resolved_manual_transcript is None and saved_transcript is None and subtitle_transcript is not None:
             video = VideoAsset(
                 source_path=video_path,
-                title=video_path.stem,
+                title=resolved_video_title,
                 duration_seconds=max(segment.end_seconds for segment in subtitle_transcript.segments),
             )
             transcript = subtitle_transcript
             transcript_source_identity = f"subtitle:{subtitle_identity}"
             if progress_reporter is not None:
-                progress_reporter.update("extract_subtitles", 20.0, "已找到视频字幕，无需重新识别讲话")
+                progress_reporter.update("extract_subtitles", 100.0, "已读取视频字幕，无需重新识别讲话")
         elif resolved_manual_transcript is None and saved_transcript is None:
             audio_path = staging_dir / "audio.wav"
             transcript_stem = staging_dir / "transcript"
@@ -339,21 +358,23 @@ class GenerateVideoSummary:
             transcriber_identity = _cache_identity(self._transcriber)
             transcript_source_identity = f"whisper:{transcriber_identity}"
             if progress_reporter is not None:
-                progress_reporter.update("probe", 5.0, "正在读取视频信息")
+                progress_reporter.update("probe", None, "正在读取视频信息")
             video = VideoAsset(
                 source_path=video_path,
-                title=video_path.stem,
+                title=resolved_video_title,
                 duration_seconds=await asyncio.to_thread(self._media_processor.probe_duration, video_path),
             )
             _raise_if_cancelled(progress_reporter, cancellation)
 
+            if progress_reporter is not None:
+                progress_reporter.update("probe", 100.0, "视频信息读取完成")
             transcript = await asyncio.to_thread(stage_cache.load_transcript, "whisper", identity=transcriber_identity)
             if transcript is not None:
                 if progress_reporter is not None:
-                    progress_reporter.update("load_transcript", 75.0, "正在使用缓存的转写，无需重新识别讲话")
+                    progress_reporter.update("load_transcript", 100.0, "已读取缓存的转写，无需重新识别讲话")
             else:
                 if progress_reporter is not None:
-                    progress_reporter.update("extract_audio", 15.0, "正在读取视频中的声音")
+                    progress_reporter.update("extract_audio", None, "正在读取视频中的声音")
                 try:
                     audio_restored = await asyncio.to_thread(stage_cache.restore_audio, audio_path, identity=media_identity)
                     if not audio_restored:
@@ -368,7 +389,8 @@ class GenerateVideoSummary:
                     _raise_if_cancelled(progress_reporter, cancellation)
 
                     if progress_reporter is not None:
-                        progress_reporter.update("transcribe", 20.0, "正在识别视频中的讲话，转换为文字")
+                        progress_reporter.update("extract_audio", 100.0, "视频声音读取完成")
+                        progress_reporter.update("transcribe", 0.0, "正在识别视频中的讲话，转换为文字")
                     transcript = await asyncio.to_thread(
                         self._transcriber.transcribe,
                         audio_path,
@@ -378,6 +400,8 @@ class GenerateVideoSummary:
                         else lambda ratio: _handle_transcribe_progress(progress_reporter, ratio),
                     )
                     _raise_if_cancelled(progress_reporter, cancellation)
+                    if progress_reporter is not None:
+                        progress_reporter.update("transcribe", 100.0, "讲话识别完成")
                     await asyncio.to_thread(
                         stage_cache.store_transcript,
                         "whisper",
@@ -392,33 +416,54 @@ class GenerateVideoSummary:
             if self._transcript_enhancer is not None
             else ""
         )
+        input_cache_identity = getattr(self._transcript_enhancer, "input_cache_identity", None)
+        enhancer_cacheable_identity = True
+        if callable(input_cache_identity):
+            input_identity = input_cache_identity(video, transcript)
+            enhancer_cacheable_identity = isinstance(input_identity, str) and bool(input_identity)
+            if enhancer_cacheable_identity:
+                enhancer_identity = f"{enhancer_identity}|input={input_identity}"
         if (
             self._transcript_enhancer is not None
             and resolved_manual_transcript is None
             and saved_transcript is None
         ):
             if progress_reporter is not None:
-                progress_reporter.update("enhance_transcript", 78.0, "正在修正文字中的错字和断句")
+                progress_reporter.update("enhance_transcript", None, "正在结合课程上下文校正专业术语与错字")
             _raise_if_cancelled(progress_reporter, cancellation)
             enhanced_transcript = await asyncio.to_thread(
                 stage_cache.load_transcript,
                 "transcript-enhance",
                 identity=enhancer_identity,
-            )
+            ) if enhancer_cacheable_identity else None
             if enhanced_transcript is None:
+                def report_enhancement_progress(progress: float, detail: str) -> None:
+                    _raise_if_cancelled(progress_reporter, cancellation)
+                    if progress_reporter is not None:
+                        progress_reporter.update("enhance_transcript", progress, detail)
+
                 try:
-                    enhanced_transcript = await self._transcript_enhancer.enhance(video, transcript, cancellation)
+                    enhancement = await self._transcript_enhancer.enhance(
+                        video, transcript, cancellation, on_progress=report_enhancement_progress,
+                    )
                 except GenerateCancelledError:
                     raise
                 except Exception as error:
                     raise RuntimeError(_build_llm_stage_error("AI 内容增强", error)) from error
                 _raise_if_cancelled(progress_reporter, cancellation)
-                await asyncio.to_thread(
-                    stage_cache.store_transcript,
-                    "transcript-enhance",
-                    enhanced_transcript,
-                    identity=enhancer_identity,
-                )
+                if isinstance(enhancement, TranscriptEnhancementResult):
+                    enhanced_transcript = enhancement.transcript
+                    fully_validated = enhancement.cacheable
+                else:
+                    enhanced_transcript = enhancement
+                    fully_validated = True
+                if fully_validated and enhancer_cacheable_identity:
+                    await asyncio.to_thread(
+                        stage_cache.store_transcript,
+                        "transcript-enhance",
+                        enhanced_transcript,
+                        identity=enhancer_identity,
+                    )
             transcript = enhanced_transcript
             _raise_if_cancelled(progress_reporter, cancellation)
             await self._artifact_store.save_enhanced_transcript(
@@ -426,6 +471,8 @@ class GenerateVideoSummary:
                 output_dir=staging_dir,
             )
             _raise_if_cancelled(progress_reporter, cancellation)
+            if progress_reporter is not None:
+                progress_reporter.update("enhance_transcript", 100.0, "文字与专业术语校正完成")
 
         if resolved_manual_transcript is not None:
             await self._artifact_store.save_manual_transcript(
@@ -442,14 +489,25 @@ class GenerateVideoSummary:
         _raise_if_cancelled(progress_reporter, cancellation)
 
         ai_summary_task: asyncio.Task[None] | None = None
-        def report_ai_summary_progress(stage: str, detail: str) -> None:
+        def report_ai_summary_progress(stage: str, progress: float | None, detail: str) -> None:
             _raise_if_cancelled(progress_reporter, cancellation)
             if progress_reporter is not None:
-                progress_reporter.update(stage, None, detail)
+                value = (
+                    None
+                    if progress is None or not math.isfinite(progress)
+                    else max(0.0, min(100.0, float(progress)))
+                )
+                progress_reporter.update(
+                    stage,
+                    100.0 if stage == "ai_summary_completed" else value,
+                    detail,
+                )
 
         # B（唯一 AI 概括）只依赖转写和原视频。它与 A 并发执行，但主任务
         # 必须在发布完成前等待它，避免 SQL 层把「只有逐字稿」误报为完整生成。
         if processing_mode == "summary" and self._ai_summary_runner is not None:
+            if progress_reporter is not None:
+                progress_reporter.update("parallel_generation", None, "正在并行整理章节和生成 AI 概况")
             ai_summary_task = self._start_ai_summary_task(
                 video=video,
                 transcript=transcript,
@@ -460,10 +518,11 @@ class GenerateVideoSummary:
                 template=ai_summary_template,
                 cancellation=cancellation,
             )
+            attempt_tasks.append(ai_summary_task)
 
         if processing_mode == "transcript":
             if progress_reporter is not None:
-                progress_reporter.update("publish", 99.0, "正在保存识别出的文字")
+                progress_reporter.update("publish", None, "正在保存识别出的文字")
             await asyncio.to_thread(
                 _commit_transcript_artifacts,
                 staging_dir,
@@ -473,7 +532,7 @@ class GenerateVideoSummary:
             return None
 
         if progress_reporter is not None:
-            progress_reporter.update("summarize", 88.0, "正在整理内容、划分章节和提炼要点")
+            progress_reporter.update("summarize", None, "正在整理内容、划分章节和提炼要点")
         _raise_if_cancelled(progress_reporter, cancellation)
         try:
             summary_document = await self._summarizer.summarize(video, transcript, cancellation)
@@ -482,6 +541,8 @@ class GenerateVideoSummary:
         except Exception as error:
             raise RuntimeError(_build_llm_stage_error("AI 概况生成", error)) from error
         _raise_if_cancelled(progress_reporter, cancellation)
+        if progress_reporter is not None:
+            progress_reporter.update("summarize", 100.0, "章节和要点整理完成")
         extracted_frames: list[ExtractedChapterFrame] = []
         if self._chapter_screenshots_enabled:
             summary_document, extracted_frames = await _attach_chapter_screenshots(
@@ -498,7 +559,7 @@ class GenerateVideoSummary:
             if self._visual_summary_enricher is None:
                 raise RuntimeError("多模态视觉增强未配置模型适配器。")
             if progress_reporter is not None:
-                progress_reporter.update("enrich_visual_summary", 98.0, "正在结合画面完善概况")
+                progress_reporter.update("enrich_visual_summary", None, "正在结合画面完善概况")
             _raise_if_cancelled(progress_reporter, cancellation)
             try:
                 summary_document, visual_evidence = await self._visual_summary_enricher.enrich(
@@ -514,18 +575,20 @@ class GenerateVideoSummary:
             except Exception:
                 LOGGER.exception("多模态视觉增强失败，保留文本概况和章节截图")
                 if progress_reporter is not None:
-                    progress_reporter.update("enrich_visual_summary", 99.0, "文本概况已生成；本次未能读取画面")
+                    progress_reporter.update("enrich_visual_summary", None, "文本概况已生成；本次未能读取画面")
             else:
                 _raise_if_cancelled(progress_reporter, cancellation)
                 await self._artifact_store.save_visual_evidence(evidence=visual_evidence, output_dir=staging_dir)
+                if progress_reporter is not None:
+                    progress_reporter.update("enrich_visual_summary", 100.0, "画面内容补充完成")
         if ai_summary_task is not None:
             if progress_reporter is not None:
-                progress_reporter.update("finalize_ai_summary", 98.0, "文字整理已完成，正在等待 AI 概况生成")
+                progress_reporter.update("finalize_ai_summary", None, "文字整理已完成，正在等待 AI 概况生成")
             await ai_summary_task
         await self._artifact_store.save_summary_document(document=summary_document, output_dir=staging_dir)
         _raise_if_cancelled(progress_reporter, cancellation)
         if progress_reporter is not None:
-            progress_reporter.update("publish", 99.0, "正在保存生成结果")
+            progress_reporter.update("publish", None, "正在保存生成结果")
         await asyncio.to_thread(
             _commit_generation_artifacts,
             staging_dir,
@@ -541,7 +604,7 @@ class GenerateVideoSummary:
         transcript: Transcript,
         output_dir: Path,
         on_completed: Callable[[], None] | None,
-        on_progress: Callable[[str, str], None] | None,
+        on_progress: Callable[[str, float | None, str], None] | None,
         cache_dir: Path,
         template: str,
         cancellation: GenerationCancellationContext | None,
@@ -601,6 +664,7 @@ async def _attach_chapter_screenshots(
     plan_by_chapter_id = {plan.chapter_id: plan for plan in plans}
     enriched_chapters: list[object] = []
     extracted_frames: list[ExtractedChapterFrame] = []
+    processed_plans = 0
     screenshot_dir = staging_dir / "screenshots"
     for index, raw_chapter in enumerate(chapters, start=1):
         if not isinstance(raw_chapter, dict):
@@ -613,8 +677,8 @@ async def _attach_chapter_screenshots(
         if progress_reporter is not None:
             progress_reporter.update(
                 "extract_screenshots",
-                92.0 + len(extracted_frames) * 6.0 / max(1, len(plans)),
-                f"正在生成章节插图 {len(extracted_frames) + 1}/{len(plans)}",
+                processed_plans * 100.0 / len(plans),
+                f"正在生成章节插图 {processed_plans + 1}/{len(plans)}",
             )
         _raise_if_cancelled(progress_reporter, cancellation)
         try:
@@ -635,6 +699,8 @@ async def _attach_chapter_screenshots(
             enriched_chapters.append(raw_chapter)
             enriched_chapters.extend(chapters[index:])
             summary_data["chapters"] = enriched_chapters
+            if progress_reporter is not None:
+                progress_reporter.update("extract_screenshots", 100.0, "媒体不含视频流，已跳过章节截图")
             return SummaryDocument(
                 markdown=render_markdown(summary_data),
                 summary_data=summary_data,
@@ -643,17 +709,24 @@ async def _attach_chapter_screenshots(
         except Exception:
             LOGGER.exception("章节截图生成失败", extra={"chapter_id": plan.chapter_id})
             enriched_chapters.append(raw_chapter)
-            continue
-        _raise_if_cancelled(progress_reporter, cancellation)
-        enriched_chapters.append({**raw_chapter, "image_filename": plan.image_filename})
-        extracted_frames.append(
-            ExtractedChapterFrame(
-                chapter_id=plan.chapter_id,
-                timestamp_seconds=plan.timestamp_seconds,
-                image_filename=plan.image_filename,
-                path=screenshot_dir / plan.image_filename,
+        else:
+            _raise_if_cancelled(progress_reporter, cancellation)
+            enriched_chapters.append({**raw_chapter, "image_filename": plan.image_filename})
+            extracted_frames.append(
+                ExtractedChapterFrame(
+                    chapter_id=plan.chapter_id,
+                    timestamp_seconds=plan.timestamp_seconds,
+                    image_filename=plan.image_filename,
+                    path=screenshot_dir / plan.image_filename,
+                )
             )
-        )
+        processed_plans += 1
+        if progress_reporter is not None:
+            progress_reporter.update(
+                "extract_screenshots",
+                processed_plans * 100.0 / len(plans),
+                f"已处理章节插图 {processed_plans}/{len(plans)}；成功 {len(extracted_frames)} 张",
+            )
 
     summary_data["chapters"] = enriched_chapters
     return SummaryDocument(
@@ -839,9 +912,7 @@ def _contains_connection_failure(error: BaseException) -> bool:
 
 
 def _handle_transcribe_progress(progress_reporter: ProgressReporter, ratio: float) -> None:
-    """把转写器的内部 0.0-1.0 进度比换算成对外的 20%-75% 区间。
-
-    先做一次取消检查，再以 `20.0 + ratio * 55.0` 的线性映射推进进度。
+    """把转写器的内部 0.0-1.0 比例换算为本阶段 0%-100%。
 
     Args:
         progress_reporter: 进度上报端口。
@@ -850,7 +921,7 @@ def _handle_transcribe_progress(progress_reporter: ProgressReporter, ratio: floa
     _raise_if_cancelled(progress_reporter)
     progress_reporter.update(
         "transcribe",
-        20.0 + max(0.0, min(1.0, ratio)) * 55.0,
+        max(0.0, min(1.0, ratio)) * 100.0 if math.isfinite(ratio) else None,
         "正在识别视频中的讲话，转换为文字",
     )
 

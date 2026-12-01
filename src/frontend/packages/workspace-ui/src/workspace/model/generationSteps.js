@@ -8,21 +8,32 @@ const STEPS = [
   { id: "audio", label: "读取视频中的声音", lane: "main", stages: ["extract_audio"] },
   { id: "transcript", label: "识别讲话并转换为文字", lane: "main", stages: ["transcribe"] },
   { id: "load_text", label: "读取已有字幕", lane: "main", stages: ["load_manual_srt", "load_transcript", "extract_subtitles"] },
-  { id: "organize", label: "修正文字中的错字和断句", lane: "main", stages: ["enhance_transcript", "organize"] },
+  { id: "organize", label: "结合上下文校正术语与错字", lane: "main", stages: ["enhance_transcript", "organize"] },
   { id: "summarize", label: "整理章节和要点", lane: "main", stages: ["summarize"] },
   { id: "chapter_images", label: "为章节添加截图", lane: "main", stages: ["extract_screenshots"] },
   { id: "sample_frames", label: "选取视频画面", lane: "ai", stages: ["sample_frames"] },
-  { id: "ai_summary", label: "生成 AI 概括", lane: "ai", stages: ["generate_ai_summary", "understand_frames"] },
+  { id: "ai_summary", label: "生成 AI 概括", lane: "ai", stages: ["generate_ai_summary", "understand_frames", "reviewing_ai_summary", "rechecking_ai_summary"] },
   { id: "note_images", label: "为概括添加截图", lane: "ai", stages: ["note_images"] },
   { id: "visual", label: "结合画面完善内容", lane: "main", stages: ["enrich_visual_summary"] },
   { id: "publish", label: "保存文字、概括和截图", lane: "main", stages: ["publish"] },
-  { id: "auto_artifacts", label: "生成思维导图和知识卡片", lane: "main", stages: ["auto_artifacts", "auto_mindmap", "auto_knowledge_cards"] },
+  { id: "auto_artifacts", label: "安排后台生成思维导图和知识卡片", lane: "main", stages: ["auto_artifacts", "auto_mindmap", "auto_knowledge_cards"] },
 ];
 
 export function generationStageLabel(stage) {
+  if (stage === "llm_queue_wait") return "等待模型名额";
+  if (stage === "llm_queue_ready") return "等待模型响应";
+  if (stage === "llm_queue_cancelled") return "模型请求已取消";
+  if (stage === "llm_queue_requeued") return "上游等待超时，正在重新排队";
+  if (stage === "llm_retry_wait") return "模型服务暂时不可用，正在等待重试";
+  if (stage === "llm_retry_ready") return "正在重试模型请求";
   if (stage === "understand_frames") return "识别画面并生成概括";
+  if (stage === "reviewing_ai_summary") return "对照原文检查讲义完整性";
+  if (stage === "rechecking_ai_summary") return "补齐要点并复核讲义";
   if (stage === "finalize_ai_summary") return "等待概括生成";
   if (stage === "ai_summary_completed") return "概括已生成";
+  if (stage === "auto_artifacts") return "安排后台生成内容";
+  if (stage === "auto_mindmap") return "安排后台生成思维导图";
+  if (stage === "auto_knowledge_cards") return "安排后台生成知识卡片";
   if (stage === "reconnecting") return "同步进度";
   if (stage === "cancelling") return "正在停止";
   if (stage === "complete") return "当前步骤已完成";

@@ -90,7 +90,7 @@ class UpdateVideoNote:
         self._workspace = workspace
         self._index_refresher = index_refresher
 
-    def run(self, series_id: str, video_id: str, note_id: str, *, title: str, content: str) -> VideoNoteDTO | None:
+    def run(self, series_id: str, video_id: str, note_id: str, *, title: str, content: str, expected_version: int) -> VideoNoteDTO | None:
         """更新指定笔记并返回最新 DTO。
 
         Args:
@@ -99,6 +99,7 @@ class UpdateVideoNote:
             note_id: 笔记 ID。
             title: 新的笔记标题。
             content: 新的笔记正文（Markdown 文本）。
+            expected_version: 开始编辑时读取的版本；不允许缺省或自动替换。
 
         Returns:
             更新后的 `VideoNoteDTO`；笔记不存在时返回 `None`。
@@ -109,6 +110,7 @@ class UpdateVideoNote:
             note_id,
             title=title,
             content=content,
+            expected_version=expected_version,
         )
         if note is not None and self._index_refresher is not None:
             self._index_refresher.upsert_video(series_id, video_id)

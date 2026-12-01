@@ -32,6 +32,14 @@ class ControlPlaneConflictError(RuntimeError):
     """幂等键或活跃任务与已持久化状态冲突。"""
 
 
+class AiSummaryRequestConflictError(ControlPlaneConflictError):
+    """同一个 AI 概括请求标识对应不同的业务参数。"""
+
+
+class AiSummaryActiveConflictError(ControlPlaneConflictError):
+    """另一个 AI 概括任务正在使用当前视频。"""
+
+
 @dataclass(frozen=True)
 class SubmittedJob:
     id: str
@@ -396,7 +404,7 @@ class SqlControlPlaneRepository:
         )
         if record is None:
             return None
-        if record.expires_at <= session.scalar(select(func.now())):
+        if record.expires_at is not None and record.expires_at <= session.scalar(select(func.now())):
             session.delete(record)
             session.flush()
             return None
@@ -420,7 +428,7 @@ class SqlControlPlaneRepository:
             record = session.scalar(
                 select(IdempotencyKey).where(IdempotencyKey.scope_id == scope_id, IdempotencyKey.key == key)
             )
-            if record is None or record.expires_at <= datetime.now(timezone.utc):
+            if record is None or (record.expires_at is not None and record.expires_at <= session.scalar(select(func.now()))):
                 return None
             if record.request_hash != request_hash:
                 raise ControlPlaneConflictError("Idempotency key was reused with a different request.")

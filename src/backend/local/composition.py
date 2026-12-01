@@ -61,8 +61,16 @@ def build_local_container(root_dir: Path, *, workspace: Any):
 
     from backend.api.di.bootstrap import build_api_container
     from backend.core.quota import UnlimitedQuotaGuard, NoopUsageMeter
+    from backend.local.llm_request_limiter import LocalModelRequestLimiter
+    from backend.shared.llm.litellm_gateway import check_llm_cancellation
+    from backend.video_summary.infrastructure.config.settings import load_settings
 
     services_provider = LocalWorkspaceServicesProvider(workspace_id=workspace.workspace_id)
+    request_limiter = LocalModelRequestLimiter(
+        workspace.cache_root / "model-request-limits-v1",
+        ceiling=lambda: load_settings(root_dir / "config/settings.toml", root_dir).generation.summary_chunk_concurrency,
+        check_cancelled=check_llm_cancellation,
+    )
     container, services = build_api_container(
         root_dir,
         workspace_override=workspace,
@@ -71,6 +79,7 @@ def build_local_container(root_dir: Path, *, workspace: Any):
         quota_guard=UnlimitedQuotaGuard(),
         usage_meter=NoopUsageMeter(),
         capabilities=CapabilitySet(local_file_picker=True, model_download=True),
+        request_limiter=request_limiter,
     )
     services_provider.install_services(services)
     return container

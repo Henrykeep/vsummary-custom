@@ -54,6 +54,7 @@ export function applyChatStreamEvent(state, chatScopeKey, requestId, event) {
         upsertChatMessage(messages, appendThinkingDelta(messages, requestId, event.payload?.delta)), true);
     case "stage_started":
     case "stage_completed":
+    case "stage_cancelled":
       return transformChatThreadMessages(state, chatScopeKey, (messages) =>
         upsertChatMessage(messages, appendThinkingStage(messages, requestId, event)), true);
     case "thinking_completed":
@@ -317,7 +318,7 @@ function buildThinkingStage(event) {
     id: typeof payload.stage_id === "string" ? payload.stage_id : `${nodeId}-stage`,
     nodeId,
     label: typeof payload.label === "string" && payload.label.trim() ? payload.label.trim() : nodeId,
-    status: event?.type === "stage_started" ? "running" : "completed",
+    status: event?.type === "stage_started" ? "running" : event?.type === "stage_cancelled" ? "cancelled" : "completed",
     durationMs: typeof payload.duration_ms === "number" ? payload.duration_ms : null,
   };
 }

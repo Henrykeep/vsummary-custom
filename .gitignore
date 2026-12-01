@@ -10,7 +10,7 @@ config/settings.toml
 .vsummary/
 data/
 logs/
-runtime/
+/runtime/
 *.log
 
 # Python
@@ -27,10 +27,12 @@ venv/
 # Node / Frontend
 node_modules/
 dist/
+src/frontend/dist-*/
 .vite/
 
 # OS / Editor
 .DS_Store
 Thumbs.db
+nul
 .vscode/
 .idea/

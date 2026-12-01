@@ -1,3 +1,7 @@
+import { loadAiSummaryJobs } from "./aiSummaryJobs";
+import { knowledgeCardsForSelection } from "./knowledgeCardsState";
+
+export const MAX_VISUAL_INPUT_IMAGES = 20;
 export const defaultUiSettings={theme:'system',showTakeaways:true,transcriptEnhancementEnabled:true,webSearchEnabled:false,answerDetailLevel:'medium',talkCustomPrompt:'',mindmapVisualInput:'none',cardsVisualInput:'none',noteVisualMode:'off',chapterVisualMode:'screenshots',maxVisualInputImages:10};
 
 const PROCESSING_MODE_STORAGE_KEY = "vsummary.processing-mode";
@@ -119,17 +123,23 @@ export function isGenerationSnapshotActive(snapshot) {
 const CHAT_SESSION_STORAGE_KEY = "video-include.chat-sessions";
 const DEFAULT_CHAT_SESSION_TITLE = "当前对话";
 const NEW_CHAT_SESSION_TITLE_PREFIX = "新对话";
+let nextChatSessionIdentifier = 0;
 
-function createChatSessionMeta(sessionId, title, createdAt = Date.now(), updatedAt = createdAt) {
+export function createChatSessionIdentifier(scopeKey) {
+  return `${scopeKey}::${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${++nextChatSessionIdentifier}`}`;
+}
+
+function createChatSessionMeta(sessionId, title, createdAt = Date.now(), updatedAt = createdAt, temporary = false) {
   return {
     id: sessionId,
     title,
     createdAt,
     updatedAt,
+    ...(temporary ? { temporary: true } : {}),
   };
 }
 
-function normalizeChatSessionMeta(value) {
+export function normalizeChatSessionMeta(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
   }
@@ -140,7 +150,7 @@ function normalizeChatSessionMeta(value) {
   const title = typeof value.title === "string" && value.title.trim() ? value.title.trim() : DEFAULT_CHAT_SESSION_TITLE;
   const createdAt = typeof value.createdAt === "number" && Number.isFinite(value.createdAt) ? value.createdAt : Date.now();
   const updatedAt = typeof value.updatedAt === "number" && Number.isFinite(value.updatedAt) ? value.updatedAt : createdAt;
-  return createChatSessionMeta(id, title, createdAt, updatedAt);
+  return createChatSessionMeta(id, title, createdAt, updatedAt, value.temporary === true);
 }
 
 function loadChatSessionsState(storage=window.localStorage) {
@@ -217,13 +227,18 @@ export function persistChatSessionIdsByScope(chatSessionIdsByScope, chatSessionL
   if (typeof window === "undefined") {
     return;
   }
-  storage.setItem(
-    CHAT_SESSION_STORAGE_KEY,
-    JSON.stringify({
-      activeSessionIdsByScope: chatSessionIdsByScope ?? {},
-      sessionListsByScope: chatSessionListsByScope ?? {},
-    }),
-  );
+  try {
+    storage.setItem(
+      CHAT_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        activeSessionIdsByScope: chatSessionIdsByScope ?? {},
+        sessionListsByScope: chatSessionListsByScope ?? {},
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function getChatSessionIdForScope(chatSessionIdsByScope, scopeKey) {
@@ -266,8 +281,9 @@ export function resolveChatSessionsForScope(chatSessionIdsByScope, chatSessionLi
   if (!sessions.length) {
     const legacySessionId = typeof nextIds[scopeKey] === "string" && nextIds[scopeKey].trim()
       ? nextIds[scopeKey].trim()
-      : scopeKey;
-    sessions = [createChatSessionMeta(legacySessionId, DEFAULT_CHAT_SESSION_TITLE)];
+      : null;
+    sessions = [createChatSessionMeta(legacySessionId ?? createChatSessionIdentifier(scopeKey),
+      DEFAULT_CHAT_SESSION_TITLE, Date.now(), Date.now(), !legacySessionId)];
     nextLists[scopeKey] = sessions;
   }
   const candidateActiveId = typeof nextIds[scopeKey] === "string" && nextIds[scopeKey].trim()
@@ -297,8 +313,23 @@ export function appendChatSessionForScope(chatSessionListsByScope, scopeKey, ses
   }
   const nextLists = { ...(chatSessionListsByScope ?? {}) };
   const existingSessions = getChatSessionListForScope(nextLists, scopeKey);
-  nextLists[scopeKey] = [sessionMeta, ...existingSessions];
+  nextLists[scopeKey] = [sessionMeta, ...existingSessions.filter((session) => session.id !== sessionMeta.id)];
   return nextLists;
+}
+
+export function mergeChatSessionDirectory(chatSessionListsByScope, scopeKey, directory, removedIds = []) {
+  const removed = new Set(removedIds);
+  const local = getChatSessionListForScope(chatSessionListsByScope, scopeKey);
+  const entries = new Map();
+  for (const entry of [...local, ...directory]) {
+    const normalized = normalizeChatSessionMeta(entry);
+    if (normalized && !removed.has(normalized.id)) {
+      const previous = entries.get(normalized.id);
+      if (!previous || normalized.updatedAt >= previous.updatedAt) entries.set(normalized.id, normalized);
+    }
+  }
+  return { ...(chatSessionListsByScope ?? {}), [scopeKey]: [...entries.values()]
+    .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id)) };
 }
 
 export function removeChatSessionForScope(chatSessionListsByScope, scopeKey, sessionId) {
@@ -412,6 +443,8 @@ export function createInitialWorkspaceState({storage=window.localStorage,ui={},p
     tools: null,
     summary: null,
     aiSummary: null,
+    videoContentReadsByKey: {},
+    videoContentReadSelectionId: 0,
     mindmap: null,
     knowledgeCards: null,
     notes: null,
@@ -424,8 +457,12 @@ export function createInitialWorkspaceState({storage=window.localStorage,ui={},p
     citationFocus: null,
     seriesMindmap: null,
     seriesMindmapLoading: false,
+    seriesMindmapError: "",
+    seriesMindmapReadRevision: 0,
+    seriesMindmapReadRequestId: null,
     generatingSeriesMindmap: false,
     seriesOverviewSummariesByVideoId: {},
+    seriesOverviewStatusByVideoId: {},
     seriesOverviewLoading: false,
     seriesSelectedNodeId: null,
     generatingVideoKey: null,
@@ -452,15 +489,26 @@ export function createInitialWorkspaceState({storage=window.localStorage,ui={},p
     summaryLoading: false,
     aiSummaryLoading: false,
     generatingAiSummary: false,
+    aiSummaryJobsByKey: loadAiSummaryJobs(storage),
+    aiSummaryNotice: "",
     mindmapLoading: false,
+    mindmapError: "",
+    mindmapReadRevision: 0,
+    mindmapReadRequestId: null,
     knowledgeCardsLoading: false,
     knowledgeCardsGenerating: false,
     knowledgeCardsGenerationProgress: null,
     knowledgeCardsFeedback: null,
+    knowledgeCardsTasksByKey: {},
+    knowledgeCardsByVideoKey: {},
+    knowledgeCardsError: "",
+    knowledgeCardsReadRevision: 0,
+    knowledgeCardsReadRequestId: null,
     notesLoading: false,
     savingNote: false,
     fasterWhisperModels: [],
     fasterWhisperModelsLoading: false,
+    fasterWhisperModelsError: "",
     ragModels: [],
     ragModelsLoading: false,
     ragModelsError: "",
@@ -474,6 +522,11 @@ export function createInitialWorkspaceState({storage=window.localStorage,ui={},p
     chatSessionIdsByScope,
     chatSessionListsByScope,
     chatMessages: [],
+    chatDirectoryByScope: {},
+    chatRemovedSessionIdsByScope: {},
+    chatRecoveryErrorByScope: {},
+    chatErrorByScope: {},
+    chatRecoveryRequestId: null,
     chatPending: false,
     chatRecoveryLoading: false,
     contextUsageByScope: {},
@@ -530,8 +583,13 @@ export function createLibraryHomeState(library, currentState) {
     tools: null,
     summary: null,
     mindmap: null,
-    knowledgeCards: null,
-    knowledgeCardsFeedback: null,
+    mindmapError: "",
+    mindmapReadRequestId: null,
+    seriesMindmap: null,
+    seriesMindmapError: "",
+    seriesMindmapReadRequestId: null,
+    seriesMindmapLoading: false,
+    ...knowledgeCardsForSelection(currentState, null, null),
     notes: null,
     selectedSeriesId: null,
     selectedVideoId: null,
@@ -562,7 +620,8 @@ export function createSummaryLoadedState(summary, currentState) {
     ...currentState,
     summary,
     summaryLoading: false,
-    selectedChapterId: summary?.chapters?.[0]?.id ?? null,
+    selectedChapterId: summary?.chapters?.some((chapter) => chapter.id === currentState.selectedChapterId)
+      ? currentState.selectedChapterId : summary?.chapters?.[0]?.id ?? null,
   };
 }
 
@@ -571,6 +630,8 @@ export function createMindmapLoadedState(mindmap, currentState) {
     ...currentState,
     mindmap,
     mindmapLoading: false,
+    mindmapError: "",
+    mindmapReadRequestId: null,
     selectedNodeId: mindmap?.children?.[0]?.id ?? mindmap?.id ?? null,
   };
 }
@@ -637,4 +698,9 @@ export function resetUiSettings() {
   return { ...defaultUiSettings };
 }
 
-export function normalizeUiSettings(value){return {...defaultUiSettings,...value,theme:['light','dark','system'].includes(value?.theme)?value.theme:'system'};}
+export function normalizeUiSettings(value){
+  const maxVisualInputImages = Number.isFinite(value?.maxVisualInputImages)
+    ? Math.min(MAX_VISUAL_INPUT_IMAGES, Math.max(1, Math.trunc(value.maxVisualInputImages)))
+    : defaultUiSettings.maxVisualInputImages;
+  return {...defaultUiSettings,...value,theme:['light','dark','system'].includes(value?.theme)?value.theme:'system',maxVisualInputImages};
+}

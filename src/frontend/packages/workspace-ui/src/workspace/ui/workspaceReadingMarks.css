@@ -1,0 +1,116 @@
+.workspace-selection-toolbar {
+  position: fixed;
+  z-index: 70;
+  left: 50%;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(31rem, calc(100vw - 1.5rem));
+  border: 1px solid rgb(var(--line));
+  border-radius: 1rem;
+  background: rgb(var(--surface));
+  padding: .85rem;
+  color: rgb(var(--body));
+  box-shadow: 0 12px 40px rgb(24 23 21 / .16);
+}
+.workspace-selection-quote-row { display: flex; align-items: flex-start; gap: .6rem; }
+.workspace-selection-quote { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: .8rem; line-height: 1.5; }
+.workspace-selection-quote-row > button { flex: 0 0 auto; padding: .25rem; border-radius: 50%; }
+.workspace-selection-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
+.workspace-selection-actions > button, .workspace-reading-mark-actions > button, .workspace-selection-error > button { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; border: 1px solid rgb(var(--line)); border-radius: 999px; padding: .4rem .65rem; font-size: .75rem; line-height: 1.35; }
+.workspace-selection-actions > button:first-child { background: rgb(var(--strong)); border-color: rgb(var(--strong)); color: rgb(var(--surface)); }
+.workspace-selection-saved { display: flex; align-items: center; gap: .65rem; width: min(27rem, calc(100vw - 1.5rem)); }
+.workspace-selection-saved > svg { color: rgb(var(--workspace-accent-color)); flex-shrink: 0; }
+.workspace-selection-saved > p { flex: 1; font-size: .85rem; }
+.workspace-selection-saved > button { padding: .4rem; font-size: .78rem; color: rgb(var(--subtle)); border-radius: .5rem; }
+.workspace-selection-saved > button:hover { color: rgb(var(--strong)); background: rgb(var(--sunken)); }
+.workspace-selection-toolbar button:focus-visible, .workspace-reading-marks button:focus-visible, .workspace-reading-marks input:focus-visible, .workspace-reading-marks select:focus-visible { outline: 2px solid rgb(var(--workspace-accent-color)); outline-offset: 3px; }
+.workspace-selection-toolbar button:disabled, .workspace-reading-marks button:disabled { opacity: .5; cursor: not-allowed; }
+.workspace-selection-hint { margin-top: .55rem; font-size: .65rem; line-height: 1.5; color: rgb(var(--faint)); }
+.workspace-selection-error { margin-top: .55rem; display: grid; gap: .4rem; font-size: .75rem; line-height: 1.5; }
+.workspace-selection-error > button { justify-self: start; }
+.workspace-reading-marks { min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+.workspace-reading-marks-dialog { border-radius: 12px; }
+.workspace-reading-marks-dialog > button[aria-label="关闭"] { min-width: 40px; min-height: 40px; border-radius: 6px; }
+.workspace-reading-marks-dialog-body { margin-top: 20px; }
+.workspace-reading-marks-guide { padding: .5rem 1rem 1rem; }
+.workspace-reading-marks-guide-intro { display: grid; gap: .5rem; }
+.workspace-reading-marks-guide-intro > svg { color: rgb(var(--workspace-accent-color)); margin-bottom: .3rem; }
+.workspace-reading-marks-guide-intro > h4 { font-family: var(--font-editorial); font-size: 1.25rem; font-weight: 600; color: rgb(var(--strong)); }
+.workspace-reading-marks-guide-intro > p, .workspace-reading-marks-steps p, .workspace-reading-marks-kind-hint { font-size: .8rem; line-height: 1.75; color: rgb(var(--subtle)); }
+.workspace-reading-marks-steps { display: grid; gap: 1.15rem; margin: 1.5rem 0; }
+.workspace-reading-marks-steps > li { display: flex; align-items: flex-start; gap: .85rem; }
+.workspace-reading-marks-steps > li > span { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 1.65rem; height: 1.65rem; border-radius: 50%; background: rgb(var(--sunken)); color: rgb(var(--subtle)); font-size: .75rem; }
+.workspace-reading-marks-steps strong { display: block; font-size: .9rem; font-weight: 500; margin-bottom: .15rem; }
+.workspace-reading-marks-kind-hint { border-top: 1px solid rgb(var(--line)); padding-top: 1rem; }
+.workspace-reading-marks-start { display: inline-flex; align-items: center; justify-content: center; gap: .7rem; margin-top: 1.2rem; padding: .7rem 1.1rem; background: rgb(var(--strong)); color: rgb(var(--surface)); border-radius: .75rem; font-size: .85rem; }
+.workspace-reading-marks-text-action { display: block; margin-top: .9rem; font-size: .8rem; color: rgb(var(--subtle)); }
+.workspace-reading-marks-loading, .workspace-reading-marks-no-match { padding: 2rem 1rem; text-align: center; color: rgb(var(--subtle)); font-size: .85rem; }
+.workspace-reading-marks-no-match h4 { font-weight: 500; color: rgb(var(--strong)); margin-bottom: .5rem; }
+.workspace-reading-marks-no-match p { font-size: .8rem; }
+.workspace-reading-marks-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 1rem; }
+.workspace-reading-marks-tools > span { font-size: .75rem; color: rgb(var(--subtle)); white-space: nowrap; }
+.workspace-reading-marks-tools > div { display: flex; flex-wrap: wrap; gap: .4rem; }
+.workspace-reading-marks-tools button { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; gap: .35rem; padding: .4rem .5rem; border-radius: .375rem; font-size: .75rem; color: rgb(var(--subtle)); white-space: nowrap; }
+.workspace-reading-marks-tools button[aria-label="重新读取摘录与书签"] { min-width: 40px; }
+.workspace-reading-marks-tools button:hover { background: rgb(var(--sunken)); color: rgb(var(--strong)); }
+.workspace-reading-marks-tools button[aria-pressed="true"] { background: rgb(var(--sunken)); color: rgb(var(--strong)); }
+.workspace-reading-mark-filter-panel { display: grid; gap: .8rem; background: rgb(var(--soft)); border-radius: .5rem; padding: 1rem; }
+.workspace-reading-mark-kinds { display: flex; gap: .25rem; border-bottom: 1px solid rgb(var(--line)); }
+.workspace-reading-mark-kinds > button { min-height: 40px; padding: .5rem 1rem; font-size: .8125rem; color: rgb(var(--subtle)); }
+.workspace-reading-mark-kinds > button[aria-pressed="true"] { background: rgb(var(--workspace-accent-color) / .045); box-shadow: inset 0 -2px rgb(var(--workspace-accent-color)); color: rgb(var(--workspace-accent-color)); font-weight: 600; }
+.workspace-reading-mark-applied { display: flex; align-items: baseline; gap: .5rem; font-size: .75rem; color: rgb(var(--subtle)); }
+.workspace-reading-mark-applied > p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.workspace-reading-mark-applied > button { flex-shrink: 0; padding: .35rem; text-decoration: underline; text-underline-offset: 3px; }
+.workspace-reading-mark-search { display: flex; min-width: 0; align-items: center; gap: .5rem; border: 1px solid rgb(var(--line)); border-radius: .5rem; padding: .25rem .4rem .25rem .75rem; }
+.workspace-reading-mark-search > svg { flex-shrink: 0; color: rgb(var(--faint)); }
+.workspace-reading-mark-search input { min-width: 0; min-height: 40px; flex: 1; background: transparent; font-size: .875rem; padding: .3rem .15rem; }
+.workspace-reading-mark-search button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; min-width: 40px; flex-shrink: 0; border-radius: .375rem; background: rgb(var(--sunken)); padding: .35rem .55rem; font-size: .8125rem; }
+.workspace-reading-mark-search button[aria-label="清空摘录搜索"] { background: transparent; }
+.workspace-reading-mark-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
+.workspace-reading-mark-filters label { display: flex; min-width: 0; flex-direction: column; gap: .3rem; font-size: .72rem; color: rgb(var(--subtle)); }
+.workspace-reading-mark-filters select { width: 100%; min-width: 0; min-height: 40px; border: 1px solid rgb(var(--line)); border-radius: .375rem; padding: .45rem .5rem; background: rgb(var(--surface)); color: rgb(var(--body)); font-size: .8125rem; }
+.workspace-reading-mark-group { display: flex; min-width: 0; flex-direction: column; gap: .6rem; }
+.workspace-reading-mark-group > h3 { display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; font-size: .9rem; font-weight: 600; color: rgb(var(--strong)); }
+.workspace-reading-mark-group > h3 > span { font-size: .7rem; font-weight: 400; color: rgb(var(--faint)); }
+.workspace-reading-mark-export { display: flex; flex-direction: column; gap: .6rem; border-top: 1px solid rgb(var(--line)); padding-top: 1rem; }
+.workspace-reading-mark-export-content { display: flex; flex-direction: column; gap: .6rem; }
+.workspace-reading-mark-export > .workspace-reading-marks-export-toggle { align-self: flex-start; border: 0; color: rgb(var(--subtle)); padding-left: 0; }
+.workspace-reading-mark-export p { font-size: .73rem; line-height: 1.6; overflow-wrap: anywhere; }
+.workspace-reading-mark-export p:not(.text-warning) { color: rgb(var(--subtle)); }
+.workspace-reading-mark-export-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.workspace-reading-mark-export button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; border: 1px solid rgb(var(--line)); border-radius: .65rem; padding: .45rem .65rem; font-size: .75rem; }
+.workspace-reading-mark-export-actions > button:first-child { background: rgb(var(--sunken)); }
+.workspace-reading-mark-export-result { display: flex; flex-direction: column; gap: .65rem; border: 1px solid rgb(var(--line)); border-radius: .8rem; padding: .85rem; background: rgb(var(--soft)); }
+.workspace-reading-mark-export-path { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .25rem .5rem; }
+.workspace-reading-mark-export-path > strong { font-size: .73rem; color: rgb(var(--strong)); }
+.workspace-reading-mark-export-path > code { grid-row: 2; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: .7rem; line-height: 1.55; color: rgb(var(--subtle)); }
+.workspace-reading-mark-export-path > button { grid-column: 2; grid-row: 1 / 3; }
+.workspace-reading-mark-list { display: flex; flex-direction: column; gap: .8rem; }
+.workspace-reading-mark-item { display: flex; min-width: 0; flex-direction: column; gap: .75rem; border: 1px solid rgb(var(--line)); border-radius: .5rem; background: rgb(var(--surface)); padding: 1rem; }
+.workspace-reading-mark-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; }
+.workspace-reading-mark-heading strong { display: flex; min-width: 0; align-items: baseline; gap: .4rem; font-size: .9375rem; overflow-wrap: anywhere; }
+.workspace-reading-mark-heading strong > svg { flex-shrink: 0; }
+.workspace-reading-mark-heading > span { flex-shrink: 0; font-size: .7rem; color: rgb(var(--faint)); }
+.workspace-reading-mark-location { display: grid; gap: .2rem; font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; color: rgb(var(--subtle)); }
+.workspace-reading-mark-item blockquote { border-left: 2px solid rgb(var(--workspace-accent-color) / .35); padding: .25rem 0 .25rem .8rem; font-size: .875rem; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; color: rgb(var(--body)); }
+.workspace-reading-mark-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .4rem; }
+.workspace-reading-mark-actions > button { min-height: 40px; padding: .5rem .75rem; border-radius: .375rem; font-size: .8125rem; }
+.workspace-reading-mark-actions > button:first-child { margin-right: auto; color: rgb(var(--workspace-accent-color)); }
+.workspace-reading-mark-actions > button:last-child { border-color: transparent; color: rgb(var(--subtle)); }
+.workspace-reading-mark-actions > button:last-child:hover { color: rgb(var(--color-danger)); background: rgb(var(--color-danger-bg)); }
+.workspace-reading-target { background: rgb(var(--workspace-accent-color) / .09); outline: 1px solid rgb(var(--workspace-accent-color) / .25); outline-offset: 3px; border-radius: .2rem; }
+@media (max-width: 420px) {
+  .workspace-reading-marks-dialog { padding: 20px 16px; }
+  .workspace-reading-marks-guide { padding: .25rem 0 .75rem; }
+  .workspace-reading-marks-guide-intro > h4 { font-size: 1.1rem; }
+  .workspace-reading-marks-start { width: 100%; }
+  .workspace-reading-marks-tools { gap: .4rem; }
+  .workspace-reading-marks-tools button { padding: .4rem .25rem; font-size: .75rem; }
+  .workspace-reading-mark-filters { grid-template-columns: minmax(0, 1fr); }
+  .workspace-reading-mark-export-actions > button { width: 100%; }
+  .workspace-reading-mark-export-path { grid-template-columns: minmax(0, 1fr); }
+  .workspace-reading-mark-export-path > button { grid-column: 1; grid-row: 3; justify-self: start; }
+  .workspace-selection-toolbar { padding: .7rem; }
+  .workspace-selection-actions > button { flex-grow: 1; min-height: 2.1rem; }
+  .workspace-selection-hint { font-size: .65rem; }
+}

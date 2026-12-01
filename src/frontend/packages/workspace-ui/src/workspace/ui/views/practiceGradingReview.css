@@ -1,0 +1,53 @@
+.practice-grading-review {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.practice-grading-review-disclosure > .workspace-disclosure-trigger {
+  width: 100%;
+  align-items: flex-start;
+}
+
+.practice-grading-review-disclosure > .workspace-disclosure-trigger > span {
+  min-width: 0;
+  flex: 1;
+}
+
+.practice-grading-review-summary {
+  display: block;
+  color: rgb(var(--strong));
+  line-height: 1.6;
+}
+
+.practice-grading-review-notice {
+  display: block;
+  margin-top: 5px;
+  color: rgb(var(--faint));
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.65;
+}
+
+.practice-grading-review-disclosure > .workspace-disclosure-trigger > .workspace-disclosure-chevron {
+  margin-top: 4px;
+}
+
+.practice-grading-review .workspace-markdown-content {
+  min-width: 0;
+}
+
+.practice-grading-review .workspace-markdown-content pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.practice-grading-review .workspace-markdown-content code {
+  overflow-wrap: anywhere;
+}
+
+.practice-grading-review .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}

@@ -1,9 +1,15 @@
 import { isPlaygroundSeries } from "./workspaceControllerConstants";
 import { buildVideoKey } from "./workspaceControllerUtils";
+import { loadAiSummaryJobs, matchesAiSummaryOperation, persistAiSummaryJobChange, persistAiSummaryJobs } from "./aiSummaryJobs";
 import { buildSeriesGenerationTaskKey, buildVideoGenerationTaskKey, getGenerationTaskForSelection, isGenerationSnapshotActive } from "./workspaceState";
+import { DEFAULT_AI_SUMMARY_TEMPLATE } from "./aiSummaryTemplates";
 export function createWorkspaceContentActionFactory(api){
 const {cancelSeriesSummaries,cancelDurableJob,cancelVideoDownload,cancelVideoSummary,createVideoNote,deleteSeries,deleteVideoNote,deleteVideoSource,renameSeries,renameVideoSource,generateSeriesMindmap,loadSeriesMindmap,generateVideoKnowledgeCards,generateVideoAiSummary,generateVideoMindmap,generateSeriesSummaries,generateVideoSummary,processAgentVideo,restoreAutomaticTranscriptAndGenerateVideoSummary,loadWorkspaceLibrary,loadVideoSummary,loadVideoAiSummary,loadVideoNotes,loadVideoKnowledgeCards,loadVideoMindmap,loadVideoTools,loadVideoSummaryMarkdown,loadVideoTranscriptMarkdown,resolveLinkedSeries,resolveLinkedVideo,resolveBilibiliInboxVideo,startVideoDownload,subscribeDurableJobProgress,updateVideoNote,updateVideoAiSummary,updateVideoSummary,updateVideoTranscript,uploadSrtAndGenerateVideoSummary}=api;
+const {loadJob,toProgressSnapshot}=api;
 const activeVideoGenerationKeys = new Set();
+const activeAiSummarySubmissions = new Set();
+const activeKnowledgeCardsSubmissions = new Set();
+let nextKnowledgeCardsSequence = 0;
 let nextSeriesRunSequence = 0;
 
 function createSeriesRunId(seriesId) {
@@ -120,39 +126,32 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
   }
 
   async function onGenerateKnowledgeCards() {
-    if (!state.selectedSeriesId || !state.selectedVideoId) {
+    if (state.selectedContextType !== "video" || !state.selectedSeriesId || !state.selectedVideoId) {
       return;
     }
-
-    dispatch({ type: "knowledge_cards_generation_started", startedAt: Date.now() / 1000 });
+    const seriesId = state.selectedSeriesId;
+    const videoId = state.selectedVideoId;
+    const videoKey = buildVideoKey(seriesId, videoId);
+    const existing = state.knowledgeCardsTasksByKey?.[videoKey];
+    if (activeKnowledgeCardsSubmissions.has(videoKey) || existing?.pendingSubmission
+      || isGenerationSnapshotActive(existing?.snapshot) || existing?.resultPending || existing?.syncPaused) return;
+    activeKnowledgeCardsSubmissions.add(videoKey);
+    const operationId = `${Date.now()}:${++nextKnowledgeCardsSequence}`;
+    const scope = { seriesId, videoId, operationId };
+    dispatch({ type: "knowledge_cards_generation_started", ...scope, startedAt: Date.now() / 1000 });
     try {
-      const seriesId = state.selectedSeriesId;
-      const videoId = state.selectedVideoId;
       const submitted = await generateVideoKnowledgeCards(seriesId, videoId);
-      const unsubscribe = subscribeDurableJobProgress(submitted.jobId, async (snapshot) => {
-        dispatch({ type: "knowledge_cards_generation_progress_updated", snapshot });
-        if (snapshot.status === "completed") {
-          unsubscribe();
-          const cards = await loadVideoKnowledgeCards(seriesId, videoId);
-          dispatch({
-            type: "knowledge_cards_loaded",
-            cards,
-            feedbackTone: "success",
-            feedbackMessage: Array.isArray(cards?.cards) && cards.cards.length
-              ? `已生成 ${cards.cards.length} 张知识卡片`
-              : "知识卡片已生成，但这次没有抽取出稳定卡片",
-          });
-        }
-        if (snapshot.status === "failed" || snapshot.status === "cancelled") {
-          unsubscribe();
-          dispatch({ type: "load_failed", message: snapshot.error || snapshot.detail || "知识卡片生成失败" });
-        }
-      });
+      dispatch({ type: "knowledge_cards_generation_submitted", ...scope, jobId: submitted.jobId,
+        snapshot: { status: submitted.status, stage: "queued", detail: "知识卡片任务已进入队列", progress: null } });
     } catch (error) {
       dispatch({
-        type: "load_failed",
+        type: "knowledge_cards_generation_failed",
+        ...scope,
+        status: "failed",
         message: error instanceof Error ? error.message : "知识卡片生成失败",
       });
+    } finally {
+      activeKnowledgeCardsSubmissions.delete(videoKey);
     }
   }
 
@@ -160,7 +159,7 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
     dispatch({ type: "knowledge_cards_feedback_cleared" });
   }
 
-  async function onGenerateVideo(aiSummaryTemplate = "general") {
+  async function onGenerateVideo(aiSummaryTemplate = DEFAULT_AI_SUMMARY_TEMPLATE) {
     if (!state.selectedSeriesId || !state.selectedVideoId) {
       return;
     }
@@ -182,9 +181,7 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
     if (processingMode === "transcript") {
       generationOptions.processingMode = processingMode;
     }
-    if (aiSummaryTemplate !== "general") {
-      generationOptions.aiSummaryTemplate = aiSummaryTemplate;
-    }
+    generationOptions.aiSummaryTemplate = aiSummaryTemplate;
 
     try {
       const submission = await generateVideoSummary(seriesId, videoId, generationOptions);
@@ -356,50 +353,212 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
   }
 
   async function downloadLinkedVideo(seriesId, videoId, options = {}) {
+    if (options.signal?.aborted) {
+      throw new DOMException("任务已取消", "AbortError");
+    }
     dispatch({ type: "video_download_started", seriesId, videoId });
-    const submitted = await startVideoDownload(seriesId, videoId);
+    let submitted = null;
+    let aborted = false;
+    let cancelSent = false;
+    let abortWait = null;
+
+    function requestCancel() {
+      if (cancelSent) return Promise.resolve();
+      cancelSent = true;
+      dispatch({ type: "video_download_cancel_requested", seriesId, videoId });
+      if (!submitted?.jobId) return Promise.resolve();
+      return Promise.resolve(cancelVideoDownload?.(seriesId, videoId)).catch(() => {});
+    }
+
+    function abort() {
+      if (aborted) return;
+      aborted = true;
+      void requestCancel();
+      if (abortWait) {
+        const stop = abortWait;
+        abortWait = null;
+        stop();
+      }
+    }
+    options.signal?.addEventListener("abort", abort, { once: true });
+
+    try {
+      submitted = await startVideoDownload(seriesId, videoId);
+    } catch (error) {
+      options.signal?.removeEventListener("abort", abort);
+      if (!aborted && !options.signal?.aborted) {
+        dispatch({
+          type: "video_download_failed",
+          seriesId,
+          videoId,
+          error: errorMessage(error, "视频下载失败"),
+        });
+      }
+      throw error;
+    }
+    if (aborted || options.signal?.aborted) {
+      await requestCancel();
+      options.signal?.removeEventListener("abort", abort);
+      dispatch({ type: "video_download_cancelled", seriesId, videoId });
+      throw new DOMException("任务已取消", "AbortError");
+    }
+
     await new Promise((resolve, reject) => {
-      const cancelTimer = options.cancelCheck
-        ? window.setInterval(() => {
-            if (options.cancelCheck()) {
-              cleanup();
-              dispatch({ type: "video_download_cancelled", seriesId, videoId });
-              reject(new Error("任务已取消"));
-            }
-          }, 250)
-        : null;
+      let stopped = false;
       let unsubscribe = null;
+      let recoveryTimer = null;
+      let recoveryAttempts = 0;
+      let lastProgress = null;
+      let latestSnapshot = null;
+      abortWait = () => {
+        if (stopped) return;
+        cleanup();
+        dispatch({ type: "video_download_cancelled", seriesId, videoId });
+        reject(new DOMException("任务已取消", "AbortError"));
+      };
+
       function cleanup() {
-        unsubscribe?.();
-        if (cancelTimer != null) {
-          window.clearInterval(cancelTimer);
+        stopped = true;
+        abortWait = null;
+        options.signal?.removeEventListener("abort", abort);
+        if (recoveryTimer != null) {
+          window.clearTimeout(recoveryTimer);
+          recoveryTimer = null;
+        }
+        const close = unsubscribe;
+        unsubscribe = null;
+        try {
+          close?.();
+        } catch {
+          // 订阅清理失败不能覆盖已经确定的任务结果。
         }
       }
-      unsubscribe = subscribeDurableJobProgress(submitted.jobId, async (snapshot) => {
-        if (snapshot.status === "running" || snapshot.status === "completed") {
+
+      function settleError(error) {
+        if (stopped) return;
+        cleanup();
+        reject(error);
+      }
+
+      function settleSuccess() {
+        if (stopped) return;
+        cleanup();
+        resolve();
+      }
+
+      function emitSnapshot(snapshot) {
+        if (stopped || !snapshot) return;
+        latestSnapshot = snapshot;
+        const rawProgress = snapshot.stageProgress ?? snapshot.progress;
+        if (typeof rawProgress === "number" && Number.isFinite(rawProgress)) {
+          lastProgress = Math.max(lastProgress ?? 0, Math.max(0, Math.min(100, rawProgress)));
           dispatch({
             type: "video_download_progress_updated",
             seriesId,
             videoId,
-            progress: snapshot.stageProgress ?? snapshot.progress,
+            progress: lastProgress,
           });
         }
-        if (snapshot.status === "completed") {
-          cleanup();
-          resolve();
+        options.onProgress?.({
+          ...snapshot,
+          progress: lastProgress,
+        });
+      }
+
+      function scheduleRecovery(delay = 0) {
+        if (stopped || recoveryTimer != null) return;
+        recoveryTimer = window.setTimeout(() => {
+          recoveryTimer = null;
+          void readJobStatus();
+        }, delay);
+      }
+
+      async function readJobStatus() {
+        if (stopped) return;
+        if (typeof loadJob !== "function" || typeof toProgressSnapshot !== "function") {
+          settleError(new Error("下载仍在后台继续，但当前无法读取任务状态。可稍后打开视频检查结果，不要重复下载。"));
+          return;
         }
-        if (snapshot.status === "cancelled") {
-          cleanup();
+        try {
+          const raw = await loadJob(submitted.jobId);
+          if (stopped) return;
+          if (!raw || !raw.status) throw new Error("下载任务状态响应无效");
+          recoveryAttempts = 0;
+          receive({
+            ...toProgressSnapshot({
+              ...raw,
+              job_id: raw.job_id ?? raw.jobId ?? submitted.jobId,
+              progress: raw.progress ?? raw.job_progress ?? raw.jobProgress ?? raw.stage_progress,
+              detail: raw.detail ?? raw.failure_detail,
+              error: raw.error ?? (raw.status === "failed" ? raw.failure_detail : null),
+            }),
+            sequence: Number.isInteger(raw.sequence) ? raw.sequence : null,
+            connectionLost: false,
+          });
+        } catch (error) {
+          if (stopped) return;
+          recoveryAttempts += 1;
+          if (error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) {
+            settleError(new Error(`无法读取下载任务状态：${errorMessage(error, "请求失败")}。请打开课程查看结果，不要重复下载。`));
+            return;
+          }
+          if (recoveryAttempts >= 5) {
+            settleError(new Error("下载仍在后台继续，但进度连接多次中断。请打开课程查看结果，不要重复下载。"));
+            return;
+          }
+          options.onProgress?.({
+            ...(latestSnapshot ?? {}),
+            status: latestSnapshot?.status ?? "running",
+            progress: lastProgress,
+            connectionLost: true,
+            detail: "进度连接暂时中断，正在重新读取任务状态；后台下载不会因此重复。",
+          });
+        } finally {
+          if (!stopped && latestSnapshot?.status !== "completed"
+            && latestSnapshot?.status !== "failed" && latestSnapshot?.status !== "cancelled") {
+            scheduleRecovery(2000);
+          }
+        }
+      }
+
+      function receive(snapshot) {
+        if (stopped || !snapshot) return;
+        const status = snapshot.status;
+        if (status === "queued" || status === "running" || status === "retrying"
+          || status === "cancelling" || status === "waiting_children" || status === "completed") {
+          emitSnapshot(snapshot);
+        }
+        if (snapshot.connectionLost) scheduleRecovery(0);
+        if (status === "completed") {
+          if (lastProgress !== 100) {
+            dispatch({ type: "video_download_progress_updated", seriesId, videoId, progress: 100 });
+            options.onProgress?.({ ...snapshot, progress: 100 });
+          }
+          settleSuccess();
+        } else if (status === "cancelled") {
           dispatch({ type: "video_download_cancelled", seriesId, videoId });
-          reject(new Error("任务已取消"));
-        }
-        if (snapshot.status === "failed") {
-          cleanup();
+          settleError(new DOMException(snapshot.detail || "下载已取消", "AbortError"));
+        } else if (status === "failed") {
           const message = snapshot.error || snapshot.detail || "视频下载失败";
           dispatch({ type: "video_download_failed", seriesId, videoId, error: message });
-          reject(new Error(message));
+          settleError(new Error(message));
         }
-      });
+      }
+
+      try {
+        const returned = subscribeDurableJobProgress(submitted.jobId, receive);
+        if (stopped) {
+          try {
+            returned?.();
+          } catch {
+            // 同步终态之后到达的订阅句柄需要单独清理。
+          }
+        } else {
+          unsubscribe = returned;
+        }
+      } catch (error) {
+        settleError(error);
+      }
     });
   }
 
@@ -578,7 +737,7 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
   }
   async function onCreateNote(note) {
     if (!state.selectedSeriesId || !state.selectedVideoId || !selectedVideo) {
-      return;
+      return false;
     }
 
     dispatch({ type: "note_save_started" });
@@ -595,66 +754,168 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
         videoTitle: selectedVideo.title,
         note: createdNote,
       });
+      return true;
     } catch (error) {
       dispatch({
         type: "load_failed",
         message: error instanceof Error ? error.message : "笔记保存失败",
       });
+      return false;
     }
   }
 
-  async function onGenerateAiSummary(template = "general") {
-    if (!state.selectedSeriesId || !state.selectedVideoId) return;
-    dispatch({ type: "ai_summary_generation_started" });
+  async function submitAiSummary(operation) {
+    const { seriesId, videoId, template, requestId } = operation;
+    const videoKey = buildVideoKey(seriesId, videoId);
+    if (activeAiSummarySubmissions.has(videoKey)) return false;
+    activeAiSummarySubmissions.add(videoKey);
     try {
-      const seriesId = state.selectedSeriesId;
-      const videoId = state.selectedVideoId;
-      const submitted = await generateVideoAiSummary(seriesId, videoId, template);
-      const unsubscribe = subscribeDurableJobProgress(submitted.jobId, async (snapshot) => {
-        if (snapshot.status === "completed") {
-          unsubscribe();
-          const [summary, tools] = await Promise.all([loadVideoAiSummary(seriesId, videoId), loadVideoTools(seriesId, videoId)]);
-          dispatch({ type: "ai_summary_loaded", summary });
-          dispatch({ type: "tools_loaded", tools });
-        }
-        if (snapshot.status === "failed" || snapshot.status === "cancelled") {
-          unsubscribe();
-          dispatch({ type: "ai_summary_generation_failed", message: snapshot.error || snapshot.detail || "AI 概括生成失败" });
-        }
-      });
+      const remembered = loadAiSummaryJobs(state.preferenceStorage);
+      if (remembered[videoKey] && (!matchesAiSummaryOperation(remembered[videoKey], operation) || remembered[videoKey].jobId)) {
+        dispatch({ type: "ai_summary_operation_registered", videoKey, operation: remembered[videoKey] });
+        return false;
+      }
+      const pending = { ...operation, phase: "uncertain", message: "请求是否已被接受尚未确认。请使用原请求恢复，不要另行生成。" };
+      const jobs = { ...remembered, [videoKey]: pending };
+      if (!persistAiSummaryJobs(state.preferenceStorage, jobs)) {
+        dispatch({ type: "ai_summary_generation_failed", seriesId, videoId, message: "尚未发送生成请求：无法保存恢复记录。请允许此站点使用浏览器存储或释放存储空间后重试；当前不能保证刷新后恢复。" });
+        return false;
+      }
+      dispatch({ type: "ai_summary_operation_registered", videoKey, operation: pending });
+      dispatch({ type: "ai_summary_generation_started", seriesId, videoId });
+      const submitted = await generateVideoAiSummary(seriesId, videoId, template, requestId);
+      if (!submitted?.jobId) throw new Error("生成请求未返回任务编号，是否已受理尚未确认。");
+      dispatch({ type: "ai_summary_operation_updated", videoKey, expected: pending, patch: { jobId: submitted.jobId, phase: "confirmed", message: "" } });
+      return true;
     } catch (error) {
-      dispatch({ type: "ai_summary_generation_failed", message: error instanceof Error ? error.message : "AI 概括生成失败" });
+      const status = error?.status;
+      const phase = status === 401 || status === 403 ? "forbidden"
+        : status >= 400 && status < 500 && ![408, 429].includes(status) ? "rejected" : "uncertain";
+      const message = phase === "forbidden" ? "当前账号或权限无法访问此请求。请恢复登录或权限后，使用原请求恢复；不会自动重新提交。"
+        : phase === "rejected" ? `${errorMessage(error, "服务器未接受此请求")} 本地记录已保留，不会自动更换请求标识或重试。`
+          : "生成请求的响应未能确认，服务器可能已经受理。请使用原请求恢复；会保留原生成风格与请求标识，避免重复创建任务。";
+      dispatch({ type: "ai_summary_operation_updated", videoKey, expected: operation, patch: { phase, message } });
+      dispatch({ type: "ai_summary_generation_paused", seriesId, videoId });
+      return false;
+    } finally {
+      activeAiSummarySubmissions.delete(videoKey);
     }
+  }
+
+  async function generateAiSummaryForTarget(seriesId, videoId, template = DEFAULT_AI_SUMMARY_TEMPLATE) {
+    if (!seriesId || !videoId) {
+      return { status: "invalid", message: "缺少要生成概括的视频范围。" };
+    }
+    const videoKey = buildVideoKey(seriesId, videoId);
+    if (activeAiSummarySubmissions.has(videoKey) || state.aiSummaryJobsByKey?.[videoKey]) {
+      return { status: "existing", videoKey, operation: state.aiSummaryJobsByKey?.[videoKey] ?? null };
+    }
+    const remembered = loadAiSummaryJobs(state.preferenceStorage)[videoKey];
+    if (remembered) {
+      dispatch({ type: "ai_summary_operation_registered", videoKey, operation: remembered });
+      return { status: "existing", videoKey, operation: remembered };
+    }
+    if (!globalThis.crypto?.randomUUID) {
+      const message = "尚未发送生成请求：浏览器无法创建安全请求标识，请使用本机地址或 HTTPS 打开。";
+      dispatch({ type: "ai_summary_generation_failed", seriesId, videoId, message: "尚未发送生成请求：浏览器无法创建安全请求标识，请使用本机地址或 HTTPS 打开。" });
+      return { status: "failed", message };
+    }
+    const accepted = await submitAiSummary({
+      seriesId,
+      videoId,
+      template,
+      requestId: globalThis.crypto.randomUUID(),
+      phase: "uncertain",
+    });
+    return accepted
+      ? { status: "submitted", videoKey }
+      : {
+          status: "paused",
+          videoKey,
+          message: "生成请求是否已被接收尚未确认；已保留原请求与恢复记录，请先检查原任务，不要重复生成。",
+        };
+  }
+
+  async function onGenerateAiSummary(template = DEFAULT_AI_SUMMARY_TEMPLATE) {
+    const result = await generateAiSummaryForTarget(state.selectedSeriesId, state.selectedVideoId, template);
+    return result.status === "submitted";
+  }
+
+  async function onGenerateImportedSummary({ seriesId, videoId, template = DEFAULT_AI_SUMMARY_TEMPLATE } = {}) {
+    return generateAiSummaryForTarget(seriesId, videoId, template);
+  }
+
+  async function onResumeAiSummary() {
+    const videoKey = buildVideoKey(state.selectedSeriesId, state.selectedVideoId);
+    const operation = state.aiSummaryJobsByKey?.[videoKey];
+    if (!operation || activeAiSummarySubmissions.has(videoKey)) return false;
+    if (operation.jobId) {
+      dispatch({ type: "ai_summary_operation_updated", videoKey, expected: operation, patch: { phase: "confirmed", message: "" } });
+      dispatch({ type: "ai_summary_generation_started", seriesId: operation.seriesId, videoId: operation.videoId });
+      return true;
+    }
+    if (!operation.requestId || !["uncertain", "forbidden"].includes(operation.phase)) return false;
+    return submitAiSummary(operation);
+  }
+
+  function onForgetAiSummary() {
+    const videoKey = buildVideoKey(state.selectedSeriesId, state.selectedVideoId);
+    const operation = state.aiSummaryJobsByKey?.[videoKey];
+    if (!operation || !["invalid", "rejected"].includes(operation.phase) || activeAiSummarySubmissions.has(videoKey)) return false;
+    const updated = persistAiSummaryJobChange(state.preferenceStorage, videoKey, null, operation);
+    if (!updated.matched) {
+      dispatch({ type: "ai_summary_operation_registered", videoKey, operation: updated.jobs[videoKey] });
+      return false;
+    }
+    if (!updated.saved) {
+      dispatch({ type: "ai_summary_generation_failed", seriesId: operation.seriesId, videoId: operation.videoId, message: "未能清除本地恢复记录，请先恢复浏览器存储权限。没有发送新的生成请求。" });
+      return false;
+    }
+    dispatch({ type: "ai_summary_operation_forgotten", videoKey, expected: operation });
+    return true;
   }
 
   async function onUpdateAiSummary(summary) {
-    if (!state.selectedSeriesId || !state.selectedVideoId) return;
-    dispatch({ type: "ai_summary_loading_started" });
+    if (!state.selectedSeriesId || !state.selectedVideoId) return false;
+    const seriesId = state.selectedSeriesId;
+    const videoId = state.selectedVideoId;
+    dispatch({ type: "ai_summary_loading_started", seriesId, videoId });
     try {
-      const updated = await updateVideoAiSummary(state.selectedSeriesId, state.selectedVideoId, summary);
-      dispatch({ type: "ai_summary_loaded", summary: updated });
+      const updated = await updateVideoAiSummary(seriesId, videoId, summary);
+      dispatch({ type: "ai_summary_loaded", seriesId, videoId, summary: updated });
+      return true;
     } catch (error) {
-      dispatch({ type: "ai_summary_generation_failed", message: error instanceof Error ? error.message : "AI 概括更新失败" });
+      dispatch({ type: "ai_summary_generation_failed", seriesId, videoId, message: error instanceof Error ? error.message : "AI 概括更新失败" });
+      return false;
     }
   }
 
   async function onUpdateNote(noteId, note) {
     if (!state.selectedSeriesId || !state.selectedVideoId) {
-      return;
+      return false;
     }
+    if (!Number.isSafeInteger(note?.expectedVersion) || note.expectedVersion < 1) return false;
 
-    dispatch({ type: "note_save_started" });
+    const seriesId = state.selectedSeriesId;
+    const videoId = state.selectedVideoId;
+    dispatch({ type: "note_save_started", seriesId, videoId });
     try {
-      const updatedNote = await updateVideoNote(state.selectedSeriesId, state.selectedVideoId, noteId, {
+      const updatedNote = await updateVideoNote(seriesId, videoId, noteId, {
         title: note.title,
         content: note.content,
+        expectedVersion: note.expectedVersion,
       });
-      dispatch({ type: "note_updated", note: updatedNote });
+      dispatch({ type: "note_updated", seriesId, videoId, note: updatedNote });
+      return true;
     } catch (error) {
-      dispatch({
-        type: "load_failed",
-        message: error instanceof Error ? error.message : "笔记更新失败",
-      });
+      if (error?.status === 409 && error?.code === "note_version_conflict") {
+        const currentNote = error.currentNote?.id === noteId
+          && Number.isSafeInteger(error.currentNote?.version) && error.currentNote.version > 0 ? error.currentNote : null;
+        dispatch({ type: "note_update_conflicted", seriesId, videoId, note: currentNote });
+        return { status: "conflict", currentNote, message: errorMessage(error, "笔记版本已更新，请对比后合并。") };
+      }
+      dispatch({ type: "note_update_failed", seriesId, videoId });
+      return false;
     }
   }
 
@@ -800,8 +1061,10 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
   async function onResolvePlaygroundVideo(provider, url) {
     try {
       const rawVideo = await resolveLinkedVideo(provider, url);
-      await reloadWorkspaceLibrary();
-      return rawVideo;
+      const library = await reloadWorkspaceLibrary();
+      const containingSeries = (library?.series ?? []).find((series) =>
+        (series.videos ?? []).some((video) => video.id === rawVideo?.id));
+      return containingSeries?.id ? { ...rawVideo, series_id: containingSeries.id } : rawVideo;
     } catch (error) {
       dispatch({ type: "load_failed", message: error instanceof Error ? error.message : "解析外部视频失败" });
       throw error;
@@ -812,7 +1075,7 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
     try {
       const rawVideo = await resolveLinkedVideo(provider, url, seriesId);
       await reloadWorkspaceLibrary();
-      return rawVideo;
+      return rawVideo ? { ...rawVideo, series_id: rawVideo.series_id ?? seriesId } : rawVideo;
     } catch (error) {
       dispatch({ type: "load_failed", message: error instanceof Error ? error.message : "向系列添加外链视频失败" });
       throw error;
@@ -842,6 +1105,29 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
 
 
 
+
+  async function onDownloadImportedVideo({ seriesId, videoId, signal, onProgress } = {}) {
+    if (!seriesId || !videoId) {
+      throw new Error("缺少要下载的视频范围。");
+    }
+    try {
+      await downloadLinkedVideo(seriesId, videoId, { signal, onProgress });
+      let library = null;
+      let refreshWarning = "";
+      try {
+        library = await reloadWorkspaceLibrary();
+      } catch (error) {
+        refreshWarning = `视频已下载完成，但课程列表暂时未能同步：${errorMessage(error, "刷新失败")}。列表会在下次刷新时更新；不要重新下载。`;
+      }
+      dispatch({ type: "video_download_completed", seriesId, videoId, library });
+      return { status: "completed", seriesId, videoId, ...(refreshWarning ? { refreshWarning } : {}) };
+    } catch (error) {
+      if (isDownloadCancelledError(error)) {
+        return { status: "cancelled", seriesId, videoId };
+      }
+      throw error;
+    }
+  }
 
   async function onDownloadVideo(video) {
     if (!state.selectedSeriesId || !video?.id) {
@@ -1014,6 +1300,9 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
     onCancelGeneration,
     onCreateNote,
     onGenerateAiSummary,
+    onGenerateImportedSummary,
+    onResumeAiSummary,
+    onForgetAiSummary,
     onUpdateAiSummary,
     onUpdateNote,
     onDeleteNote,
@@ -1032,6 +1321,7 @@ function createWorkspaceContentActions({ state, dispatch, selectedVideo }) {
     onDeleteCurrentVideo,
     onRenameCurrentVideo,
     onDeleteVideos,
+    onDownloadImportedVideo,
     onDownloadVideo,
   };
 }

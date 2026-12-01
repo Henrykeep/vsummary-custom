@@ -10,6 +10,7 @@ from typing import Any
 import re
 
 from backend.video_summary.generation.prompts import format_timestamp
+from backend.video_summary.library.transcript_chapters import partition_chapter_transcript
 
 
 def render_transcript_markdown(payload: dict[str, Any]) -> str:
@@ -163,6 +164,10 @@ def render_mixed_overview_markdown(summary_payload: dict[str, Any], transcript_p
     title = _require_text(summary_payload.get("title"), "title")
     chapters = _require_list(summary_payload.get("chapters"), "chapters")
     transcript_segments = _require_list(transcript_payload.get("segments"), "segments")
+    for index, segment in enumerate(transcript_segments):
+        if not isinstance(segment, dict):
+            raise ValueError(f"segments[{index}] 必须是对象。")
+    assigned_segments, unassigned_segments = partition_chapter_transcript(chapters, transcript_segments)
 
     lines = [f"# {title}", ""]
     core_problem = summary_payload.get("core_problem")
@@ -180,7 +185,13 @@ def render_mixed_overview_markdown(summary_payload: dict[str, Any], transcript_p
     for index, chapter in enumerate(chapters):
         if not isinstance(chapter, dict):
             raise ValueError(f"chapters[{index}] 必须是对象。")
-        lines.extend(_render_mixed_chapter(chapter, index, transcript_segments))
+        lines.extend(_render_mixed_chapter(chapter, index, assigned_segments[index]))
+    if unassigned_segments:
+        lines.extend([
+            "## 未分章原文", "",
+            "以下原文不在现有章节时间范围内，单独保留，不推测所属章节。", "",
+            *_render_transcript_lines(unassigned_segments), "",
+        ])
     return "\n".join(lines).strip() + "\n"
 
 
@@ -243,16 +254,15 @@ def _render_note(note: dict[str, Any], index: int) -> list[str]:
     ]
 
 
-def _render_mixed_chapter(chapter: dict[str, Any], index: int, transcript_segments: list[object]) -> list[str]:
+def _render_mixed_chapter(chapter: dict[str, Any], index: int, chapter_segments: list[dict[str, Any]]) -> list[str]:
     """把单章节渲染为 Markdown 行列表，含要点列表与可选的原文折叠区。
 
-    原文折叠区只在「章节时间区间内能匹配到转写片段」时出现；
-    匹配的判定使用片段起止时间与章节起止时间的区间相交，而非严格相等。
+    原文由调用方按片段起点所在的半开章节区间分配，每段只归属一次。
 
     Args:
         chapter: 章节 dict，含 `title`/`start_seconds`/`end_seconds`/`summary`/`key_points`。
         index: 章节在父列表中的下标，用于错误信息定位。
-        transcript_segments: 完整转写片段列表（未限定范围）。
+        chapter_segments: 已唯一分配到本章的完整转写片段。
 
     Returns:
         多行字符串列表，由调用方负责 `\\n` 拼接。
@@ -265,7 +275,6 @@ def _render_mixed_chapter(chapter: dict[str, Any], index: int, transcript_segmen
     end = _require_number(chapter.get("end_seconds"), f"chapters[{index}].end_seconds")
     summary = _require_text(chapter.get("summary"), f"chapters[{index}].summary")
     key_points = _require_text_list(chapter.get("key_points"), f"chapters[{index}].key_points")
-    chapter_segments = _segments_in_range(transcript_segments, start, end)
 
     lines = [
         f"### Chapter {index + 1}",
@@ -291,42 +300,18 @@ def _render_mixed_chapter(chapter: dict[str, Any], index: int, transcript_segmen
                 "",
             ]
         )
-        for segment in chapter_segments:
-            lines.append(
-                f"- {format_timestamp(segment['start_seconds'])} - "
-                f"{format_timestamp(segment['end_seconds'])} {segment['text']}"
-            )
+        lines.extend(_render_transcript_lines(chapter_segments))
         lines.extend(["", "</details>", ""])
     return lines
 
 
-def _segments_in_range(segments: list[object], start: float, end: float) -> list[dict[str, Any]]:
-    """筛选与给定时间区间有交集的转写片段。
-
-    只要片段与 `[start, end]` 有任意重叠即视为「在范围内」；
-    返回的字典仅保留 `start_seconds`/`end_seconds`/`text` 三个字段。
-
-    Args:
-        segments: 待筛选的转写片段列表。
-        start: 区间起（秒，含）。
-        end: 区间止（秒，含）。
-
-    Returns:
-        落入区间内的转写片段列表，按输入顺序排列。
-
-    Raises:
-        ValueError: 片段结构非法或必填字段类型不匹配时抛出。
-    """
-    result: list[dict[str, Any]] = []
+def _render_transcript_lines(segments: list[dict[str, Any]]) -> list[str]:
+    result: list[str] = []
     for index, item in enumerate(segments):
-        if not isinstance(item, dict):
-            raise ValueError(f"segments[{index}] 必须是对象。")
         segment_start = _require_number(item.get("start_seconds"), f"segments[{index}].start_seconds")
         segment_end = _require_number(item.get("end_seconds"), f"segments[{index}].end_seconds")
-        text = _require_text(item.get("text"), f"segments[{index}].text")
-        if segment_end < start or segment_start > end:
-            continue
-        result.append({"start_seconds": segment_start, "end_seconds": segment_end, "text": text})
+        _require_text(item.get("text"), f"segments[{index}].text")
+        result.append(f"- {format_timestamp(segment_start)} - {format_timestamp(segment_end)} {item['text']}")
     return result
 
 

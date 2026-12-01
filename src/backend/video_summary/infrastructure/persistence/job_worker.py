@@ -3,21 +3,32 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
+import math
+import socket
+import ssl
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from threading import Event, Lock, Thread
 from typing import Protocol
 from uuid import uuid4
+from urllib.error import HTTPError, URLError
+import httpx
+import requests
+from backend.external.ytdlp import DownloadCancelled as ExternalDownloadCancelled
 from backend.core.context import WorkspaceContext
 from backend.core.errors import UserVisibleError
 from backend.core.request_context import bind_workspace_context
 from backend.core.preferences import bind_user_preferences
 from backend.core.metering import bind_resource_budget
 from backend.core.concurrency import RequestLimiter, bind_request_limiter, request_slot
-from backend.shared.ytdlp import RiskControlError
+from backend.shared.llm.litellm_gateway import LLMRequestCancelled, capture_llm_progress
+from backend.shared.ytdlp import CookieRequiredError, DownloadCancelledError, RiskControlError
+from backend.shared.observability import bind_task_id
 from backend.video_summary.infrastructure.persistence.execution_context import bind_execution_claim, ContentVersionConflictError
-from backend.video_summary.infrastructure.rag.agent_memory.api_models import ModelApiError
 
 from backend.video_summary.generation.usecases.generate_summary import GenerateCancelledError, _mirror_progress_cancellation
 from backend.video_summary.generation.cancellation import GenerationCancellationContext, TaskHandle
@@ -66,7 +77,7 @@ class WorkerOptions:
     def local(cls, *, concurrency: int = 1) -> "WorkerOptions":
         return cls(
             worker_id=f"local-{uuid4().hex}",
-            operation_filter=frozenset({"generate_summary", "generate_transcript", "generate_series_batch", "generate_video_mindmap", "generate_series_mindmap", "generate_video_knowledge_cards", "generate_video_ai_summary", "download_linked_video", "process_agent_video", "import_chaoxing_course", "prepare_asr_model", "prepare_rag_model", "refresh_rag_index"}),
+            operation_filter=frozenset({"generate_summary", "generate_transcript", "generate_series_batch", "generate_video_mindmap", "generate_series_mindmap", "generate_video_knowledge_cards", "generate_video_ai_summary", "generate_video_practice", "grade_video_practice", "download_linked_video", "process_agent_video", "import_chaoxing_course", "prepare_asr_model", "prepare_rag_model", "refresh_rag_index"}),
             resource_class="local-cpu",
             lease_seconds=120,
             heartbeat_seconds=20,
@@ -105,6 +116,75 @@ class SqlJobProgressReporter:
     def raise_if_cancelled(self) -> None:
         if self.is_cancel_requested():
             raise GenerateCancelledError("Job cancellation was requested.")
+
+
+class _JobModelQueueProgress:
+    def __init__(self, reporter: SqlJobProgressReporter) -> None:
+        self._reporter = reporter
+        self._waiting: set[str] = set()
+        self._retrying: set[str] = set()
+        self._lock = Lock()
+        self._closed = False
+
+    def __call__(self, event: str, payload: dict[str, object]) -> None:
+        call_id = payload.get("call_id")
+        if not isinstance(call_id, str) or not call_id:
+            return
+        with self._lock:
+            if self._closed:
+                return
+            if event == "llm_queue_wait":
+                already_waiting = bool(self._waiting)
+                self._waiting.add(call_id)
+                if already_waiting:
+                    return
+                stage = event
+                detail = "有模型请求正在排队，等待可用名额。"
+            elif event in {
+                "llm_queue_ready",
+                "llm_queue_cancelled",
+                "llm_queue_interrupted",
+                "llm_queue_requeued",
+            } and call_id in self._waiting:
+                self._waiting.remove(call_id)
+                if self._waiting:
+                    return
+                if event in {"llm_queue_cancelled", "llm_queue_interrupted"}:
+                    try:
+                        user_cancelled = self._reporter.is_cancel_requested()
+                    except JobLeaseLostError:
+                        return
+                    if user_cancelled:
+                        stage, detail = "cancelled", "任务已取消。"
+                    else:
+                        stage, detail = "llm_request_interrupted", "模型请求中断，正在重新建立调用。"
+                else:
+                    stage = event
+                    detail = (
+                        "排队请求已获模型名额，正在等待响应。"
+                        if event == "llm_queue_ready"
+                        else "等待名额超时，将按任务重试策略重新排队。"
+                    )
+            elif event == "llm_retry_wait":
+                stage = event
+                self._retrying.add(call_id)
+                detail = "模型服务暂时不可用，正在按退避策略重试。"
+            elif event == "llm_retry_ready" and call_id in self._retrying:
+                stage = event
+                self._retrying.discard(call_id)
+                detail = "正在重新发送模型请求。"
+            else:
+                return
+            try:
+                self._reporter.update(stage, None, detail)
+            except JobLeaseLostError:
+                return
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._waiting.clear()
+        self._retrying.clear()
 
 
 class SqlJobWorker:
@@ -227,29 +307,44 @@ class SqlJobWorker:
         preferences = claim.request_payload.get("_user_preferences")
         if preferences is None and self._preference_store is not None:
             preferences = self._preference_store.get(context)
-        with bind_execution_claim(claim), bind_workspace_context(context), bind_request_limiter(self._request_limiter), bind_user_preferences(preferences, self._model_profiles), bind_resource_budget(self._resource_budget, claim.id):
+        with bind_task_id(claim.id), bind_execution_claim(claim), bind_workspace_context(context), bind_request_limiter(self._request_limiter), bind_user_preferences(preferences, self._model_profiles), bind_resource_budget(self._resource_budget, claim.id):
             await self._execute_owned(claim)
 
     async def _execute_owned(self, claim: ClaimedJob) -> None:
         reporter = SqlJobProgressReporter(self._repository, claim)
+        queue_progress = _JobModelQueueProgress(reporter)
+        with capture_llm_progress(queue_progress):
+            try:
+                await self._run_claimed_job(claim, reporter)
+            finally:
+                queue_progress.close()
+
+    async def _run_claimed_job(self, claim: ClaimedJob, reporter: SqlJobProgressReporter) -> None:
         execution_task = asyncio.current_task()
-        heartbeat = asyncio.create_task(self._heartbeat(claim, execution_task))
+        lease_interruption = asyncio.Event()
+        heartbeat = asyncio.create_task(self._heartbeat(claim, execution_task, lease_interruption))
         cancellation = GenerationCancellationContext(claim.id)
         cancellation.register(TaskHandle(_task=execution_task))
         cancel_watcher = asyncio.create_task(_mirror_progress_cancellation(reporter, cancellation))
         try:
             reporter.raise_if_cancelled()
             services = self._get_execution_services(claim.workspace_id)
+            after_summary = getattr(services, "after_summary", None)
             handler = services.job_operation_handlers.get(claim.operation)
             if handler is not None:
                 deferred = await handler(claim, reporter)
                 if deferred is False:
                     return
                 detail = "任务已完成"
-                if (claim.operation == 'process_agent_video'
-                    and claim.request_payload.get('processing_mode', 'summary') == 'summary'
-                    and services.after_summary is not None):
-                    failed=await services.after_summary(str(claim.request_payload['series_id']),claim.resource_id,
+                should_enqueue_artifacts = (
+                    claim.operation == "generate_video_ai_summary"
+                    or (
+                        claim.operation == "process_agent_video"
+                        and claim.request_payload.get("processing_mode", "summary") == "summary"
+                    )
+                )
+                if should_enqueue_artifacts and after_summary is not None:
+                    failed=await after_summary(str(claim.request_payload['series_id']),claim.resource_id,
                         on_progress=_artifact_progress(reporter))
                     if failed:
                         reporter.update('auxiliary_failed',100,'视频已生成，部分附加产物生成失败。')
@@ -265,6 +360,7 @@ class SqlJobWorker:
                 )
                 return
             manual_transcript = _manual_transcript_from_payload(claim.request_payload)
+            checkpoint_job_id = self._repository.checkpoint_job_id_for(claim)
             await services.job_summary_generator.run(
                 series_id=str(claim.request_payload["series_id"]),
                 video_id=claim.resource_id,
@@ -275,6 +371,7 @@ class SqlJobWorker:
                 use_saved_manual_transcript=bool(claim.request_payload.get("use_saved_manual_transcript", True)),
                 progress_reporter=reporter,
                 job_id=claim.id,
+                checkpoint_job_id=checkpoint_job_id,
                 worker_id=claim.worker_id,
                 lease_token=claim.lease_token,
             )
@@ -283,8 +380,8 @@ class SqlJobWorker:
                 raise JobLeaseLostError("Job disappeared after execution.")
             if snapshot.status == "running" and snapshot.result_content_version is not None:
                 detail = "生成内容已保存"
-                if claim.operation=='generate_summary' and services.after_summary is not None:
-                    failed=await services.after_summary(str(claim.request_payload['series_id']),claim.resource_id,
+                if claim.operation in {"generate_summary", "generate_video_ai_summary"} and after_summary is not None:
+                    failed=await after_summary(str(claim.request_payload['series_id']),claim.resource_id,
                         on_progress=_artifact_progress(reporter))
                     if failed:
                         reporter.update('auxiliary_failed',100,'视频已生成，部分附加产物生成失败。')
@@ -306,7 +403,9 @@ class SqlJobWorker:
             if reporter.is_cancel_requested():
                 self._repository.mark_cancelled(claim, detail="任务已取消")
                 return
-            raise JobLeaseLostError("Worker execution was interrupted by lease loss.")
+            if lease_interruption.is_set():
+                raise JobLeaseLostError("Worker execution was interrupted by lease loss.")
+            self._persist_technical_interruption(claim)
         except GenerateCancelledError:
             self._repository.mark_cancelled(claim, detail="任务已取消，未发布候选内容")
         except JobLeaseLostError:
@@ -315,15 +414,32 @@ class SqlJobWorker:
                 return
             raise
         except Exception as error:
+            # A nested asyncio.CancelledError can be how aiohttp/httpx clean up
+            # an internal timeout or sibling task. Only the durable user signal
+            # is authoritative outside the explicit GenerateCancelledError path.
             if reporter.is_cancel_requested():
                 self._repository.mark_cancelled(claim, detail="任务已取消")
                 return
-            LOGGER.exception("job execution failed", extra={"job_id": claim.id, "workspace_id": claim.workspace_id})
+            classified = _classified_error(error)
+            if isinstance(classified, _BUSINESS_CANCELLATION_ERRORS):
+                self._repository.mark_cancelled(claim, detail="任务已取消")
+                return
+            if isinstance(classified, asyncio.CancelledError):
+                # Library/task cleanup can wrap a technical CancelledError. With
+                # no durable user-cancel flag, retry this attempt and retain its
+                # successful generation checkpoints.
+                LOGGER.warning(
+                    "job execution was interrupted without cancellation request",
+                    extra={"job_id": claim.id, "workspace_id": claim.workspace_id, "operation": claim.operation},
+                )
+                self._persist_technical_interruption(claim)
+                return
+            LOGGER.exception("job execution failed", extra={"job_id": claim.id, "workspace_id": claim.workspace_id, "operation": claim.operation})
             self._repository.fail(
                 claim,
                 failure_code=_failure_code(error),
                 failure_detail=_public_failure_detail(error),
-                retry_delay_seconds=_retry_delay_seconds(error),
+                retry_delay_seconds=_retry_delay_seconds(error, attempt_no=claim.attempt_no),
             )
         finally:
             try:
@@ -343,30 +459,251 @@ class SqlJobWorker:
                 except asyncio.CancelledError:
                     pass
 
-    async def _heartbeat(self, claim: ClaimedJob, execution_task: asyncio.Task) -> None:
+    def _persist_technical_interruption(self, claim: ClaimedJob) -> None:
+        attempt_no = max(1, getattr(claim, "attempt_no", None) or getattr(claim, "attempt_count", 1))
+        self._repository.fail(
+            claim,
+            failure_code="provider_unavailable",
+            failure_detail="模型请求因连接或任务内部中断而停止，本次结果未发布。",
+            retry_delay_seconds=_retry_delay_seconds(
+                TimeoutError("technical cancellation"),
+                attempt_no=attempt_no,
+            ),
+        )
+
+    async def _heartbeat(
+        self,
+        claim: ClaimedJob,
+        execution_task: asyncio.Task,
+        lease_interruption: asyncio.Event,
+    ) -> None:
         while not self._stop.is_set():
             await asyncio.sleep(self._options.heartbeat_seconds)
-            try:
-                await asyncio.to_thread(
-                    self._repository.renew_lease,
-                    claim,
-                    lease_seconds=self._options.lease_seconds,
-                )
-            except JobLeaseLostError:
-                execution_task.cancel()
-                return
-            except Exception:
-                LOGGER.exception("job %s heartbeat failed", claim.id)
-                execution_task.cancel()
-                return
+            for transient_attempt in range(2):
+                try:
+                    await asyncio.to_thread(
+                        self._repository.renew_lease,
+                        claim,
+                        lease_seconds=self._options.lease_seconds,
+                    )
+                    break
+                except JobLeaseLostError:
+                    lease_interruption.set()
+                    execution_task.cancel()
+                    return
+                except Exception:
+                    if transient_attempt == 0:
+                        LOGGER.warning("job %s heartbeat failed; retrying once", claim.id)
+                        await asyncio.sleep(min(1.0, self._options.poll_seconds))
+                        continue
+                    LOGGER.exception("job %s heartbeat failed", claim.id)
+                    lease_interruption.set()
+                    execution_task.cancel()
+                    return
 
 
 def _artifact_progress(reporter: SqlJobProgressReporter) -> Callable[[str, str], None]:
     # The content is already published; extra artifacts run after it, still inside the job.
-    return lambda stage, detail: reporter.update(stage, 99.0, detail)
+    return lambda stage, detail: reporter.update(stage, None, detail)
 
 
-def _failure_code(error: Exception) -> str:
+_BUSINESS_CANCELLATION_ERRORS = (
+    GenerateCancelledError,
+    DownloadCancelledError,
+    ExternalDownloadCancelled,
+    LLMRequestCancelled,
+)
+_CANCELLATION_ERRORS = (asyncio.CancelledError, *_BUSINESS_CANCELLATION_ERRORS)
+_TRANSIENT_HTTP_STATUSES = {408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
+_TRANSIENT_NETWORK_ERRNOS = {
+    errno.ECONNABORTED, errno.ECONNREFUSED, errno.ECONNRESET, errno.ETIMEDOUT,
+    errno.ENETDOWN, errno.ENETRESET, errno.ENETUNREACH, errno.EHOSTUNREACH,
+}
+_PERMANENT_CERTIFICATE_MARKERS = (
+    "certificate verify failed",
+    "certificate invalid",
+    "cert_verify_failed",
+    "unable to get local issuer certificate",
+    "self-signed certificate",
+    "hostname mismatch",
+    "ip address mismatch",
+)
+_PERMANENT_DNS_MARKERS = (
+    "name or service not known",
+    "nodename nor servname provided",
+    "no address associated with hostname",
+    "failed to resolve",
+    "getaddrinfo failed",
+)
+_TRANSIENT_DNS_MARKERS = (
+    "temporary failure in name resolution",
+    "name resolution is temporarily unavailable",
+    "eai_again",
+    "eai_tryagain",
+)
+_TRANSIENT_TLS_MARKERS = (
+    "ssl eof",
+    "unexpected eof",
+    "eof occurred in violation of protocol",
+    "connection reset",
+    "connection aborted",
+    "bad record mac",
+    "decryption failed or bad record mac",
+    "ssl handshake timeout",
+    "tls handshake timeout",
+    "try again",
+)
+_TRANSIENT_NETWORK_MARKERS = (
+    "timed out",
+    "timeout",
+    "temporary failure in name resolution",
+    "connection reset",
+    "connection aborted",
+    "connection refused",
+    "server disconnected",
+    "remote end closed connection",
+    "network is unreachable",
+    "temporarily unavailable",
+)
+
+
+def _error_chain(error: BaseException):
+    visited: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        yield current
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+
+
+def _http_status(error: BaseException) -> int | None:
+    status = error.code if isinstance(error, HTTPError) else getattr(error, "status_code", None)
+    if status is None:
+        status = getattr(getattr(error, "response", None), "status_code", None)
+    return status if isinstance(status, int) and not isinstance(status, bool) else None
+
+
+def _classified_error(error: BaseException) -> BaseException:
+    # Preserve the outermost meaningful failure. In particular, asyncio.timeout
+    # exposes TimeoutError with an aiohttp CancelledError in its cause chain;
+    # the timeout is the provider failure, not a user cancellation.
+    for candidate in _error_chain(error):
+        if (
+            isinstance(candidate, _CANCELLATION_ERRORS + (
+                LLMRequestCancelled, UserVisibleError, CookieRequiredError, ContentVersionConflictError,
+                ValueError, LookupError, OSError, httpx.TransportError,
+            ))
+            or isinstance(getattr(candidate, "retryable", None), bool)
+            or _http_status(candidate) is not None
+        ):
+            return candidate
+    return error
+
+
+def _safe_error_text(error: BaseException) -> str:
+    try:
+        return str(error).lower()
+    except Exception:
+        return ""
+
+
+def _is_permanent_certificate_error(error: BaseException) -> bool:
+    for candidate in _error_chain(error):
+        if isinstance(candidate, ssl.SSLCertVerificationError):
+            return True
+        if isinstance(candidate, ssl.CertificateError):
+            return True
+        message = _safe_error_text(candidate)
+        if isinstance(candidate, (ssl.SSLError, requests.exceptions.SSLError)) and "certificate" in message:
+            return True
+        if (
+            isinstance(candidate, (ssl.SSLError, requests.exceptions.SSLError))
+            or "ssl" in message
+            or "certificate" in message
+        ) and any(marker in message for marker in _PERMANENT_CERTIFICATE_MARKERS):
+            return True
+    return False
+
+
+def _is_transient_tls_error(error: BaseException) -> bool:
+    if _is_permanent_certificate_error(error):
+        return False
+    for candidate in _error_chain(error):
+        if isinstance(candidate, (ssl.SSLEOFError, ssl.SSLZeroReturnError)):
+            return True
+        if isinstance(candidate, (ssl.SSLError, requests.exceptions.SSLError)):
+            message = _safe_error_text(candidate)
+            if any(marker in message for marker in _TRANSIENT_TLS_MARKERS):
+                return True
+    return False
+
+
+def _has_tls_error(error: BaseException) -> bool:
+    return any(
+        isinstance(candidate, (ssl.SSLError, requests.exceptions.SSLError))
+        or isinstance(getattr(candidate, "reason", None), (ssl.SSLError, requests.exceptions.SSLError))
+        for candidate in _error_chain(error)
+    )
+
+
+def _is_permanent_dns_error(error: BaseException) -> bool:
+    transient_codes = {socket.EAI_AGAIN, getattr(socket, "EAI_TRYAGAIN", socket.EAI_AGAIN)}
+    chain = list(_error_chain(error))
+    if any(isinstance(candidate, socket.gaierror) and candidate.errno in transient_codes for candidate in chain):
+        return False
+    messages = [_safe_error_text(candidate) for candidate in chain]
+    if any(marker in message for message in messages for marker in _TRANSIENT_DNS_MARKERS):
+        return False
+    for candidate in chain:
+        if isinstance(candidate, socket.gaierror):
+            return candidate.errno not in transient_codes
+        message = _safe_error_text(candidate)
+        if any(marker in message for marker in _PERMANENT_DNS_MARKERS):
+            return True
+    return False
+
+
+def _is_retryable(error: BaseException) -> bool:
+    if isinstance(error, _BUSINESS_CANCELLATION_ERRORS + (ValueError, LookupError, ContentVersionConflictError)):
+        return False
+    if isinstance(error, asyncio.CancelledError):
+        # At this layer a bare CancelledError is a technical interruption unless
+        # the durable user-cancel signal was checked above by the worker.
+        return True
+    if _is_permanent_certificate_error(error) or _is_permanent_dns_error(error):
+        return False
+    status = _http_status(error)
+    if status is not None and 400 <= status < 500 and status not in _TRANSIENT_HTTP_STATUSES and not isinstance(error, RiskControlError):
+        return False
+    retryable = getattr(error, "retryable", None)
+    if isinstance(retryable, bool):
+        return retryable
+    if isinstance(error, (UserVisibleError, CookieRequiredError)):
+        return False
+    if status is not None:
+        return status in _TRANSIENT_HTTP_STATUSES
+    if isinstance(error, URLError):
+        reason = error.reason
+        return isinstance(reason, BaseException) and reason is not error and _is_retryable(reason)
+    if _is_transient_tls_error(error):
+        return True
+    if isinstance(error, (TimeoutError, ConnectionError, httpx.TimeoutException, httpx.NetworkError,
+                          httpx.RemoteProtocolError, requests.exceptions.Timeout, requests.exceptions.ConnectionError)):
+        return True
+    if isinstance(error, socket.gaierror):
+        return error.errno == socket.EAI_AGAIN
+    if isinstance(error, OSError) and error.errno in _TRANSIENT_NETWORK_ERRNOS:
+        return True
+    message = _safe_error_text(error)
+    return any(marker in message for marker in _TRANSIENT_NETWORK_MARKERS)
+
+
+def _failure_code(error: BaseException) -> str:
+    error = _classified_error(error)
+    if isinstance(error, _BUSINESS_CANCELLATION_ERRORS):
+        return "cancelled"
+    if isinstance(error, asyncio.CancelledError):
+        return "provider_unavailable"
     if isinstance(error, UserVisibleError):
         return error.code
     if isinstance(error, RiskControlError):
@@ -375,38 +712,90 @@ def _failure_code(error: Exception) -> str:
         return "media_source_unavailable"
     if isinstance(error, ContentVersionConflictError):
         return "content_conflict"
-    if isinstance(error, ModelApiError):
+    if isinstance(error, CookieRequiredError):
+        return "download_auth_required"
+    if isinstance(getattr(error, "retryable", None), bool) and isinstance(getattr(error, "code", None), str):
         return error.code
     if isinstance(error, (ValueError, LookupError)):
         return "invalid_request"
-    if isinstance(error, (TimeoutError, ConnectionError, OSError)) or getattr(error, "status_code", 0) in {429, 500, 502, 503, 504}:
+    if _is_retryable(error):
         return "provider_unavailable"
+    if _has_tls_error(error):
+        return "provider_tls_error"
+    if _is_permanent_dns_error(error):
+        return "provider_request_rejected"
+    if _http_status(error) is not None or isinstance(error, (requests.exceptions.RequestException, URLError, httpx.TransportError)):
+        return "provider_request_rejected"
+    if isinstance(error, PermissionError):
+        return "storage_permission_denied"
+    if isinstance(error, FileNotFoundError):
+        return "local_resource_missing"
+    if isinstance(error, OSError):
+        return "storage_full" if error.errno == errno.ENOSPC else "local_io_error"
     return "internal_error"
 
 
-def _public_failure_detail(error: Exception) -> str:
+def _public_failure_detail(error: BaseException) -> str:
+    error = _classified_error(error)
     if isinstance(error, UserVisibleError):
         return str(error)
     if isinstance(error, RiskControlError):
-        return "B 站风控拦截（HTTP 412）。请更新 BILIBILI_COOKIE、保持 BILIBILI_DOWNLOAD_CONCURRENCY=1，或配置 BILIBILI_YTDLP_PROXY 后重试。"
+        return "B 站风控拦截（HTTP 412）。请更新 BILIBILI_COOKIE、将 BILIBILI_DOWNLOAD_CONCURRENCY 降到 1，或配置 BILIBILI_YTDLP_PROXY 后重试。"
     if isinstance(error, MediaSourceUnavailableError):
         return str(error)
     code = _failure_code(error)
+    messages = {
+        "cancelled": "任务已取消。",
+        "download_auth_required": "视频下载需要有效登录或访问权限，请更新 Cookie 并确认账号有权观看。",
+        "storage_full": "项目所在磁盘空间不足，请释放空间后重试。",
+        "storage_permission_denied": "本地目录没有读写权限，请检查项目目录权限后重试。",
+        "local_resource_missing": "本地文件或执行程序不存在，请检查配置路径后重试。",
+        "local_io_error": "本地文件读写失败，请检查磁盘和目录状态后重试。",
+        "provider_request_rejected": "服务拒绝了请求，请检查 API Key、访问权限和请求参数。",
+        "provider_tls_error": "服务连接的证书或 TLS 配置有误，请检查代理、系统时间和证书配置后重试。",
+        "llm_output_invalid": "模型返回的内容格式未通过校验，本次结果未发布；可手动重试或检查模型服务。",
+    }
+    if code in messages:
+        return messages[code]
+    if code == "provider_unavailable" and _http_status(error) == 524:
+        return "模型服务等待上游响应超时（HTTP 524），本次结果未发布；可稍后重试或检查模型服务的响应时间。"
     if code == "content_conflict":
         return "生成期间内容已修改，请基于最新内容重新提交。"
     if code == "invalid_request":
         return "任务参数或目标资源无效。"
     if code.startswith("provider_"):
-        return "模型服务请求失败，请查看任务错误码或服务器日志。"
+        return (
+            "模型或外部服务暂时不可用，请检查网络或稍后重试。"
+            if _is_retryable(error)
+            else "模型或外部服务请求失败，请检查配置、任务错误码或服务器日志。"
+        )
     return "任务执行失败，请查看服务器日志。"
 
 
-def _retry_delay_seconds(error: Exception) -> int | None:
-    if isinstance(error, ModelApiError):
-        return int(error.retry_after or 15) if error.retryable else None
-    if isinstance(error, RiskControlError):
-        return int(error.retry_after_seconds)
-    return 15 if isinstance(error, (TimeoutError, ConnectionError, OSError)) or getattr(error, "status_code", 0) in {429, 500, 502, 503, 504} else None
+def _retry_delay_seconds(error: BaseException, *, attempt_no: int = 1) -> int | None:
+    error = _classified_error(error)
+    if not _is_retryable(error):
+        return None
+    delay = min(15 * 2 ** min(max(attempt_no - 1, 0), 5), 300)
+    headers = getattr(getattr(error, "response", None), "headers", None)
+    if headers is None:
+        headers = getattr(error, "headers", {}) or {}
+    for value in (getattr(error, "retry_after", None), getattr(error, "retry_after_seconds", None), headers.get("Retry-After")):
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError, OverflowError):
+            try:
+                retry_at = parsedate_to_datetime(str(value))
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                seconds = (retry_at - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                continue
+        if math.isfinite(seconds) and seconds >= 0:
+            delay = max(delay, math.ceil(seconds))
+    return delay
 
 
 def _manual_transcript_from_payload(payload: dict[str, object]) -> ManualTranscriptInput | None:

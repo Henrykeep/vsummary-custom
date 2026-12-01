@@ -56,7 +56,7 @@ class GenerateSeriesMindmap:
             写入磁盘的思维导图节点/边字典（与生成端口返回值一致）。
         """
         if progress_reporter is not None:
-            progress_reporter.update("generate", 10.0, "正在生成系列思维导图")
+            progress_reporter.update("generate", None, "正在生成系列思维导图")
         mindmap = await self._generator.generate(
             series_title=series_title,
             catalog=catalog,
@@ -64,7 +64,8 @@ class GenerateSeriesMindmap:
             max_depth=max_depth,
         )
         if progress_reporter is not None:
-            progress_reporter.update("save", 80.0, "正在保存系列思维导图")
+            progress_reporter.update("generate", 100.0, "系列思维导图生成完成")
+            progress_reporter.update("save", None, "正在保存系列思维导图")
         await self._artifact_store.save_mindmap(mindmap=mindmap, output_dir=output_dir)
         if progress_reporter is not None:
             progress_reporter.completed("系列思维导图已生成")

@@ -1,0 +1,212 @@
+.workspace-review-queue .review-queue-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.workspace-review-queue .review-queue-filters > :only-child {
+  grid-column: 1 / -1;
+}
+
+.workspace-review-queue .review-queue-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.workspace-review-queue .review-queue-refresh {
+  flex-shrink: 0;
+  border-color: transparent;
+  padding-inline: 8px 0;
+  background: transparent;
+  font-size: 12px;
+}
+
+.workspace-review-queue .review-queue-start {
+  margin-top: 14px;
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.workspace-review-queue .review-queue-primary {
+  border-color: transparent;
+  color: rgb(var(--on-inverse));
+  background: rgb(var(--inverse));
+}
+
+.workspace-review-queue .review-queue-primary:hover {
+  opacity: .9;
+}
+
+.workspace-review-queue .review-queue-empty {
+  margin-top: 18px;
+  padding-block: 24px 10px;
+  border-top: 1px solid rgb(var(--line-soft));
+}
+
+.workspace-review-queue .review-queue-items:empty {
+  display: none;
+}
+
+.workspace-review-queue .review-queue-item {
+  padding-block: 24px;
+  border-bottom: 1px solid rgb(var(--line));
+}
+
+.workspace-review-queue .review-queue-item:first-child {
+  margin-top: 18px;
+  border-top: 1px solid rgb(var(--line));
+}
+
+.workspace-review-queue .review-queue-item-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workspace-review-queue .review-queue-source {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 4px 10px;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.workspace-review-queue .review-queue-source strong {
+  flex-basis: 100%;
+  color: rgb(var(--body));
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.workspace-review-queue .review-queue-ordinal,
+.workspace-review-queue .review-queue-assessment,
+.workspace-review-queue .review-queue-due {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.workspace-review-queue .review-queue-assessment {
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgb(var(--sunken));
+  font-weight: 500;
+}
+
+.workspace-review-queue .review-queue-schedule-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: rgb(var(--sunken));
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.workspace-review-queue .review-queue-schedule-summary > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.workspace-review-queue .review-queue-schedule-summary > div {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 2px 8px;
+}
+
+.workspace-review-queue .review-queue-schedule-summary time {
+  color: rgb(var(--body));
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-review-queue .review-queue-purpose {
+  margin-left: auto;
+}
+
+.workspace-review-queue .review-queue-question {
+  margin-top: 16px;
+  color: rgb(var(--strong));
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.workspace-review-queue .review-queue-points {
+  margin-top: 10px;
+}
+
+.workspace-review-queue .review-queue-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.workspace-review-queue .review-queue-secondary,
+.workspace-review-queue .review-queue-next {
+  background: transparent;
+  border-color: transparent;
+}
+
+.workspace-review-queue .review-queue-next {
+  margin-left: auto;
+}
+
+.workspace-review-queue .review-queue-schedule-controls {
+  margin-top: 12px;
+}
+
+@container (max-width: 479px) {
+  .workspace-review-queue .review-queue-context {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .workspace-review-queue .review-queue-context > p {
+    padding-block: 9px;
+  }
+
+  .workspace-review-queue .review-queue-item-heading {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .workspace-review-queue .review-queue-source {
+    flex-basis: 100%;
+  }
+
+  .workspace-review-queue .review-queue-schedule-summary {
+    flex-wrap: wrap;
+  }
+
+  .workspace-review-queue .review-queue-date-label {
+    flex-basis: 100%;
+  }
+
+  .workspace-review-queue .review-queue-purpose {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+
+  .workspace-review-queue .review-queue-question {
+    font-size: 17px;
+  }
+}

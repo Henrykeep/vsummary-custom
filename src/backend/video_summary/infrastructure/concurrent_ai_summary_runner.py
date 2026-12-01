@@ -11,6 +11,8 @@ from pathlib import Path
 from backend.shared.filesystem import atomic_write_text
 from backend.video_summary.domain.models import Transcript, VideoAsset
 from backend.video_summary.infrastructure.llm.litellm_note_generator import LiteLLMNoteGenerator
+from backend.video_summary.infrastructure.llm.note_generation_progress import bind_note_generation_progress
+from backend.video_summary.infrastructure.llm.note_quality_progress import bind_note_quality_progress
 from backend.video_summary.infrastructure.media_tools import FfmpegMediaProcessor
 from backend.video_summary.infrastructure.visual_frame_pool import build_or_load_visual_frame_pool
 from backend.video_summary.library.models import TranscriptSegmentDTO, VideoAiNoteVisualContextDTO, VideoTranscriptDTO, VideoVisualInputFrameDTO
@@ -43,7 +45,9 @@ class ConcurrentAiSummaryRunner:
         self._note_image_min_gap_seconds = note_image_min_gap_seconds
         self._media_processor = media_processor
 
-    async def run(self, *, video: VideoAsset, transcript: Transcript, output_dir: Path, cache_dir: Path, template: str = "general", on_progress: Callable[[str, str], None] | None = None) -> None:
+    async def run(self, *, video: VideoAsset, transcript: Transcript, output_dir: Path, cache_dir: Path,
+            template: str = "general",
+            on_progress: Callable[[str, float | None, str], None] | None = None) -> None:
         _write_status(output_dir, "running")
         try:
             await self._run(video=video, transcript=transcript, output_dir=output_dir, cache_dir=cache_dir, template=template, on_progress=on_progress)
@@ -56,10 +60,12 @@ class ConcurrentAiSummaryRunner:
         else:
             _write_status(output_dir, "ready")
 
-    async def _run(self, *, video: VideoAsset, transcript: Transcript, output_dir: Path, cache_dir: Path, template: str, on_progress: Callable[[str, str], None] | None = None) -> None:
-        def report(stage: str, detail: str) -> None:
+    async def _run(self, *, video: VideoAsset, transcript: Transcript, output_dir: Path, cache_dir: Path,
+            template: str,
+            on_progress: Callable[[str, float | None, str], None] | None = None) -> None:
+        def report(stage: str, detail: str, progress: float | None = None) -> None:
             if on_progress is not None:
-                on_progress(stage, detail)
+                on_progress(stage, progress, detail)
 
         if self._multimodal_enabled:
             report("sample_frames", "正在选取视频画面，供 AI 阅读图片和屏幕内容")
@@ -69,7 +75,11 @@ class ConcurrentAiSummaryRunner:
                 output_dir=cache_dir,
                 max_input_images=self._max_input_images,
                 media_processor=self._media_processor,
-                on_progress=lambda done, total: report("sample_frames", f"正在选取视频画面（{done}/{total}）"),
+                on_progress=lambda done, total: report(
+                    "sample_frames",
+                    f"正在选取视频画面（{done}/{total}）",
+                    100.0 * done / total if total else None,
+                ),
             )
             if self._multimodal_enabled
             else None
@@ -83,6 +93,7 @@ class ConcurrentAiSummaryRunner:
                     timestamp_seconds=timestamps[0] if timestamps else 0.0,
                     image_filename=path.name,
                     image_path=path,
+                    evidence_timestamps=tuple(timestamps),
                 )
                 for path, timestamps in zip(image_paths, timestamps_by_image, strict=True)
             ],
@@ -94,25 +105,29 @@ class ConcurrentAiSummaryRunner:
             "没有可用画面，正在根据讲话内容生成概况" if self._multimodal_enabled else
             "正在根据讲话内容生成概况",
         )
-        generated = await self._generator.arun_ai_summary(
-            transcript=VideoTranscriptDTO(
-                series_id="",
-                video_id="",
-                title=video.title,
-                duration_seconds=video.duration_seconds,
-                segments=[
-                    TranscriptSegmentDTO(start_seconds=item.start_seconds, end_seconds=item.end_seconds, text=item.text)
-                    for item in transcript.segments
-                ],
-            ),
-            summary=None,
-            visual_context=context,
-            template=template,
-            multimodal_enabled=self._multimodal_enabled,
-            note_visual_mode=self._note_visual_mode,
-            note_max_images=self._note_max_images,
-            note_image_min_gap_seconds=self._note_image_min_gap_seconds,
-        )
+        with (
+            bind_note_generation_progress(report),
+            bind_note_quality_progress(lambda stage, detail: report(stage, detail)),
+        ):
+            generated = await self._generator.arun_ai_summary(
+                transcript=VideoTranscriptDTO(
+                    series_id="",
+                    video_id="",
+                    title=video.title,
+                    duration_seconds=video.duration_seconds,
+                    segments=[
+                        TranscriptSegmentDTO(start_seconds=item.start_seconds, end_seconds=item.end_seconds, text=item.text)
+                        for item in transcript.segments
+                    ],
+                ),
+                summary=None,
+                visual_context=context,
+                template=template,
+                multimodal_enabled=self._multimodal_enabled,
+                note_visual_mode=self._note_visual_mode,
+                note_max_images=self._note_max_images,
+                note_image_min_gap_seconds=self._note_image_min_gap_seconds,
+            )
         title, content = _split_note_title(generated.content, fallback=video.title)
         content = constrain_ai_note_image_markers(
             content,
@@ -152,7 +167,7 @@ class ConcurrentAiSummaryRunner:
                 indent=2,
             ),
         )
-        report("ai_summary_completed", "AI 概况已生成")
+        report("ai_summary_completed", "AI 概况已生成", 100.0)
 
 
 def _utc_now() -> str:

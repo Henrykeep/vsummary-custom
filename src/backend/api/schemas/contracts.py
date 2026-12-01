@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from uuid import UUID
 
 from typing import Literal
 
@@ -39,6 +40,7 @@ class GenerateSeriesSummariesRequest(BaseModel):
     transcript_enhancement_enabled: bool | None = None
     run_id: str | None = None
     processing_mode: ProcessingMode = "summary"
+    ai_summary_template: AiNoteTemplate | None = None
 
 
 class CancelSeriesSummariesRequest(BaseModel):
@@ -60,6 +62,7 @@ class AgentSeriesProcessRequest(BaseModel):
     run_id: str | None = None
     transcript_enhancement_enabled: bool | None = None
     processing_mode: ProcessingMode = "summary"
+    ai_summary_template: AiNoteTemplate | None = None
 
 
 class CreateVideoNoteRequest(BaseModel):
@@ -76,7 +79,10 @@ class CreateVideoNoteRequest(BaseModel):
 class GenerateVideoAiSummaryRequest(BaseModel):
     """生成唯一 AI 概括时选用的展示模板。"""
 
+    model_config = ConfigDict(extra="forbid")
+
     template: AiNoteTemplate = "general"
+    request_id: UUID | None = None
 
 
 class UpdateVideoAiSummaryRequest(BaseModel):
@@ -87,10 +93,11 @@ class UpdateVideoAiSummaryRequest(BaseModel):
 
 
 class UpdateVideoNoteRequest(BaseModel):
-    """更新视频笔记的请求体。"""
+    """更新视频笔记的请求体；缺少底稿版本的旧客户端不能覆盖笔记。"""
 
     title: str
     content: str
+    expected_version: int = Field(strict=True, ge=1, description="开始编辑时读取的笔记版本")
 
 
 class UpdateVideoSummaryRequest(BaseModel):
@@ -167,6 +174,11 @@ class WorkspaceSettingsResponse(BaseModel):
     note_max_images: int = Field(default=10, ge=1)
     auto_generate_artifacts: list[Literal["mindmap", "knowledge_cards"]] = Field(default_factory=list)
     web_search_enabled: bool
+    web_search_engine: Literal["auto", "exa", "tavily", "bing", "native", "litellm"] = "auto"
+    has_exa_api_key: bool = False
+    exa_api_key_masked: str = ""
+    has_tavily_api_key: bool = False
+    tavily_api_key_masked: str = ""
     chaoxing_request_delay_seconds: float = 0.2
     chaoxing_init_course_delay_seconds: float = 0.3
     runtime_capabilities: RuntimeCapabilitiesResponse
@@ -225,6 +237,9 @@ class UpdateWorkspaceSettingsRequest(BaseModel):
     note_max_images: int = Field(default=10, ge=1)
     auto_generate_artifacts: list[Literal["mindmap", "knowledge_cards"]] = Field(default_factory=list)
     web_search_enabled: bool
+    web_search_engine: Literal["auto", "exa", "tavily", "bing", "native", "litellm"] | None = None
+    exa_api_key: str | None = None
+    tavily_api_key: str | None = None
     chaoxing_request_delay_seconds: float = 0.2
     chaoxing_init_course_delay_seconds: float = 0.3
 
@@ -377,10 +392,12 @@ class FasterWhisperModelResponse(BaseModel):
     downloaded: bool
     current: bool
     recommended: bool
+    local_path: str | None = None
     status: str = "idle"
     progress: float | None = None
     detail: str | None = None
     error: str | None = None
+    job_id: str | None = None
 
 
 class RagModelResponse(BaseModel):

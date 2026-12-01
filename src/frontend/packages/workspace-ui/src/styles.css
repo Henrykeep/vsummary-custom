@@ -16,133 +16,127 @@
   :root {
     color-scheme: light;
 
-    /* Surfaces: Apple system grays. White grouped cards sit on a cool canvas. */
-    --canvas: 242 242 247;        /* #F2F2F7 */
+    --font-editorial: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    --canvas: 244 246 250;
     --surface: 255 255 255;
-    --muted: 249 249 251;
-    --raised: 255 255 255;        /* dialogs, popovers, menus */
-    --sunken: 249 249 251;        /* inputs */
-    --soft: 242 242 247;          /* chips, hover on surface */
-    --softer: 229 229 234;        /* hover on soft, tracks */
-    --inverse: 28 28 30;          /* solid neutral buttons, tooltips */
+    --muted: 234 238 245;
+    --raised: 255 255 255;
+    --sunken: 247 248 251;
+    --soft: 234 238 245;
+    --softer: 219 225 235;
+    --inverse: 31 43 66;
 
     /* Text */
-    --strong: 28 28 30;           /* label */
-    --body: 58 58 60;             /* secondaryLabel */
-    --subtle: 84 84 88;
-    --faint: 99 99 102;           /* tertiaryLabel, still ≥ 4.5:1 on white */
-    --ghost: 142 142 147;         /* placeholder */
+    --strong: 26 37 57;
+    --body: 48 61 81;
+    --subtle: 82 97 118;
+    --faint: 99 115 137;
+    --ghost: 124 137 156;
     --on-inverse: 255 255 255;
     --on-accent: 255 255 255;
 
     /* Lines */
-    --line-soft: 242 242 247;
-    --line: 229 229 234;
-    --line-strong: 209 209 214;
+    --line-soft: 230 235 242;
+    --line: 216 224 235;
+    --line-strong: 178 191 210;
 
-    --workspace-accent-color: 0 122 255;   /* Apple system blue #007AFF */
+    --workspace-accent-color: 55 82 184;
+    --accent: var(--workspace-accent-color);
 
     --workspace-shell-bg: rgb(var(--canvas));
     --workspace-panel-bg: rgb(var(--surface));
-    --workspace-panel-border: rgba(60, 60, 67, 0.14);
-    --workspace-panel-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.035),
-      0 2px 10px rgba(0, 0, 0, 0.025);
-    --workspace-muted-bg: rgb(var(--muted));
-    --workspace-muted-border: rgba(60, 60, 67, 0.10);
-    --workspace-toolbar-bg: rgba(255, 255, 255, 0.82);
+    --workspace-panel-border: rgb(var(--line) / 0.85);
+    --workspace-panel-shadow: none;
+    --workspace-muted-bg: rgb(var(--sunken));
+    --workspace-muted-border: rgb(var(--line) / 0.85);
+    --workspace-toolbar-bg: rgb(var(--surface));
     --workspace-hero-bg: rgb(var(--surface));
     --workspace-elevated-bg: rgb(var(--raised));
-    --workspace-elevated-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.04),
-      0 12px 36px rgba(0, 0, 0, 0.12);
-    --workspace-input-bg: rgb(var(--sunken));
-    --workspace-accent-bg: rgb(var(--workspace-accent-color) / 0.08);
+    --workspace-elevated-shadow: 0 12px 40px -12px rgb(26 37 57 / 0.24);
+    --workspace-input-bg: rgb(var(--surface));
+    --workspace-accent-bg: rgb(var(--workspace-accent-color) / 0.065);
     --workspace-accent-border: rgb(var(--workspace-accent-color) / 0.24);
-    --workspace-glow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.04),
-      0 8px 24px rgba(0, 0, 0, 0.05);
+    --workspace-glow: none;
 
-    /* Status: text / tinted background / border / solid fill */
-    --color-danger:        215 0 21;    /* accessible light-mode label */
-    --color-danger-bg:     255 235 233;
-    --color-danger-border: 255 138 128;
-    --color-danger-muted:  255 59 48;   /* Apple system red */
+    /* Status: refined earthy pigments instead of loud SaaS neons */
+    --color-danger:        176 52 52;
+    --color-danger-bg:     252 243 242;
+    --color-danger-border: 235 182 178;
+    --color-danger-muted:  188 58 58;
 
-    --color-warning:        179 90 0;
-    --color-warning-bg:     255 248 235;
-    --color-warning-border: 255 204 128;
-    --color-warning-muted:  255 149 0;  /* Apple system orange */
+    --color-warning:        158 96 24;
+    --color-warning-bg:     252 247 236;
+    --color-warning-border: 232 204 148;
+    --color-warning-muted:  184 114 32;
 
-    --color-success:        36 138 61;
-    --color-success-bg:     235 249 239;
-    --color-success-border: 145 220 163;
-    --color-success-muted:  52 199 89;  /* Apple system green */
+    --color-success:        54 108 82;
+    --color-success-bg:     239 246 242;
+    --color-success-border: 184 214 198;
+    --color-success-muted:  64 122 92;
 
-    --color-info:        0 102 204;
-    --color-info-bg:     235 244 255;
-    --color-info-border: 153 200 255;
-    --color-info-muted:  0 122 255;
+    --color-info:        64 96 138;
+    --color-info-bg:     240 245 250;
+    --color-info-border: 188 207 228;
+    --color-info-muted:  76 110 156;
   }
 
-  /* Dark: slate and chalk. Grey-green slate instead of black, so the screen gives off less
-     light; chalk-white text tops out around 87% lightness (11–13:1 on panels) instead of pure
-     white; chalk yellow accent; the four status colours share one lightness and saturation. */
   .dark {
     color-scheme: dark;
 
-    --canvas: 0 0 0;               /* Apple dark system background */
-    --surface: 28 28 30;           /* #1C1C1E */
-    --muted: 44 44 46;             /* #2C2C2E */
-    --raised: 44 44 46;
-    --sunken: 44 44 46;
-    --soft: 44 44 46;
-    --softer: 58 58 60;            /* #3A3A3C */
-    --inverse: 242 242 247;
+    --canvas: 17 21 30;
+    --surface: 24 30 42;
+    --muted: 35 43 58;
+    --raised: 35 43 58;
+    --sunken: 20 25 36;
+    --soft: 43 53 70;
+    --softer: 54 66 86;
+    --inverse: 230 236 247;
 
-    --strong: 255 255 255;
-    --body: 235 235 240;
-    --subtle: 198 198 204;
-    --faint: 152 152 157;
-    --ghost: 124 124 128;
-    --on-inverse: 28 28 30;
-    --on-accent: 255 255 255;
+    --strong: 239 243 251;
+    --body: 210 220 235;
+    --subtle: 173 188 209;
+    --faint: 151 166 188;
+    --ghost: 124 139 162;
+    --on-inverse: 24 30 42;
+    --on-accent: 17 23 38;
 
-    --line-soft: 44 44 46;
-    --line: 56 56 58;              /* #38383A */
-    --line-strong: 72 72 74;       /* #48484A */
+    --line-soft: 45 54 71;
+    --line: 57 67 86;
+    --line-strong: 81 95 118;
 
-    --workspace-accent-color: 10 132 255;  /* Apple dark system blue */
+    --workspace-accent-color: 158 183 255;
+    --accent: var(--workspace-accent-color);
 
-    --workspace-panel-border: rgb(var(--line));
-    --workspace-panel-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 30px rgba(8, 10, 9, 0.35);
-    --workspace-muted-border: rgb(var(--line) / 0.8);
-    --workspace-toolbar-bg: rgba(28, 28, 30, 0.80);
-    --workspace-hero-bg: rgb(var(--canvas));
-    --workspace-elevated-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
-    --workspace-accent-bg: rgb(var(--workspace-accent-color) / 0.08);
-    --workspace-accent-border: rgb(var(--workspace-accent-color) / 0.28);
+    --workspace-panel-border: rgb(255 250 242 / 0.08);
+    --workspace-panel-shadow: none;
+    --workspace-muted-border: rgb(255 250 242 / 0.065);
+    --workspace-toolbar-bg: rgb(var(--surface));
+    --workspace-hero-bg: rgb(var(--surface));
+    --workspace-elevated-shadow: 0 12px 40px -10px rgb(0 0 0 / 0.5);
+    --workspace-input-bg: rgb(var(--sunken));
+    --workspace-accent-bg: rgb(var(--workspace-accent-color) / 0.11);
+    --workspace-accent-border: rgb(var(--workspace-accent-color) / 0.30);
     --workspace-glow: none;
 
-    --color-danger:        255 105 97;
-    --color-danger-bg:     58 28 27;
-    --color-danger-border: 111 45 42;
-    --color-danger-muted:  255 69 58;
+    --color-danger:        238 134 128;
+    --color-danger-bg:     48 25 25;
+    --color-danger-border: 98 46 46;
+    --color-danger-muted:  216 86 80;
 
-    --color-warning:        255 179 64;
-    --color-warning-bg:     58 43 20;
-    --color-warning-border: 112 77 30;
-    --color-warning-muted:  255 159 10;
+    --color-warning:        232 184 102;
+    --color-warning-bg:     46 37 22;
+    --color-warning-border: 94 74 36;
+    --color-warning-muted:  218 160 72;
 
-    --color-success:        48 209 88;
-    --color-success-bg:     24 58 32;
-    --color-success-border: 45 111 60;
-    --color-success-muted:  48 209 88;
+    --color-success:        134 192 158;
+    --color-success-bg:     23 42 32;
+    --color-success-border: 44 82 62;
+    --color-success-muted:  106 172 134;
 
-    --color-info:        100 210 255;
-    --color-info-bg:     21 47 58;
-    --color-info-border: 39 91 111;
-    --color-info-muted:  10 132 255;
+    --color-info:        148 186 226;
+    --color-info-bg:     22 34 48;
+    --color-info-border: 44 72 102;
+    --color-info-muted:  118 166 216;
   }
 }
 
@@ -217,6 +211,29 @@
     height: 0;
   }
 
+  /* Long content and course lists need a visible scroll affordance. */
+  .workspace-reading-body,
+  .workspace-course-directory .workspace-course-scroll,
+  .workspace-library-home .bookshelf-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--line-strong) / .75) transparent;
+  }
+
+  .workspace-reading-body::-webkit-scrollbar,
+  .workspace-course-directory .workspace-course-scroll::-webkit-scrollbar,
+  .workspace-library-home .bookshelf-scroll::-webkit-scrollbar {
+    display: block;
+    width: 6px;
+    height: 6px;
+  }
+
+  .workspace-reading-body::-webkit-scrollbar-thumb,
+  .workspace-course-directory .workspace-course-scroll::-webkit-scrollbar-thumb,
+  .workspace-library-home .bookshelf-scroll::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: rgb(var(--line-strong) / .75);
+  }
+
   .theme-transitioning,
   .theme-transitioning *,
   .theme-transitioning *::before,
@@ -255,16 +272,11 @@
     background: var(--workspace-panel-bg);
     border-color: var(--workspace-panel-border);
     box-shadow: var(--workspace-panel-shadow);
-    backdrop-filter: saturate(180%) blur(20px);
-  }
-  .dark .workspace-panel {
-    backdrop-filter: saturate(180%) blur(24px);
   }
 
   .workspace-muted-panel {
     background: var(--workspace-muted-bg);
     border-color: var(--workspace-muted-border);
-    /* Light: slate-50 inset — lower than panel, no shadow */
     box-shadow: none;
   }
   .dark .workspace-muted-panel {
@@ -274,9 +286,7 @@
   .workspace-toolbar-surface {
     background: var(--workspace-toolbar-bg);
     border-color: var(--workspace-panel-border);
-    -webkit-backdrop-filter: saturate(180%) blur(20px);
-    backdrop-filter: saturate(180%) blur(20px);
-    box-shadow: 0 0.5px 0 rgba(60, 60, 67, 0.16);
+    box-shadow: none;
   }
   .dark .workspace-toolbar-surface {
     box-shadow: none;
@@ -291,7 +301,6 @@
   .workspace-elevated-panel {
     background: var(--workspace-elevated-bg);
     border-color: var(--workspace-muted-border);
-    /* Light: stronger shadow than panel to float higher */
     box-shadow: var(--workspace-elevated-shadow, var(--workspace-panel-shadow));
   }
   .dark .workspace-elevated-panel {
@@ -307,8 +316,7 @@
   .workspace-input-surface {
     background: var(--workspace-input-bg);
     border-color: var(--workspace-panel-border);
-    /* Light: subtle inset shadow for depth */
-    box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.04);
+    box-shadow: none;
   }
   .dark .workspace-input-surface {
     box-shadow: var(--workspace-glow);
@@ -503,6 +511,7 @@
   .workspace-toolbar-surface,
   .workspace-elevated-panel,
   .workspace-input-surface,
+  .workspace-video-frame,
   button,
   video {
     transition-duration: 0.01ms !important;
@@ -510,7 +519,45 @@
 }
 
 .markdown-body {
-  line-height: 1.75;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.workspace-document .markdown-body {
+  line-height: 1.88;
+}
+
+.workspace-document .markdown-body h2 {
+  margin-top: 2.35rem;
+  margin-bottom: 0.75rem;
+  padding-top: 0.25rem;
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
+  color: rgb(var(--strong));
+}
+
+.workspace-document .markdown-body h3 {
+  margin-top: 1.7rem;
+  margin-bottom: 0.55rem;
+  font-size: 1.05rem;
+  letter-spacing: -0.015em;
+  color: rgb(var(--strong));
+}
+
+.workspace-document .markdown-body hr {
+  margin: 2rem 0;
+  border: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(var(--line)) 16%, rgb(var(--line)) 84%, transparent);
+}
+
+.workspace-markdown-content > * + * {
+  margin-top: 0.9rem;
+}
+
+.workspace-document .workspace-markdown-content > :first-child {
+  margin-top: 0;
 }
 
 .markdown-body>*:first-child {
@@ -527,24 +574,24 @@
 .markdown-body pre,
 .markdown-body blockquote,
 .markdown-body table {
-  margin: 0.75rem 0;
+  margin: 0.85rem 0;
 }
 
 .markdown-body h1,
 .markdown-body h2,
 .markdown-body h3,
 .markdown-body h4 {
-  margin: 1rem 0 0.5rem;
-  font-weight: 700;
-  color: inherit;
+  margin: 1.5rem 0 0.6rem;
+  font-weight: 600;
+  color: rgb(var(--strong));
 }
 
 .markdown-body h1 {
-  font-size: 1.25rem;
+  font-size: 1.3rem;
 }
 
 .markdown-body h2 {
-  font-size: 1.125rem;
+  font-size: 1.15rem;
 }
 
 .markdown-body h3,
@@ -552,72 +599,134 @@
   font-size: 1rem;
 }
 
+.markdown-body strong {
+  font-weight: 600;
+  color: rgb(var(--strong));
+}
+
 .markdown-body ul,
 .markdown-body ol {
-  padding-left: 1.3rem;
+  padding-left: 1.35rem;
+}
+
+.markdown-body ul {
+  list-style-type: disc;
+}
+
+.markdown-body ol {
+  list-style-type: decimal;
+}
+
+.markdown-body ul ul {
+  list-style-type: circle;
+}
+
+.markdown-body li {
+  padding-left: 0.2rem;
+}
+
+.markdown-body ol>li::marker {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.markdown-body li::marker {
+  color: rgb(var(--workspace-accent-color) / 0.65);
 }
 
 .markdown-body li+li {
-  margin-top: 0.3rem;
+  margin-top: 0.48rem;
 }
 
 .markdown-body code {
-  border-radius: 0.5rem;
-  background: rgb(var(--soft));
-  padding: 0.1rem 0.4rem;
-  font-size: 0.92em;
+  border-radius: 0.4rem;
+  background: rgb(var(--muted) / 0.72);
+  border: 1px solid rgb(var(--line) / 0.65);
+  padding: 0.12rem 0.42rem;
+  font-family: "SF Mono", "Cascadia Mono", ui-monospace, monospace;
+  font-size: 0.85em;
+  color: rgb(var(--strong));
 }
 
 .markdown-body pre {
   overflow-x: auto;
-  border-radius: 1rem;
-  background: rgb(var(--soft));
-  padding: 0.9rem 1rem;
+  border-radius: 0.9rem;
+  background: rgb(var(--sunken));
+  border: 1px solid rgb(var(--line) / 0.75);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65), 0 1px 2px rgb(24 23 21 / 0.025);
+  padding: 1.05rem 1.25rem;
   color: rgb(var(--body));
+}
+
+.dark .markdown-body pre {
+  box-shadow: inset 0 1px 0 rgb(255 250 242 / 0.05), 0 1px 3px rgb(0 0 0 / 0.32);
 }
 
 .markdown-body pre code {
   background: transparent;
+  border: 0;
   padding: 0;
   color: inherit;
 }
 
 .markdown-body blockquote {
-  border-left: 3px solid rgb(var(--line-strong));
-  padding-left: 0.9rem;
+  border-left: 2px solid rgb(var(--workspace-accent-color) / 0.62);
+  border-radius: 0 12px 12px 0;
+  background: linear-gradient(90deg, rgb(var(--workspace-accent-color) / 0.045), rgb(var(--sunken) / 0.7) 42%, rgb(var(--sunken) / 0.35));
+  padding: 0.75rem 1.15rem;
   color: rgb(var(--subtle));
 }
 
 .markdown-body a {
-  color: rgb(var(--color-info));
+  color: rgb(var(--workspace-accent-color));
   text-decoration: underline;
-  text-underline-offset: 0.18em;
+  text-decoration-color: rgb(var(--workspace-accent-color) / 0.32);
+  text-underline-offset: 0.22em;
+  transition: text-decoration-color 140ms ease;
+}
+
+.markdown-body a:hover {
+  text-decoration-color: rgb(var(--workspace-accent-color));
 }
 
 .markdown-body a.citation-marker,
 .markdown-body a.citation-marker:visited,
 .markdown-body a.citation-marker:hover,
 .markdown-body a.citation-marker:focus {
-  color: rgb(var(--strong));
+  color: rgb(var(--workspace-accent-color));
   text-decoration: none;
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 1px rgb(var(--workspace-accent-color) / 0.22), 0 1px 1px rgb(24 23 21 / 0.03);
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease;
+}
+
+.markdown-body a.citation-marker:hover {
+  background-color: rgb(var(--workspace-accent-color));
+  color: rgb(var(--on-accent));
+  box-shadow: 0 2px 8px -1px rgb(var(--workspace-accent-color) / 0.38);
+  transform: translateY(-1px);
 }
 
 .markdown-body table {
   width: 100%;
   border-collapse: collapse;
-  overflow: hidden;
-  border-radius: 0.9rem;
+  font-size: 0.91em;
 }
 
 .markdown-body th,
 .markdown-body td {
-  border: 1px solid rgb(var(--line));
-  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid rgb(var(--line-soft));
+  padding: 0.68rem 0.85rem;
   text-align: left;
 }
 
 .markdown-body th {
-  background: rgb(var(--muted));
+  border-bottom: 1px solid rgb(var(--line));
+  background: transparent;
+  font-size: 0.82em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgb(var(--subtle));
 }
 
 .mindmap-selected > circle {
@@ -662,6 +771,7 @@
 }
 
 .workspace-mosaic {
+  --workspace-pane-toolbar-height: 40px;
   background: transparent;
 }
 
@@ -670,27 +780,26 @@
 }
 
 .workspace-mosaic .mosaic-tile {
-  margin: 2px;
+  margin: 0;
 }
 
 .workspace-mosaic .workspace-mosaic-window {
-  border: 1px solid var(--workspace-panel-border);
-  border-radius: 18px;
+  border: 0;
+  border-radius: 0;
   overflow: hidden;
   background: var(--workspace-panel-bg);
-  box-shadow: var(--workspace-panel-shadow);
+  box-shadow: none;
 }
 
-.workspace-mosaic .workspace-mosaic-window-focused {
-  box-shadow: 0 0 0 1px rgb(var(--workspace-accent-color) / 0.38), var(--workspace-panel-shadow);
+.workspace-mosaic .workspace-mosaic-window.workspace-mosaic-window-focused .mosaic-window-toolbar {
+  box-shadow: inset 0 2px 0 rgb(var(--workspace-accent-color) / 0.45);
 }
 
 .workspace-mosaic .workspace-mosaic-window .mosaic-window-toolbar {
-  height: auto;
-  min-height: 42px;
+  flex: 0 0 var(--workspace-pane-toolbar-height);
+  height: var(--workspace-pane-toolbar-height);
+  min-height: var(--workspace-pane-toolbar-height);
   background: var(--workspace-toolbar-bg);
-  -webkit-backdrop-filter: saturate(180%) blur(18px);
-  backdrop-filter: saturate(180%) blur(18px);
   box-shadow: none;
 }
 
@@ -698,19 +807,76 @@
   background: transparent;
 }
 
-.workspace-mosaic .mosaic-split:hover {
+.workspace-mosaic .mosaic-split {
+  z-index: 5;
   background: transparent;
+}
+
+.workspace-mosaic .mosaic-split.-row {
+  width: 12px;
+  margin-left: -6px;
+}
+
+.workspace-mosaic .mosaic-split.-column {
+  height: 12px;
+  margin-top: -6px;
 }
 
 .workspace-mosaic .mosaic-split .mosaic-split-line {
-  background: transparent;
-  border-radius: 999px;
+  background: rgb(var(--line-strong));
+  border-radius: 0;
+  pointer-events: none;
   transition: background-color 150ms ease, box-shadow 150ms ease;
 }
 
-.workspace-mosaic .mosaic-split:hover .mosaic-split-line {
+.workspace-mosaic .mosaic-split.-row .mosaic-split-line {
+  left: 50%;
+  right: auto;
+  width: 1px;
+  transform: translateX(-50%);
+}
+
+.workspace-mosaic .mosaic-split.-column .mosaic-split-line {
+  top: 50%;
+  bottom: auto;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+.workspace-mosaic .mosaic-split::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border: 1px solid var(--workspace-panel-bg);
+  border-radius: 999px;
+  background: rgb(var(--faint) / 0.75);
+  box-shadow: 0 0 0 2px var(--workspace-panel-bg);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.workspace-mosaic .mosaic-split.-row::after {
+  width: 6px;
+  height: 32px;
+  max-height: 50%;
+}
+
+.workspace-mosaic .mosaic-split.-column::after {
+  width: 32px;
+  max-width: 50%;
+  height: 6px;
+}
+
+.workspace-mosaic .mosaic-split:is(:hover, :active) .mosaic-split-line {
   background: rgb(var(--workspace-accent-color));
   box-shadow: 0 0 0 1px rgb(var(--workspace-accent-color) / 0.2);
+}
+
+.workspace-mosaic .mosaic-split:is(:hover, :active)::after {
+  background: rgb(var(--workspace-accent-color));
+  box-shadow: 0 0 0 2px var(--workspace-panel-bg), 0 0 0 3px rgb(var(--workspace-accent-color) / 0.2);
 }
 
 .workspace-mosaic .drop-target-container .drop-target {
@@ -728,7 +894,11 @@
 
 .workspace-video-frame {
   width: min(100cqw, calc(100cqh * 16 / 9));
+  height: min(100cqh, calc(100cqw * 9 / 16));
   aspect-ratio: 16 / 9;
+  transition:
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .workspace-mosaic-action {
@@ -751,6 +921,10 @@
    pointer. Keep the icon visually compact while giving the whole control a
    40px hit area. */
 @media (max-width: 1023px) {
+  .workspace-mosaic {
+    --workspace-pane-toolbar-height: 48px;
+  }
+
   .workspace-mosaic-action.workspace-mosaic-action,
   .workspace-back-button.workspace-back-button:not(.workspace-back-button--breadcrumb) {
     width: 40px;
@@ -847,7 +1021,7 @@
 
   .workspace-settings-shell.workspace-settings-shell {
     height: min(92dvh, 900px);
-    border-radius: 28px;
+    border-radius: 18px;
     flex-direction: column;
   }
 

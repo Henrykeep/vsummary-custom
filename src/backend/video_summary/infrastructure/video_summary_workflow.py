@@ -22,6 +22,7 @@ from threading import Lock
 
 from backend.video_summary.domain.models import ManualTranscriptInput
 from backend.video_summary.generation.ports import ProgressReporter
+from backend.video_summary.generation.checkpoints import bind_generation_checkpoints
 from backend.video_summary.infrastructure.application_builders import build_video_summary_application
 from backend.video_summary.infrastructure.subtitle_transcripts import BilibiliSubtitleFallback
 from backend.video_summary.infrastructure.config.settings import ensure_settings_file
@@ -73,6 +74,8 @@ class ConfiguredVideoSummaryWorkflow:
         on_ai_summary_completed: Callable[[], None] | None = None,
         source_url: str = "",
         cache_dir: Path | None = None,
+        checkpoint_job_id: str | None = None,
+        video_title: str | None = None,
     ) -> None:
         """基于当前配置执行一次视频总结生成。
 
@@ -90,7 +93,7 @@ class ConfiguredVideoSummaryWorkflow:
                 时由用例按默认配置决定。该参数参与缓存签名。
         """
         if progress_reporter is not None:
-            progress_reporter.update("initialize", 1.0, "正在准备识别和生成所需的模型，首次运行需要稍等")
+            progress_reporter.update("initialize", None, "正在准备识别和生成所需的模型，首次运行需要稍等")
         application = await asyncio.to_thread(self._get_application, transcript_enhancement_enabled)
         resolved_progress_reporter = progress_reporter
         if progress_reporter is not None and application.settings.debug.mode:
@@ -118,7 +121,10 @@ class ConfiguredVideoSummaryWorkflow:
                 }
                 if processing_mode != "summary":
                     arguments["processing_mode"] = processing_mode
-                await application.use_case.run(**arguments)
+                if video_title is not None:
+                    arguments["video_title"] = video_title
+                with bind_generation_checkpoints(cache_dir, checkpoint_job_id):
+                    await application.use_case.run(**arguments)
             except Exception:
                 LOGGER.exception(
                     "video summary failed",

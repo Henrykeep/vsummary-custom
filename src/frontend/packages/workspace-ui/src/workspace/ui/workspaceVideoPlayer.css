@@ -1,0 +1,39 @@
+.workspace-video-player {
+  container-type: size;
+  justify-content: safe center;
+  align-items: center;
+  overflow: auto;
+  --player-control-height: 54px;
+}
+
+.workspace-video-player > .workspace-video-stage {
+  flex: 0 1 auto;
+  width: 100%;
+  height: min(max(0px, 100cqh - var(--player-control-height)), calc(100cqw * 9 / 16));
+  min-height: min(72px, 30cqh);
+}
+
+.workspace-video-player .workspace-video-frame {
+  border-radius: 8px 8px 0 0;
+}
+
+.workspace-video-player > .workspace-video-controls {
+  width: min(100%, max(16rem, calc((100cqh - var(--player-control-height)) * 16 / 9)));
+}
+
+.workspace-video-player > .workspace-video-controls .workspace-video-controls-row {
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+}
+
+.workspace-preview-document {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.workspace-preview-document .workspace-video-controls-row {
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+}
+

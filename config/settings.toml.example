@@ -4,7 +4,8 @@
 provider = "faster_whisper"
 # 转写语言。"auto" 自动识别；也可强制指定 "zh" 或 "en"。
 language = "auto"
-# 是否启用转写增强。开启后会调用 LLM 对转写文本做语义修正和分段。
+# 是否启用 AI 字幕预处理。开启后会调用 LLM 结合视频上下文修正错字、断句和
+# 专业术语；会额外消耗模型调用，且存在个别误判，可在设置页随时关闭。
 transcript_enhancement_enabled = false
 
 # Faster-Whisper 转写引擎配置。
@@ -114,10 +115,12 @@ auto_generate_artifacts = []
 [web_search]
 # 是否允许 Agent 使用联网搜索。关闭时后端不会注册联网搜索能力。
 enabled = false
-# 联网搜索供应商。目前通过 LiteLLM 调用模型原生 web_search_options。
-provider = "litellm"
-# 联网搜索模式。目前仅支持 "native"。
-mode = "native"
+  # 联网搜索供应商。"auto" 依次尝试 Exa（配置 Key 时）→ Tavily（配置 Key 时）
+  # → Bing RSS → 模型原生；也可手动指定 "exa"、"tavily"、"bing" 或 "litellm"。
+provider = "auto"
+# 联网搜索模式。auto 对应 "auto"，tavily 对应 "api"，
+# bing 对应 "rss"，litellm 对应 "native"。
+mode = "auto"
 # 搜索强度，默认中等。"low"、"medium" 或 "high"。
 search_context_size = "medium"
 # 单次联网搜索最多保留的来源数量。

@@ -210,6 +210,7 @@ class VideoVisualInputFrameDTO:
     timestamp_seconds: float
     image_filename: str
     image_path: Path
+    evidence_timestamps: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -393,6 +394,7 @@ class VideoNoteDTO:
         source: 笔记来源（如 "user"/"ai"/"import"）。
         created_at: 创建时间（ISO 8601 字符串）。
         updated_at: 更新时间（ISO 8601 字符串）。
+        version: 本次读取的笔记版本；更新时必须原样提交为 expected_version。
     """
 
     id: str
@@ -401,6 +403,7 @@ class VideoNoteDTO:
     source: str
     created_at: str
     updated_at: str
+    version: int
 
 
 @dataclass(frozen=True)

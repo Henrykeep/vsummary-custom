@@ -1,0 +1,210 @@
+.workspace-chat-session-trigger {
+  flex: 0 1 auto;
+  text-align: left;
+}
+
+.workspace-chat-session-trigger > svg {
+  flex-shrink: 0;
+}
+
+.workspace-chat-answer-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.workspace-chat-answer-author,
+.workspace-chat-answer-progress {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace-chat-answer-author > svg,
+.workspace-chat-answer-progress > svg {
+  flex-shrink: 0;
+}
+
+.workspace-chat-answer-author > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-chat-answer-progress {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.workspace-chat-answer-header .workspace-chat-copy {
+  margin-left: auto;
+}
+
+.workspace-chat-panel .workspace-chat-copy {
+  min-height: 40px;
+  padding: 8px;
+  border-radius: 6px;
+  background: transparent;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.workspace-chat-panel .workspace-chat-copy:hover {
+  background: rgb(var(--sunken));
+}
+
+.workspace-chat-panel .workspace-chat-copy:focus-visible {
+  outline: 2px solid rgb(var(--accent) / .5);
+  outline-offset: -2px;
+}
+
+.workspace-chat-message--answer {
+  width: 100%;
+  max-width: 100%;
+}
+
+.workspace-chat-message--answer > div > .markdown-body {
+  padding-top: 0;
+}
+
+.workspace-chat-waiting {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 4px 0;
+  color: rgb(var(--subtle));
+  font-size: 13px;
+}
+
+.workspace-chat-feedback {
+  flex-shrink: 0;
+}
+
+.workspace-chat-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.workspace-chat-recovery-actions:empty {
+  display: none;
+}
+
+.workspace-chat-recovery-actions button {
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid rgb(var(--color-warning-border));
+  border-radius: 6px;
+  background: rgb(var(--surface));
+  color: rgb(var(--body));
+  font-size: 12px;
+}
+
+.workspace-chat-recovery-actions button:focus-visible {
+  outline: 2px solid rgb(var(--accent) / .5);
+  outline-offset: 2px;
+}
+
+.workspace-chat-jump-label,
+.workspace-chat-jump-number {
+  display: none;
+}
+
+@container (max-width: 860px) {
+  .workspace-chat-history-region {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .workspace-chat-history-region [data-chat-history] {
+    height: auto;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+
+  .workspace-chat-panel .workspace-chat-jump-nav {
+    position: relative;
+    inset: auto !important;
+    order: -1;
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 42px;
+    padding-inline: 16px;
+    border-bottom: 1px solid rgb(var(--line-soft));
+    transform: none;
+  }
+
+  .workspace-chat-jump-label {
+    display: block;
+    flex-shrink: 0;
+    padding-right: 4px;
+    color: rgb(var(--subtle));
+    font-size: 12px;
+  }
+
+  .workspace-chat-jump-nav [data-conversation-jump-rail] {
+    width: auto;
+    min-width: 0;
+    flex-direction: row;
+    gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-block: 2px;
+  }
+
+  .workspace-chat-jump-nav [data-conversation-jump-item] {
+    width: 40px;
+    height: 36px;
+    justify-content: center;
+    color: rgb(var(--subtle));
+    font-size: 12px;
+  }
+
+  .workspace-chat-jump-number {
+    display: inline;
+  }
+
+  .workspace-chat-jump-mark {
+    display: none;
+  }
+
+  .workspace-chat-jump-preview {
+    left: 12px;
+    top: calc(100% + 4px);
+    margin-left: 0;
+    width: min(320px, calc(100% - 24px));
+    transform: none;
+  }
+}
+
+@container (max-width: 440px) {
+  .workspace-chat-sessions {
+    gap: 8px;
+  }
+
+  .workspace-chat-session-trigger {
+    gap: 5px;
+    padding-inline: 0;
+    font-size: 13px;
+  }
+
+  .workspace-chat-new-session {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+
+  .workspace-chat-composer textarea {
+    padding-inline: 12px;
+  }
+}

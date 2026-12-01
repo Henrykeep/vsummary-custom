@@ -1,6 +1,6 @@
 
 import { buildAgentChatContextPayload } from "./workspaceChatRuntime";
-import { createNextChatSessionMeta, getChatSessionListForScope } from "./workspaceState";
+import { createChatSessionIdentifier, createNextChatSessionMeta, getChatSessionListForScope } from "./workspaceState";
 
 export function createWorkspaceChatActions({
   api,
@@ -8,12 +8,14 @@ export function createWorkspaceChatActions({
   dispatch,
   contentActions,
   chatAbortControllerRef,
+  chatDrafts,
+  refreshChatDirectory,
 }) {
   const {streamAgentChat,loadAgentContextUsage,clearAgentSession}=api;
   async function onSubmitChat(message) {
     const trimmedMessage = message.trim();
-    if (!trimmedMessage || state.chatPending) {
-      return;
+    if (!trimmedMessage || state.chatPending || chatAbortControllerRef.current || state.chatRecoveryLoading) {
+      return false;
     }
 
     const activeSeries = state.library?.series?.find((item) => item.id === state.selectedSeriesId);
@@ -22,15 +24,15 @@ export function createWorkspaceChatActions({
       ? activeSeries?.videos?.some((video) => video.processed)
       : selectedVideo?.processed === true;
     if (!hasSummary) {
-      dispatch({ type: "load_failed", message: "先生成 AI 概括，再开始对话。" });
-      return;
+      dispatch({ type: "chat_request_failed", chatScopeKey: state.chatScopeKey, message: "先生成 AI 概括，再开始对话。" });
+      return false;
     }
 
     if (state.selectedContextType === "series") {
       const series = state.library?.series?.find((item) => item.id === state.selectedSeriesId);
       if (series && (!Array.isArray(series.videos) || series.videos.length === 0)) {
-        dispatch({ type: "load_failed", message: "此系列没有视频" });
-        return;
+        dispatch({ type: "chat_request_failed", chatScopeKey: state.chatScopeKey, message: "此系列没有视频" });
+        return false;
       }
     }
 
@@ -46,6 +48,8 @@ export function createWorkspaceChatActions({
     );
 
     const requestId = Date.now();
+    const submittedDraft = chatDrafts?.captureSubmission(sessionId, trimmedMessage);
+    let answerCompleted = false;
     const abortController = new AbortController();
     chatAbortControllerRef.current = {
       controller: abortController,
@@ -56,12 +60,14 @@ export function createWorkspaceChatActions({
     dispatch({
       type: "chat_request_started",
       chatScopeKey: sessionId,
+      chatBaseScopeKey: state.chatBaseScopeKey,
       userMessageId: `user-${requestId}`,
       message: trimmedMessage,
     });
 
     try {
       await streamAgentChat(sessionId, trimmedMessage, context, async (event) => {
+        if (chatAbortControllerRef.current?.requestId !== requestId) return;
         dispatch({
           type: "chat_stream_event_received",
           chatScopeKey: sessionId,
@@ -69,21 +75,29 @@ export function createWorkspaceChatActions({
           event,
         });
 
+        if (event?.type === "answer_completed") {
+          answerCompleted = true;
+          chatDrafts?.completeSubmission(sessionId, submittedDraft);
+        }
+
         await applyAgentStreamSideEffects(event);
       }, { signal: abortController.signal });
       if (chatAbortControllerRef.current?.requestId !== requestId) {
-        return;
+        return answerCompleted;
       }
-      const usage = await loadAgentContextUsage(sessionId, context);
-      dispatch({
-        type: "context_usage_loaded",
-        chatScopeKey: sessionId,
-        currentScopeKey: state.chatScopeKey,
-        usage,
-      });
+      if (!answerCompleted) throw new Error("对话连接提前结束，草稿已保留。请先重新读取历史，确认结果后再决定是否发送。");
+      refreshChatDirectory?.();
+      try {
+        const usage = await loadAgentContextUsage(sessionId, context);
+        dispatch({ type: "context_usage_loaded", chatScopeKey: sessionId, currentScopeKey: state.chatScopeKey, usage });
+      } catch (error) {
+        dispatch({ type: "chat_usage_failed", chatScopeKey: sessionId,
+          message: error instanceof Error ? error.message : "回答已完成，上下文用量暂未同步。" });
+      }
+      return true;
     } catch (error) {
       if (isChatRequestAborted(error)) {
-        return;
+        return false;
       }
       const message = error instanceof Error ? error.message : "AI 对话失败";
       if (!error?.streamErrorDispatched) {
@@ -97,14 +111,16 @@ export function createWorkspaceChatActions({
           },
         });
       }
-      dispatch({ type: "chat_pending_cleared" });
       dispatch({
-        type: "load_failed",
+        type: "chat_request_failed",
+        chatScopeKey: sessionId,
         message,
       });
+      return false;
     } finally {
       if (chatAbortControllerRef.current?.requestId === requestId) {
         chatAbortControllerRef.current = null;
+        dispatch({ type: "chat_pending_cleared", chatScopeKey: sessionId });
       }
     }
   }
@@ -132,7 +148,7 @@ export function createWorkspaceChatActions({
     if (!chatBaseScopeKey) {
       throw new Error("先选一个系列或视频，再新建对话。");
     }
-    const sessionId = `${chatBaseScopeKey}::${Date.now()}`;
+    const sessionId = createChatSessionIdentifier(chatBaseScopeKey);
     const sessionMeta = createNextChatSessionMeta(state.chatSessionListsByScope, chatBaseScopeKey, sessionId);
     dispatch({
       type: "chat_session_started",
@@ -143,7 +159,8 @@ export function createWorkspaceChatActions({
   }
 
   function onSelectChatSession(sessionId) {
-    if (!state.chatBaseScopeKey || !sessionId) {
+    if (!state.chatBaseScopeKey || !sessionId
+        || !getChatSessionListForScope(state.chatSessionListsByScope, state.chatBaseScopeKey).some((entry) => entry.id === sessionId)) {
       return;
     }
     dispatch({
@@ -166,6 +183,7 @@ export function createWorkspaceChatActions({
     );
     try {
       await clearAgentSession(sessionId, context);
+      chatDrafts?.removeSessionDraft(sessionId);
       dispatch({
         type: "chat_session_removed",
         chatBaseScopeKey: state.chatBaseScopeKey,
@@ -173,7 +191,8 @@ export function createWorkspaceChatActions({
       });
     } catch (error) {
       dispatch({
-        type: "load_failed",
+        type: "chat_request_failed",
+        chatScopeKey: sessionId,
         message: error instanceof Error ? error.message : "清空对话失败",
       });
     }
@@ -243,6 +262,10 @@ export function createWorkspaceChatActions({
     if (typeof payload.seek_seconds === "number") {
       dispatch({
         type: "player_seek_requested",
+        chatScopeKey: state.chatScopeKey,
+        contextType: state.selectedContextType,
+        seriesId: state.selectedSeriesId,
+        videoId: state.selectedVideoId,
         seconds: payload.seek_seconds,
         endSeconds: typeof payload.match_end_seconds === "number" ? payload.match_end_seconds : null,
         query: typeof payload.query === "string" ? payload.query : "",

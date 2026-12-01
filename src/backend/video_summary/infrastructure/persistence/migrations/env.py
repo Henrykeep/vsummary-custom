@@ -8,6 +8,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from backend.video_summary.infrastructure.persistence.models import Base
+from backend.video_summary.infrastructure.persistence import practice_models, practice_issue_models, learning_progress_models, review_models, reading_mark_models, reader_preference_models
 
 
 config = context.config

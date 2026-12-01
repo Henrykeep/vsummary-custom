@@ -11,6 +11,11 @@ import {
   toWorkspaceTools,
 } from "./workspaceViewModel";
 import { advanceGenerationSteps } from "./generationSteps";
+import { createPracticeApi } from "./practiceApi";
+import { createPracticeIssueApi } from "./practiceIssueApi";
+import { createReviewApi } from "./reviewApi";
+import { createWorkspaceSearchApi } from "./workspaceSearchApi";
+import { DEFAULT_AI_SUMMARY_TEMPLATE } from "./aiSummaryTemplates";
 export function createWorkspaceApi(transport){
 
 async function loadWorkspaceLibrary() {
@@ -23,13 +28,15 @@ async function loadProviderUsage(range = "7d") {
 
 const loadUserPreferences=()=>fetchJson('/api/preferences');
 const updateUserPreferences=values=>fetchJson('/api/preferences',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
-const loadJobs=({status,operation,offset=0,limit=50}={})=>{
+const loadJobs=({status,operation,offset=0,limit=50,scope,view}={})=>{
   const query=new URLSearchParams({offset:String(offset),limit:String(limit)});
   if(status)query.set('status',status);
   if(operation)query.set('operation',operation);
+  if(scope)query.set('scope',scope);
+  if(view)query.set('view',view);
   return fetchJson(`/api/jobs?${query.toString()}`);
 };
-const loadJobStatistics=()=>fetchJson('/api/jobs/stats');
+const loadJobStatistics=(scope)=>fetchJson(`/api/jobs/stats${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`);
 const loadJob=jobId=>fetchJson(`/api/jobs/${encodeURIComponent(jobId)}`);
 const cancelChatRequest=requestId=>fetchJson(`/api/chat-requests/${encodeURIComponent(requestId)}/cancel`,{method:'POST'});
 
@@ -129,13 +136,13 @@ async function loadVideoAiSummary(seriesId, videoId) {
   );
 }
 
-async function generateVideoAiSummary(seriesId, videoId, template = "general") {
+async function generateVideoAiSummary(seriesId, videoId, template = DEFAULT_AI_SUMMARY_TEMPLATE, requestId) {
   const payload = await fetchJson(`/api/videos/${encodeURIComponent(seriesId)}/${encodeURIComponent(videoId)}/ai-summary/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ template }),
+    body: JSON.stringify({ template, ...(requestId ? { request_id: requestId } : {}) }),
   });
-  if (typeof payload.job_id !== "string" || !payload.job_id) {
+  if (typeof payload?.job_id !== "string" || !payload.job_id) {
     throw new Error("AI 概括任务未返回 job_id。");
   }
   return { jobId: payload.job_id, status: typeof payload.status === "string" ? payload.status : "queued" };
@@ -152,18 +159,35 @@ async function updateVideoAiSummary(seriesId, videoId, summary) {
 }
 
 async function updateVideoNote(seriesId, videoId, noteId, note) {
-  return toWorkspaceNote(
-    await fetchJson(`/api/videos/${encodeURIComponent(seriesId)}/${encodeURIComponent(videoId)}/notes/${encodeURIComponent(noteId)}`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        title: note.title,
-        content: note.content,
+  if (!Number.isSafeInteger(note.expectedVersion) || note.expectedVersion < 1) {
+    throw new Error("无法核对笔记版本，请重新读取笔记后再编辑；当前草稿仍保留。");
+  }
+  try {
+    return toWorkspaceNote(
+      await fetchJson(`/api/videos/${encodeURIComponent(seriesId)}/${encodeURIComponent(videoId)}/notes/${encodeURIComponent(noteId)}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          title: note.title,
+          content: note.content,
+          expected_version: note.expectedVersion,
+        }),
       }),
-    }),
-  );
+    );
+  } catch (error) {
+    if (error?.status === 409 && error?.code === "note_version_conflict") {
+      error.currentNote = null;
+      try {
+        const currentNote = toWorkspaceNote(error.detail?.current_note);
+        if (currentNote.id === noteId && currentNote.version !== null) error.currentNote = currentNote;
+      } catch {
+        error.currentNote = null;
+      }
+    }
+    throw error;
+  }
 }
 
 async function deleteVideoNote(seriesId, videoId, noteId) {
@@ -184,7 +208,7 @@ async function generateVideoSummary(seriesId, videoId, options = {}) {
             ? options.transcriptEnhancementEnabled
             : undefined,
         processing_mode: options.processingMode === "transcript" ? "transcript" : "summary",
-        ai_summary_template: typeof options.aiSummaryTemplate === "string" ? options.aiSummaryTemplate : "general",
+        ai_summary_template: typeof options.aiSummaryTemplate === "string" ? options.aiSummaryTemplate : DEFAULT_AI_SUMMARY_TEMPLATE,
       }),
     }));
 }
@@ -198,6 +222,7 @@ async function processAgentVideo(seriesId, videoId, options = {}) {
     body: JSON.stringify({
       video_ids: [videoId],
       processing_mode: options.processingMode === "transcript" ? "transcript" : "summary",
+      ai_summary_template: options.aiSummaryTemplate ?? DEFAULT_AI_SUMMARY_TEMPLATE,
     }),
   });
   const job = payload.jobs?.find((item) => item.resource?.type === "video" && item.resource.id === videoId);
@@ -235,6 +260,7 @@ async function generateSeriesSummaries(seriesId, options = {}) {
           : undefined,
       run_id: typeof options.runId === "string" ? options.runId : undefined,
       processing_mode: options.processingMode === "transcript" ? "transcript" : "summary",
+      ai_summary_template: options.aiSummaryTemplate ?? DEFAULT_AI_SUMMARY_TEMPLATE,
     }),
   });
   return toVideoGenerationSubmission(payload);
@@ -309,7 +335,37 @@ async function loadAgentMemoryStatus(seriesId = null) {
   };
 }
 
-async function loadAgentSessionRecovery(sessionId, context) {
+function toAgentSessionDirectory(payload) {
+  if (typeof payload?.scope_key !== "string" || !Array.isArray(payload.sessions)) {
+    throw new Error("会话目录响应格式错误，已有浏览器索引仍保留。");
+  }
+  return { scopeKey: payload.scope_key, sessions: payload.sessions.map((entry) => {
+    const createdAt = Date.parse(entry.created_at);
+    const updatedAt = Date.parse(entry.updated_at);
+    if (typeof entry.session_id !== "string" || !entry.session_id || !Number.isFinite(createdAt) || !Number.isFinite(updatedAt)) {
+      throw new Error("会话目录条目格式错误，已有浏览器索引仍保留。");
+    }
+    return { id: entry.session_id, title: typeof entry.title === "string" ? entry.title : "当前对话",
+      createdAt, updatedAt, messageCount: typeof entry.message_count === "number" ? entry.message_count : 0 };
+  }) };
+}
+
+async function loadAgentSessionDirectory(context, { signal } = {}) {
+  const query = new URLSearchParams({ scope_type: context.scope_type, series_id: context.series_id });
+  if (context.scope_type === "video" && context.video_id) query.set("video_id", context.video_id);
+  return toAgentSessionDirectory(await fetchJson(`/api/agent/sessions?${query}`, { signal }));
+}
+
+async function importAgentSessionDirectory(context, sessions, { signal } = {}) {
+  return toAgentSessionDirectory(await fetchJson("/api/agent/sessions/import", {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal,
+    body: JSON.stringify({ context, sessions: sessions.map((entry) => ({ session_id: entry.id, title: entry.title,
+      ...(Number.isFinite(entry.createdAt) ? { created_at: new Date(entry.createdAt).toISOString() } : {}),
+      ...(Number.isFinite(entry.updatedAt) ? { updated_at: new Date(entry.updatedAt).toISOString() } : {}) })) }),
+  }));
+}
+
+async function loadAgentSessionRecovery(sessionId, context, { signal } = {}) {
   const payload = await fetchJson("/api/agent/session/recover", {
     method: "POST",
     headers: {
@@ -319,6 +375,7 @@ async function loadAgentSessionRecovery(sessionId, context) {
       session_id: sessionId,
       context: context ?? null,
     }),
+    signal,
   });
   return {
     sessionId: payload.session_id,
@@ -416,20 +473,20 @@ async function streamAgentChat(sessionId, message, context, listener, { signal }
   }
 }
 
-async function uploadSrtAndGenerateVideoSummary(seriesId, videoId, file) {
+async function uploadSrtAndGenerateVideoSummary(seriesId, videoId, file, options = {}) {
   const formData = new FormData();
   formData.append("file", file);
   return toVideoGenerationSubmission(
-    await fetchJson(`/api/videos/${encodeURIComponent(seriesId)}/${encodeURIComponent(videoId)}/transcript/srt-and-generate`, {
+    await fetchJson(`/api/videos/${encodeURIComponent(seriesId)}/${encodeURIComponent(videoId)}/transcript/srt-and-generate?${new URLSearchParams({ ai_summary_template: options.aiSummaryTemplate ?? DEFAULT_AI_SUMMARY_TEMPLATE })}`, {
       method: "POST",
       body: formData,
     }),
   );
 }
 
-async function restoreAutomaticTranscriptAndGenerateVideoSummary(seriesId, videoId) {
+async function restoreAutomaticTranscriptAndGenerateVideoSummary(seriesId, videoId, options = {}) {
   return toVideoGenerationSubmission(
-    await fetchJson(`/api/videos/${encodeURIComponent(seriesId)}/${encodeURIComponent(videoId)}/transcript/restore-auto-and-generate`, {
+    await fetchJson(`/api/videos/${encodeURIComponent(seriesId)}/${encodeURIComponent(videoId)}/transcript/restore-auto-and-generate?${new URLSearchParams({ ai_summary_template: options.aiSummaryTemplate ?? DEFAULT_AI_SUMMARY_TEMPLATE })}`, {
       method: "POST",
     }),
   );
@@ -448,7 +505,10 @@ function toDurableGenerationSnapshot(payload) {
   const status = payload?.status === "succeeded" ? "completed" : payload?.status;
   const detail = typeof payload?.detail === "string" ? payload.detail : null;
   const error = typeof payload?.error === "string" ? payload.error : status === "failed" ? detail : null;
-  const stageProgress = normalizeProgress(payload?.stage_progress ?? payload?.stageProgress ?? payload?.progress);
+  const stageProgress = normalizeProgress(
+    payload?.stage_progress !== undefined ? payload.stage_progress
+      : payload?.stageProgress !== undefined ? payload.stageProgress : payload?.progress,
+  );
   const jobProgress = normalizeProgress(payload?.job_progress ?? payload?.jobProgress);
   const startedAt = toEpochSeconds(payload?.started_at);
   const elapsedSeconds = typeof payload?.elapsed_seconds === "number"
@@ -466,6 +526,12 @@ function toDurableGenerationSnapshot(payload) {
     jobProgress,
     detail,
     error,
+    attemptCount: Number.isSafeInteger(payload?.attempt_count) ? payload.attempt_count : null,
+    maxAttempts: Number.isSafeInteger(payload?.max_attempts) ? payload.max_attempts : null,
+    cancelRequested: payload?.cancel_requested === true,
+    resultContentVersion: Number.isSafeInteger(payload?.result_content_version)
+      ? payload.result_content_version
+      : null,
     startedAt,
     elapsedSeconds,
     estimatedTotalSeconds: null,
@@ -705,15 +771,23 @@ async function fetchJson(path, init, options = {}) {
   }
   if (!response.ok) {
     let detail = null;
+    let code = null;
+    let structuredDetail = null;
     try {
       const payload = await response.json();
       detail = extractErrorMessage(payload);
+      code = payload?.detail?.code ?? payload?.code;
+      structuredDetail = payload?.detail;
     } catch {
       detail = null;
     }
-    throw new Error(detail || "请求失败，请稍后重试。");
+    const error = new Error(detail || "请求失败，请稍后重试。");
+    error.status = response.status;
+    if (typeof code === "string") error.code = code;
+    if (["note_version_conflict", "learning_progress_conflict", "learning_content_changed", "learning_scope_changed", "review_version_conflict", "review_scope_changed", "reader_preferences_conflict", "reader_preferences_mutation_reused", "reader_preferences_scope_changed", "reading_source_changed", "reading_mark_conflict", "reading_scope_changed", "practice_issue_scope_changed", "practice_issue_version_conflict"].includes(code)) error.detail = structuredDetail;
+    throw error;
   }
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 
 function extractErrorMessage(payload) {
@@ -725,6 +799,10 @@ function extractErrorMessage(payload) {
     if (typeof value === "string" && value.trim()) {
       return value.trim();
     }
+  }
+  if (payload.detail && typeof payload.detail === "object" && !Array.isArray(payload.detail)) {
+    const nested = extractErrorMessage(payload.detail);
+    if (nested) return nested;
   }
   if (Array.isArray(payload.detail) && payload.detail.length > 0) {
     return payload.detail
@@ -986,5 +1064,5 @@ async function generateSeriesMindmap(seriesId, maxDepth = null) {
   }
   return { jobId: payload.job_id, status: typeof payload.status === "string" ? payload.status : "queued" };
 }
-return {loadUserPreferences,updateUserPreferences,loadJobs,loadJobStatistics,loadJob,cancelChatRequest,loadWorkspaceLibrary,loadProviderUsage,checkBackendHealth,loadVideoSummary,updateVideoSummary,loadVideoSummaryMarkdown,loadVideoTranscriptMarkdown,updateVideoTranscript,loadVideoTools,loadVideoMindmap,loadVideoKnowledgeCards,generateVideoKnowledgeCards,loadVideoNotes,createVideoNote,loadVideoAiSummary,generateVideoAiSummary,updateVideoAiSummary,updateVideoNote,deleteVideoNote,generateVideoSummary,processAgentVideo,cancelVideoSummary,loadVideoGenerationStatus,generateSeriesSummaries,cancelSeriesSummaries,loadSeriesGenerationStatus,generateVideoMindmap,loadAgentContextUsage,loadAgentMemoryStatus,loadAgentSessionRecovery,clearAgentSession,streamAgentChat,uploadSrtAndGenerateVideoSummary,restoreAutomaticTranscriptAndGenerateVideoSummary,subscribeDurableJobProgress,subscribeVideoGenerationProgress,subscribeSeriesGenerationProgress,getVideoPreviewUrl,fetchJson,toProviderUsage,toProgressSnapshot,resolveLinkedSeries,resolveLinkedVideo,resolveBilibiliInboxVideo,cancelDurableJob,deleteSeries,renameSeries,deleteVideoSource,renameVideoSource,startVideoDownload,cancelVideoDownload,loadSeriesMindmap,generateSeriesMindmap, resourceUrl:transport.resourceUrl, dispose:transport.dispose};
+return {...createPracticeApi(fetchJson),...createPracticeIssueApi(fetchJson),...createReviewApi(fetchJson),...createWorkspaceSearchApi(fetchJson),loadAgentSessionDirectory,importAgentSessionDirectory,loadUserPreferences,updateUserPreferences,loadJobs,loadJobStatistics,loadJob,cancelChatRequest,loadWorkspaceLibrary,loadProviderUsage,checkBackendHealth,loadVideoSummary,updateVideoSummary,loadVideoSummaryMarkdown,loadVideoTranscriptMarkdown,updateVideoTranscript,loadVideoTools,loadVideoMindmap,loadVideoKnowledgeCards,generateVideoKnowledgeCards,loadVideoNotes,createVideoNote,loadVideoAiSummary,generateVideoAiSummary,updateVideoAiSummary,updateVideoNote,deleteVideoNote,generateVideoSummary,processAgentVideo,cancelVideoSummary,loadVideoGenerationStatus,generateSeriesSummaries,cancelSeriesSummaries,loadSeriesGenerationStatus,generateVideoMindmap,loadAgentContextUsage,loadAgentMemoryStatus,loadAgentSessionRecovery,clearAgentSession,streamAgentChat,uploadSrtAndGenerateVideoSummary,restoreAutomaticTranscriptAndGenerateVideoSummary,subscribeDurableJobProgress,subscribeVideoGenerationProgress,subscribeSeriesGenerationProgress,getVideoPreviewUrl,fetchJson,toProviderUsage,toProgressSnapshot,resolveLinkedSeries,resolveLinkedVideo,resolveBilibiliInboxVideo,cancelDurableJob,deleteSeries,renameSeries,deleteVideoSource,renameVideoSource,startVideoDownload,cancelVideoDownload,loadSeriesMindmap,generateSeriesMindmap, resourceUrl:transport.resourceUrl, dispose:transport.dispose};
 }

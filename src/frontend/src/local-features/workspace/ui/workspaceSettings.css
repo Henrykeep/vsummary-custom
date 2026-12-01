@@ -1,0 +1,303 @@
+.workspace-settings-shell.workspace-settings-local {
+  align-self: flex-start;
+  height: auto;
+  max-height: calc(100dvh - 64px);
+  max-height: min(100%, calc(100dvh - 64px));
+}
+
+.workspace-settings-local .workspace-settings-main {
+  flex: 1 1 auto;
+}
+
+.workspace-settings-local .workspace-settings-content {
+  flex: 0 1 auto;
+}
+
+.workspace-settings-shell.workspace-settings-local .workspace-settings-sidebar {
+  width: 204px;
+  padding: 20px 12px;
+}
+
+.workspace-settings-shell.workspace-settings-local .workspace-settings-brand {
+  margin: 0 0 20px;
+  padding-inline: 12px;
+}
+
+.workspace-settings-shell.workspace-settings-local .workspace-settings-tabs {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.workspace-settings-shell.workspace-settings-local .workspace-settings-tab {
+  min-height: 42px;
+}
+
+.workspace-settings-local .workspace-settings-tab:focus-visible,
+.workspace-settings-local .workspace-settings-close:focus-visible,
+.workspace-settings-local .workspace-settings-reset-button:focus-visible {
+  outline: 2px solid rgb(var(--workspace-accent-color) / 0.55);
+  outline-offset: 2px;
+}
+
+.workspace-settings-shell.workspace-settings-local .workspace-settings-header {
+  background: rgb(var(--surface));
+  padding-block: 18px;
+}
+
+.workspace-settings-local .workspace-settings-category-short {
+  display: none;
+}
+
+.workspace-settings-local .workspace-settings-main {
+  container: workspace-preferences / inline-size;
+}
+
+.workspace-settings-local .workspace-settings-section {
+  min-width: 0;
+}
+
+.workspace-settings-local .workspace-settings-section + .workspace-settings-section {
+  border-top: 1px solid rgb(var(--line));
+  padding-top: 22px;
+}
+
+.workspace-settings-local .workspace-settings-section-heading {
+  margin-bottom: 18px;
+}
+
+.workspace-settings-local .workspace-settings-section-heading h4 {
+  color: rgb(var(--strong));
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.workspace-settings-local .workspace-settings-section-heading p {
+  margin-top: 4px;
+  color: rgb(var(--faint));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.workspace-settings-local .workspace-settings-section-fields {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.workspace-settings-local .workspace-settings-empty-state {
+  padding: 12px 14px;
+  border-left: 2px solid rgb(var(--line-strong));
+  background: rgb(var(--sunken));
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.workspace-settings-local .workspace-settings-asr-options button {
+  min-height: 40px;
+}
+
+.workspace-settings-local .workspace-settings-asr-options button > span {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.workspace-settings-local .workspace-setting-row [role="group"] > button > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.workspace-settings-shell.workspace-settings-local .workspace-setting-row {
+  gap: 12px;
+  border: 0;
+  border-bottom: 1px solid rgb(var(--line) / 0.65);
+  border-radius: 0;
+  background: transparent;
+  padding: 0 0 18px;
+  box-shadow: none;
+}
+
+.workspace-settings-shell.workspace-settings-local .workspace-setting-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.workspace-settings-shell.workspace-settings-local .workspace-advanced-settings {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.workspace-settings-local .workspace-advanced-settings > button {
+  padding-inline: 0;
+}
+
+.workspace-settings-local .workspace-advanced-settings > div {
+  padding-inline: 0;
+}
+
+.workspace-settings-local .workspace-settings-reset {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid rgb(var(--line) / 0.7);
+}
+
+.workspace-settings-local .workspace-settings-reset-button {
+  min-height: 40px;
+  padding: 8px 12px;
+}
+
+.workspace-settings-confirm.workspace-elevated-panel {
+  max-width: 360px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@container workspace-preferences (min-width: 600px) {
+  .workspace-settings-shell.workspace-settings-local .workspace-setting-row[data-workspace-setting-layout="responsive"] {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 24px;
+  }
+
+  .workspace-settings-local .workspace-setting-row[data-workspace-setting-layout="responsive"] > div:first-child {
+    width: 208px;
+    flex: 0 0 208px;
+  }
+
+  .workspace-settings-local .workspace-setting-row[data-workspace-setting-layout="responsive"] > div:last-child {
+    width: auto;
+    flex: 1 1 0;
+    justify-content: flex-start;
+  }
+
+  .workspace-settings-local .workspace-setting-row[data-workspace-setting-layout="responsive"] > div:last-child > input,
+  .workspace-settings-local .workspace-setting-row[data-workspace-setting-layout="responsive"] > div:last-child > select,
+  .workspace-settings-local .workspace-setting-row[data-workspace-setting-layout="responsive"] > div:last-child > div {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+@container workspace-preferences (max-width: 599px) {
+  .workspace-settings-local .workspace-settings-asr-options {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-settings-local .workspace-settings-asr-options button {
+    min-height: 40px;
+    padding-inline: 12px;
+    text-align: left;
+  }
+}
+
+@media (max-width: 1023px) {
+  .workspace-settings-shell.workspace-settings-local {
+    height: auto;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-sidebar {
+    width: 100%;
+    flex: 0 0 auto;
+    padding: 8px 10px;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+    width: 100%;
+    flex: 1 1 auto;
+    overflow: visible;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-tab {
+    justify-content: center;
+    min-height: 38px;
+    padding: 4px;
+    border-radius: 6px;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-header {
+    gap: 12px;
+    padding: 14px 16px;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-body {
+    padding: 18px 16px 24px;
+  }
+
+  .workspace-settings-local .workspace-settings-reset-button {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 767px) {
+  .workspace-settings-shell.workspace-settings-local {
+    max-height: calc(100dvh - 32px);
+    max-height: min(100%, calc(100dvh - 32px));
+  }
+}
+
+@media (max-height: 600px) and (min-width: 1024px) {
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-sidebar {
+    padding-block: 10px;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-brand {
+    margin-bottom: 6px;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-tabs {
+    gap: 0;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-tab {
+    min-height: 40px;
+    padding-block: 7px;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-header {
+    padding-block: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .workspace-settings-local .workspace-settings-tab > svg,
+  .workspace-settings-local .workspace-settings-category-full {
+    display: none;
+  }
+
+  .workspace-settings-local .workspace-settings-category-short {
+    display: inline;
+  }
+
+  .workspace-settings-shell.workspace-settings-local {
+    border-radius: 12px;
+  }
+
+  .workspace-settings-shell.workspace-settings-local .workspace-settings-tab {
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-settings-local .workspace-settings-tab,
+  .workspace-settings-local .workspace-settings-close,
+  .workspace-settings-local .workspace-settings-reset-button,
+  .workspace-settings-local .workspace-setting-row,
+  .workspace-settings-local [role="progressbar"] > div {
+    transition: none;
+    animation: none;
+  }
+
+  .workspace-settings-local .workspace-settings-content {
+    scroll-behavior: auto;
+  }
+}

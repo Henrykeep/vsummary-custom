@@ -58,6 +58,10 @@ class AgentSessionSnapshot(BaseModel):
     context: AgentContext
     messages: list[AgentSessionMessageEntry] = Field(default_factory=list)
     updated_at: str
+    title: str | None = None
+    created_at: str | None = None
+    actor_id: str | None = None
+    cleared_at: str | None = None
 
     @property
     def message_count(self) -> int:

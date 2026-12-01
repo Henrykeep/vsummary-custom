@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from backend.video_summary.library.markdown_citations import strip_markdown_image_links
 from backend.video_summary.library.note_images import parse_note_image_markers
 
 
@@ -37,6 +38,7 @@ def constrain_ai_note_image_markers(
     min_gap_seconds: float,
 ) -> str:
     """过滤不满足自动配图约束的 AI 概括标记，手动笔记不走此函数。"""
+    content = strip_markdown_image_links(content)
     markers = parse_note_image_markers(content)
     if not enabled:
         return _filter_markers(content, set())

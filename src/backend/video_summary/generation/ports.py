@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Protocol
 
@@ -121,16 +122,26 @@ class VisualSummaryEnricher(Protocol):
         """一次多模态调用同时返回最终总结与逐帧视觉证据。"""
 
 
+@dataclass(frozen=True)
+class TranscriptEnhancementResult:
+    """Returned text may contain safe original-text fallbacks that must not be cached as validated."""
+
+    transcript: Transcript
+    cacheable: bool
+
+
 class TranscriptEnhancer(Protocol):
-    """转写增强端口（用 LLM 修正 ASR 噪声）。"""
+    """转写增强端口（用 LLM 修正 ASR 噪声并校正上下文术语）。"""
 
     async def enhance(
         self,
         video: VideoAsset,
         transcript: Transcript,
         cancellation: "GenerationCancellationContext | None" = None,
-    ) -> Transcript:
-        """对原始转写做噪声修正与补全，返回增强后的 `Transcript`。"""
+        *,
+        on_progress: Callable[[float, str], None] | None = None,
+    ) -> Transcript | TranscriptEnhancementResult:
+        """校正转写；进度为已处理块占比（0–100），详情说明当前块与恢复状态。"""
 
 
 class MindmapGenerator(Protocol):

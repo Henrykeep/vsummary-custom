@@ -48,7 +48,7 @@ def describe_validation_error(error: Exception) -> str:
         描述校验失败原因的错误字符串。
     """
     if isinstance(error, ValidationError):
-        errors = error.errors(include_url=False)
+        errors = error.errors(include_url=False, include_input=False, include_context=False)
         return json.dumps(_sanitize_validation_errors(errors), ensure_ascii=False)
     return str(error)
 

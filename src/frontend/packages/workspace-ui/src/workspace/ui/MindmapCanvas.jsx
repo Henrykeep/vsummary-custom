@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Markmap } from "markmap-view";
 import * as d3 from "d3";
 import { Minus, Plus, Scan } from "lucide-react";
+import { MindmapNodeDetails } from "./shared/MindmapNodeDetails";
 
 /**
  * markmap 默认值不适合这里的窄面板场景，统一在这里覆盖：
@@ -20,13 +21,15 @@ import { Minus, Plus, Scan } from "lucide-react";
 export const MARKMAP_OPTIONS = {
   autoFit: false,
   fitRatio: 0.98,
+  maxInitialScale: 1,
   colorFreezeLevel: 2,
 };
 
-const zoomButtonClass = "inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg text-subtle hover:bg-soft hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
+const zoomButtonClass = "workspace-mindmap-zoom-action";
+const labelStyles = ".mindmap-svg .markmap-foreign>div>div{max-width:100%;overflow-wrap:anywhere}.mindmap-svg .markmap-foreign pre,.mindmap-svg .markmap-foreign code{white-space:pre-wrap;overflow-wrap:anywhere}";
 
 function layoutForWidth(width) {
-  if (width >= 640) return { maxWidth: 0, spacingHorizontal: 80 };
+  if (width >= 640) return { maxWidth: 240, spacingHorizontal: 48 };
   return { maxWidth: width < 360 ? 112 : 144, spacingHorizontal: 24 };
 }
 
@@ -37,28 +40,52 @@ function frameInitialView(map, selectedId) {
   const treeHeight = y2 - y1;
   if (!width || !height || !treeWidth || !treeHeight) return;
   const fitScale = Math.min(width / treeWidth, height / treeHeight) * map.options.fitRatio;
-  if (width >= 640 || fitScale >= 0.875) {
+  if (fitScale >= 0.875) {
+    map.options.autoFit = true;
     map.fit();
     return;
   }
+  map.options.autoFit = false;
   const selected = selectedId && map.g.selectAll("g.markmap-node").data().find((node) => node.payload?.id === selectedId);
-  const anchor = (selected || map.state.data).state.rect;
+  const rootRect = map.state.data.state.rect;
+  const selectedRect = selected?.state.rect;
+  let anchor = rootRect;
+  if (selectedRect) {
+    const x = Math.min(rootRect.x, selectedRect.x);
+    const y = Math.min(rootRect.y, selectedRect.y);
+    const together = { x, y, width: Math.max(rootRect.x + rootRect.width, selectedRect.x + selectedRect.width) - x,
+      height: Math.max(rootRect.y + rootRect.height, selectedRect.y + selectedRect.height) - y };
+    if (together.width <= width - 32 && together.height <= height - 32) anchor = together;
+  }
   const x = treeWidth <= width ? (width - treeWidth) / 2 - x1 : Math.min(16 - x1, Math.max(width - 16 - x2, 16 - anchor.x));
   const y = treeHeight <= height ? (height - treeHeight) / 2 - y1 : Math.min(16 - y1, Math.max(height - 16 - y2, (height - anchor.height) / 2 - anchor.y));
   map.svg.call(map.zoom.transform, d3.zoomIdentity.translate(x, y));
 }
 
-export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, theme, children }) {
+function findNode(root, id) {
+  if (!root || !id) return null;
+  if (root.id === id) return root;
+  for (const child of root.children || []) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, theme, controls, children, sourceNavigation = true }) {
   const svgRef = useRef(null);
   const mmRef = useRef(null);
   const camera = useRef("initial");
-  const selection = useRef({ selectedNodeId, onSelectNode });
+  const [localSelection, setLocalSelection] = useState(null);
+  const currentNode = findNode(root, localSelection?.root === root ? localSelection.id : selectedNodeId) || root;
+  const activeNodeId = currentNode?.id;
+  const selection = useRef({ selectedNodeId: activeNodeId });
   const [scale, setScale] = useState(1);
   const helpId = useId();
 
   useEffect(() => {
-    selection.current = { selectedNodeId, onSelectNode };
-  }, [selectedNodeId, onSelectNode]);
+    selection.current = { selectedNodeId: activeNodeId };
+  }, [activeNodeId]);
 
   useEffect(() => {
     if (!root || !svgRef.current) {
@@ -76,21 +103,27 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
       ...layoutForWidth(element.clientWidth),
       duration: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 200,
     });
+    // A pending D3 transition may finish after split mode detaches this SVG.
+    // Its default extent resolves SVG percentages, which fail on detached elements.
+    mm.zoom.extent(() => [[0, 0], [element.clientWidth, element.clientHeight]]);
+    mm.svg.style("--markmap-font", `400 15px/22px ${getComputedStyle(element).fontFamily}`);
+    // Keep wrapping rules inside the SVG so the exported file retains every label.
+    mm.svg.append("style").attr("data-mindmap-label-style", "").text(labelStyles);
     mmRef.current = mm;
     if (markmapRef) markmapRef.current = mm;
     camera.current = "initial";
     let ready = false;
     let resizeRevision = 0;
     const frameOnResize = async () => {
-      if (!ready || mmRef.current !== mm || !element.clientWidth || !element.clientHeight) return;
+      if (!ready || mmRef.current !== mm || !element.isConnected || !element.clientWidth || !element.clientHeight) return;
       const revision = ++resizeRevision;
       const options = layoutForWidth(element.clientWidth);
       if (mm.options.maxWidth !== options.maxWidth) {
         mm.setOptions({ ...options, autoFit: false });
         await mm.renderData();
       }
-      if (mmRef.current !== mm || revision !== resizeRevision) return;
-      mm.options.autoFit = camera.current === "fit" || (camera.current === "initial" && element.clientWidth >= 640);
+      if (!ready || mmRef.current !== mm || !element.isConnected || revision !== resizeRevision) return;
+      mm.options.autoFit = camera.current === "fit";
       if (camera.current === "fit") mm.fit();
       if (camera.current === "initial") frameInitialView(mm, selection.current.selectedNodeId);
     };
@@ -103,7 +136,9 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
     const observer = new ResizeObserver(frameOnResize);
     observer.observe(element);
     mm.setData(data).then(() => {
+      if (mmRef.current !== mm || !element.isConnected) return;
       ready = true;
+      syncAccessibleNodes();
       frameOnResize();
     });
 
@@ -113,19 +148,57 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
       }
     };
     const selectNode = (nodeElement) => {
-      if (!nodeElement || !selection.current.onSelectNode) return;
+      if (!nodeElement) return;
       const nodeData = d3.select(nodeElement).datum();
       if (!nodeData) return;
-      selection.current.onSelectNode({
-        id: nodeData.payload?.id,
-        title: nodeData.content,
-        summary: nodeData.payload?.summary,
-        start_seconds: nodeData.payload?.startSeconds ?? 0,
-        end_seconds: nodeData.payload?.endSeconds ?? 0,
-        children: nodeData.children || [],
+      setLocalSelection({ root, id: nodeData.payload?.id });
+    };
+    const syncAccessibleNodes = () => {
+      element.querySelectorAll("g.markmap-node").forEach((node) => {
+        const data = node.__data__;
+        const selected = data?.payload?.id === selection.current.selectedNodeId;
+        node.setAttribute("tabindex", "0");
+        node.setAttribute("role", "button");
+        node.setAttribute("aria-label", `查看知识点：${findNode(root, data?.payload?.id)?.title || node.textContent}`);
+        node.setAttribute("aria-pressed", String(selected));
+        node.classList.toggle("mindmap-selected", selected);
+        if (data?.children?.length) node.setAttribute("aria-expanded", String(!data.payload?.fold));
+        else node.removeAttribute("aria-expanded");
       });
     };
+    const nodesObserver = new MutationObserver(syncAccessibleNodes);
+    nodesObserver.observe(element, { childList: true, subtree: true });
+    const activateWithKeyboard = (event) => {
+      const node = event.target.closest(".markmap-node");
+      if (!node) return;
+      const data = node.__data__;
+      if (["ArrowLeft", "ArrowRight"].includes(event.key) && data?.children?.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        if ((event.key === "ArrowLeft") !== Boolean(data.payload?.fold)) mm.toggleNode(data).then(syncAccessibleNodes);
+        return;
+      }
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      event.stopPropagation();
+      selectNode(node);
+    };
+    const revealFocusedNode = (event) => {
+      const node = event.target.closest(".markmap-node");
+      if (!node) return;
+      const bounds = element.getBoundingClientRect();
+      const rect = node.getBoundingClientRect();
+      const dx = rect.left < bounds.left + 16 ? bounds.left + 16 - rect.left : rect.right > bounds.right - 16 ? bounds.right - 16 - rect.right : 0;
+      const dy = rect.top < bounds.top + 16 ? bounds.top + 16 - rect.top : rect.bottom > bounds.bottom - 16 ? bounds.bottom - 16 - rect.bottom : 0;
+      if (!dx && !dy) return;
+      camera.current = "manual";
+      mm.options.autoFit = false;
+      const scale = d3.zoomTransform(element).k;
+      mm.svg.interrupt().call(mm.zoom.translateBy, dx / scale, dy / scale);
+    };
     element.addEventListener("mousedown", preventTextSelection, true);
+    element.addEventListener("keydown", activateWithKeyboard);
+    element.addEventListener("focusin", revealFocusedNode);
 
     const svg = d3.select(svgRef.current);
     svg.on("mouseover.mindmap-hover", (event) => {
@@ -148,10 +221,16 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
     });
 
     return () => {
+      ready = false;
+      resizeRevision += 1;
+      mm.options.autoFit = false;
       observer.disconnect();
+      nodesObserver.disconnect();
       mm.zoom.on(".mindmap-view", null);
       svg.interrupt().on(".mindmap-hover", null).on(".mindmap-select", null);
       element.removeEventListener("mousedown", preventTextSelection, true);
+      element.removeEventListener("keydown", activateWithKeyboard);
+      element.removeEventListener("focusin", revealFocusedNode);
       mm.destroy();
       mmRef.current = null;
       if (markmapRef) markmapRef.current = null;
@@ -171,18 +250,19 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
   }, [root, theme]);
 
   useEffect(() => {
-    if (!svgRef.current || !selectedNodeId) return;
+    if (!svgRef.current || !activeNodeId) return;
     const svg = svgRef.current;
     svg.querySelectorAll(".mindmap-selected").forEach((el) =>
       el.classList.remove("mindmap-selected")
     );
     svg.querySelectorAll("g.markmap-node").forEach((g) => {
       const data = g.__data__;
-      if (data?.payload?.id === selectedNodeId) {
+      g.setAttribute("aria-pressed", String(data?.payload?.id === activeNodeId));
+      if (data?.payload?.id === activeNodeId) {
         g.classList.add("mindmap-selected");
       }
     });
-  }, [selectedNodeId, root]);
+  }, [activeNodeId, root]);
 
   if (!root) {
     return (
@@ -224,30 +304,37 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
   }
 
   return (
-    <div className="flex h-full w-full min-h-0 min-w-0 flex-col">
+    <div className="workspace-mindmap-canvas flex h-full w-full min-h-0 min-w-0 flex-col">
+      <div className="workspace-mindmap-toolbar">
+        {controls}
+        <div className="workspace-mindmap-view-controls">
+          <div role="group" aria-label="导图缩放" className="workspace-mindmap-zoom">
+            <button type="button" className={zoomButtonClass} aria-label="缩小导图" title="缩小导图" onClick={() => zoomBy(1 / 1.4)} disabled={scale <= 0.1}><Minus size={16} aria-hidden="true" /></button>
+            <span className="min-w-[4ch] text-center font-medium tabular-nums text-subtle">{Math.round(scale * 100)}%</span>
+            <button type="button" className={zoomButtonClass} aria-label="放大导图" title="放大导图" onClick={() => zoomBy(1.4)} disabled={scale >= 4}><Plus size={16} aria-hidden="true" /></button>
+            <button type="button" className={zoomButtonClass} aria-label="查看全图" title="缩放至整个导图" onClick={fitMap}><Scan size={16} aria-hidden="true" />全图</button>
+          </div>
+          <span className="workspace-mindmap-pan-hint" aria-hidden="true">拖动可移动</span>
+        </div>
+        <span id={helpId} className="sr-only">拖动或用方向键移动画布，点击全图可看到整个导图。按 Tab 选择知识点，按 Enter 或空格阅读解释；在知识点上按左右方向键收起或展开分支，再通过查看对应原文回到课程。</span>
+        {children}
+      </div>
       <div className="relative min-h-0 flex-1">
         <svg ref={svgRef} role="group" tabIndex={0} aria-label="思维导图画布" aria-describedby={helpId} onKeyDown={panWithKeyboard}
           className="mindmap-svg absolute inset-0 h-full w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60"
           style={{ background: "transparent", userSelect: "none", WebkitUserSelect: "none" }} />
       </div>
-      <footer className="relative flex shrink-0 flex-wrap items-center justify-between gap-x-1 border-t border-line/70 bg-surface px-2 py-1 text-xs">
-        <div role="group" aria-label="导图缩放" className="flex items-center">
-          <button type="button" className={zoomButtonClass} aria-label="缩小导图" title="缩小导图" onClick={() => zoomBy(1 / 1.4)} disabled={scale <= 0.1}><Minus size={16} aria-hidden="true" /></button>
-          <span className="min-w-[4ch] text-center font-medium tabular-nums text-subtle">{Math.round(scale * 100)}%</span>
-          <button type="button" className={zoomButtonClass} aria-label="放大导图" title="放大导图" onClick={() => zoomBy(1.4)} disabled={scale >= 4}><Plus size={16} aria-hidden="true" /></button>
-          <span className="mx-1 h-4 border-l border-line" aria-hidden="true" />
-          <button type="button" className={`${zoomButtonClass} px-2`} aria-label="查看全图" title="缩放至整个导图" onClick={fitMap}><Scan size={16} aria-hidden="true" />全图</button>
-        </div>
-        <span id={helpId} className="sr-only">拖动或用方向键移动画布，点击全图可看到整个导图。</span>
-        {children}
-      </footer>
+      <MindmapNodeDetails node={currentNode} onOpenSource={sourceNavigation ? onSelectNode : null} sourceNavigation={sourceNavigation} />
     </div>
   );
 }
 
 function convertToMarkmapNode(node) {
   return {
-    content: node.title,
+    // Markmap inserts content as HTML; these titles are source/model text, not markup.
+    content: String(node.title ?? "").replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    })[character]),
     payload: {
       id: node.id,
       summary: node.summary,

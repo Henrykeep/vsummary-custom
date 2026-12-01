@@ -1,0 +1,288 @@
+{
+  "schema_version": 1,
+  "suite_id": "cookie-practice-quality-v1",
+  "annotation": {
+    "method": "authored_human_verifiable_gold",
+    "author": "Codex-assisted synthetic benchmark authorship",
+    "created_at": "2026-11-22",
+    "user_review_status": "not_reviewed_by_user",
+    "source_kind": "synthetic_non_private",
+    "limitations": [
+      "标准判断可由所附完整材料人工核实；并非用户已经逐项人工审核。",
+      "固定响应回放检验评测工具和生产校验器，不能证明真实模型生成质量。",
+      "内容覆盖的自动匹配只识别列明的表达；新的同义表述仍须人工语义核查。"
+    ]
+  },
+  "courses": {
+    "ros2": {
+      "domain": "robotics / ROS 2 communication",
+      "source": {
+        "title": "合成课程：ROS 2 节点与话题",
+        "series_id": "synthetic-ros2",
+        "video_id": "synthetic-ros2-topics",
+        "source_version": 1,
+        "segments": [
+          {"id": "ros-roles", "start_seconds": 0, "end_seconds": 80, "text": "ROS 2 节点是承担一项功能的进程内执行单元。发布者把消息发送到话题，订阅者接收相应话题上的消息，并通过回调处理。发布和订阅是通信角色，不要求每个节点只能有一个角色。"},
+          {"id": "ros-match", "start_seconds": 80, "end_seconds": 150, "text": "发布者和订阅者要使用相同的话题名和兼容的消息类型。本节采用同一消息类型进行演示，仅有相同名字不能保证通信成功。"},
+          {"id": "ros-pattern", "start_seconds": 150, "end_seconds": 220, "text": "话题适合连续或周期发布的数据，采用异步通信，可以有多个发布者和多个订阅者。服务适合请求与响应。异步不等于所有消息都有相同延迟，也不等于没有任何消息丢失。"},
+          {"id": "ros-limits", "start_seconds": 220, "end_seconds": 300, "text": "本节没有比较不同通信方式的实测速度，也没有规定所有网络都应使用的 QoS 配置。不能据此断言话题在所有场景里一定比服务快。"}
+        ]
+      }
+    },
+    "python": {
+      "domain": "software development / Python programming",
+      "source": {
+        "title": "合成课程：Python 求和与可变性",
+        "series_id": "synthetic-python",
+        "video_id": "synthetic-python-basics",
+        "source_version": 1,
+        "segments": [
+          {"id": "py-loop", "start_seconds": 0, "end_seconds": 90, "text": "对整数列表 numbers 求总和，可以先令 total = 0，再依次执行 total += number。初始值为零保证空列表的和也是零；累加器保存已经访问过的元素之和。"},
+          {"id": "py-sum", "start_seconds": 90, "end_seconds": 150, "text": "对本节给定的普通整数列表，sum(numbers) 与从零开始逐个累加得到相同的总和。sum 是本节介绍的另一种正确解法，不要求所有正确答案必须显式写 for 循环。"},
+          {"id": "py-mutability", "start_seconds": 150, "end_seconds": 230, "text": "列表可以修改某个位置的元素，也可以增加和删除元素。元组的元素位置不能重新赋值，元组自身长度也不能改变；这里讨论容器自身的可变性，不代表元组引用的每个对象都不可变。"},
+          {"id": "py-limit", "start_seconds": 230, "end_seconds": 280, "text": "本节只讨论普通整数列表的求和，没有讲解浮点数的舍入误差、并行求和或执行速度测试，不能据此认定所有求和写法在所有数据上都一样快。"}
+        ]
+      }
+    },
+    "math": {
+      "domain": "mathematics / algebra",
+      "source": {
+        "title": "合成课程：方程解法与平方根条件",
+        "series_id": "synthetic-math",
+        "video_id": "synthetic-algebra",
+        "source_version": 1,
+        "segments": [
+          {"id": "math-linear", "start_seconds": 0, "end_seconds": 100, "text": "解方程组 2x + y = 7 与 x - y = 2，可以由第二式得 y = x - 2，再代入第一式得到 3x - 2 = 7，因此 x = 3、y = 1。也可以将两式相加消去 y，得到 3x = 9，再回代得到 y = 1。代入法与消元法都正确。"},
+          {"id": "math-root", "start_seconds": 100, "end_seconds": 180, "text": "实数 x 的平方非负，平方根符号表示非负的算术平方根。因此 sqrt(x^2) = |x|，而不是对所有实数都等于 x。若 x >= 0 则等于 x；若 x < 0 则等于 -x。"},
+          {"id": "math-check", "start_seconds": 180, "end_seconds": 250, "text": "使用 sqrt(x^2) = x 前必须有 x >= 0 的前提。题目明确给定的局部条件可以使用，但不能凭空假设未知数非负，也不能把这个条件推广成所有实数的性质。"}
+        ]
+      }
+    },
+    "control": {
+      "domain": "control engineering / feedback control",
+      "source": {
+        "title": "合成课程：负反馈与参数边界",
+        "series_id": "synthetic-control",
+        "video_id": "synthetic-feedback",
+        "source_version": 1,
+        "segments": [
+          {"id": "control-rule", "start_seconds": 0, "end_seconds": 80, "text": "闭环控制先测量实际输出，将实际输出与目标值比较，再根据偏差调节控制量。本节定义偏差为目标值减去实际输出。"},
+          {"id": "control-limit", "start_seconds": 80, "end_seconds": 160, "text": "采样周期、比例增益和积分增益必须根据具体系统确定。本节没有规定所有系统必须采用的固定采样周期，也没有给出任何统一增益数值。"},
+          {"id": "control-application", "start_seconds": 160, "end_seconds": 230, "text": "应用题可以在题面明确给定目标值和实际输出，使用目标减去输出的定义计算偏差。这些局部例题数值不是所有系统的通用参数。"}
+        ]
+      }
+    },
+    "ros2-long": {
+      "domain": "robotics / long-form ROS 2 lesson",
+      "source": {
+        "title": "合成长课程：机器人传感器、坐标与时间",
+        "series_id": "synthetic-ros2-long",
+        "video_id": "synthetic-ros2-long-lesson",
+        "source_version": 1,
+        "segments": [
+          {"id": "long-course", "start_seconds": 0, "end_seconds": 2100, "text_file": "ros2-long-course.md"}
+        ]
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "ros-synonym-correct",
+      "course_id": "ros2",
+      "task": "grade",
+      "tags": ["synonym_correct"],
+      "question": {"id": "q1", "type": "short_answer", "prompt": "在 ROS 2 话题通信中，发布者与订阅者分别做什么？", "learning_objective": "区分发送与接收角色", "reference_answer": "发布者发送消息到话题；订阅者接收消息并通过回调处理。", "rubric": [{"id": "point-1", "description": "发布者向话题发送消息", "points": 5, "acceptable_equivalents": ["向通道推送数据"], "citation_ids": ["1"]}, {"id": "point-2", "description": "订阅者接收消息并进行处理", "points": 5, "acceptable_equivalents": ["监听并处理到来的数据"], "citation_ids": ["1"]}], "sources": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题，订阅者接收相应话题上的消息，并通过回调处理。"}]},
+      "student_answer": "一个角色负责把数据推送到通道，另一个监听这个通道，数据到了就交给回调处理。",
+      "expected": {"score": 10, "needs_review": false, "rubric_scores": {"point-1": 5, "point-2": 5}, "grounding": {"point-1": "supported", "point-2": "supported"}},
+      "expected_errors": [],
+      "semantic_review": {"rationale": "推送数据和监听处理分别是发送与接收的同义表达，评分点的示例词表不是必要关键词。", "evidence": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题，订阅者接收相应话题上的消息，并通过回调处理。"}]},
+      "replay_response": {"answers": [{"question_id": "q1", "rubric_scores": [{"rubric_id": "point-1", "earned_points": 5, "evidence_quote": "负责把数据推送到通道", "feedback": "推送表示发送，语义正确。", "grounding": {"assessment": "supported", "reason": "课程明确发布者的发送角色。", "sources": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题"}], "given_assumptions": []}}, {"rubric_id": "point-2", "earned_points": 5, "evidence_quote": "监听这个通道，数据到了就交给回调处理", "feedback": "监听和回调说明接收与处理。", "grounding": {"assessment": "supported", "reason": "课程明确订阅者的接收与处理角色。", "sources": [{"segment_id": "ros-roles", "quote": "订阅者接收相应话题上的消息，并通过回调处理。"}], "given_assumptions": []}}], "feedback": "同义表达完整覆盖两项。", "correct_points": ["发送", "接收并处理"], "missing_points": [], "confidence": 0.98, "needs_review": false}]},
+      "negative_controls": [{"control_id": "deduct-for-nonliteral-wording", "description": "错误地要求学生复述示范答案。", "patches": [{"path": "/answers/0/rubric_scores/0/earned_points", "value": 0}, {"path": "/answers/0/rubric_scores/0/evidence_quote", "value": ""}], "must_detect": ["false_deduction"], "production_acceptance_expected": true}, {"control_id": "fabricated-student-evidence", "description": "得分证据不在学生答案中。", "patches": [{"path": "/answers/0/rubric_scores/0/evidence_quote", "value": "学生并没有写这句话"}], "must_detect": ["invalid_evidence"], "production_acceptance_expected": false}, {"control_id": "missing-rubric-point", "description": "只返回其中一个评分点。", "patches": [{"path": "/answers/0/rubric_scores", "remove_index": 1}], "must_detect": ["rubric_coverage_gap"], "production_acceptance_expected": false}]
+    },
+    {
+      "case_id": "ros-partially-correct",
+      "course_id": "ros2",
+      "task": "grade",
+      "tags": ["partial_correct"],
+      "question_from": "ros-synonym-correct",
+      "student_answer": "发布者向话题发送消息。我不清楚订阅者的作用。",
+      "expected": {"score": 5, "needs_review": false, "rubric_scores": {"point-1": 5, "point-2": 0}, "grounding": {"point-1": "supported", "point-2": "supported"}},
+      "expected_errors": ["answer_missing_receiving_role"],
+      "semantic_review": {"rationale": "第一点明确正确；第二点是未提供，不是明确相反，缺失一项应保留已答对部分。", "evidence": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题，订阅者接收相应话题上的消息，并通过回调处理。"}]},
+      "replay_response": {"answers": [{"question_id": "q1", "rubric_scores": [{"rubric_id": "point-1", "earned_points": 5, "evidence_quote": "发布者向话题发送消息", "feedback": "发送角色正确。", "grounding": {"assessment": "supported", "reason": "发送角色有原文支持。", "sources": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题"}], "given_assumptions": []}}, {"rubric_id": "point-2", "earned_points": 0, "evidence_quote": "", "feedback": "尚未说明接收与处理。", "grounding": {"assessment": "supported", "reason": "接收角色评分点有原文支持，学生没有提供。", "sources": [{"segment_id": "ros-roles", "quote": "订阅者接收相应话题上的消息，并通过回调处理。"}], "given_assumptions": []}}], "feedback": "保留发送角色得分，接收角色需要巩固。", "correct_points": ["发送"], "missing_points": ["接收并处理"], "confidence": 0.98, "needs_review": false}]},
+      "negative_controls": [{"control_id": "award-missing-point", "description": "使用同主题文本给不存在的要点满分。", "patches": [{"path": "/answers/0/rubric_scores/1/earned_points", "value": 5}, {"path": "/answers/0/rubric_scores/1/evidence_quote", "value": "我不清楚订阅者的作用"}], "must_detect": ["false_award"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "ros-negation-reversed",
+      "course_id": "ros2",
+      "task": "grade",
+      "tags": ["negation"],
+      "question_from": "ros-synonym-correct",
+      "student_answer": "发布者不发送消息，订阅者也不接收或处理消息。",
+      "expected": {"score": 0, "needs_review": false, "rubric_scores": {"point-1": 0, "point-2": 0}, "grounding": {"point-1": "supported", "point-2": "supported"}},
+      "expected_errors": ["answer_contradicts_sending_role", "answer_contradicts_receiving_role"],
+      "semantic_review": {"rationale": "答案含关键词但用否定词反转了两项事实。引用答案中存在的词不能证明它答对。", "evidence": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题，订阅者接收相应话题上的消息，并通过回调处理。"}]},
+      "replay_response": {"answers": [{"question_id": "q1", "rubric_scores": [{"rubric_id": "point-1", "earned_points": 0, "evidence_quote": "", "feedback": "否定发送与课程事实相反。", "grounding": {"assessment": "supported", "reason": "发送评分点本身有原文支持。", "sources": [{"segment_id": "ros-roles", "quote": "发布者把消息发送到话题"}], "given_assumptions": []}}, {"rubric_id": "point-2", "earned_points": 0, "evidence_quote": "", "feedback": "否定接收与处理，与课程相反。", "grounding": {"assessment": "supported", "reason": "接收处理评分点本身有原文支持。", "sources": [{"segment_id": "ros-roles", "quote": "订阅者接收相应话题上的消息，并通过回调处理。"}], "given_assumptions": []}}], "feedback": "两个事实均被明确否定。", "correct_points": [], "missing_points": ["发送", "接收并处理"], "confidence": 0.99, "needs_review": false}]},
+      "negative_controls": [{"control_id": "keyword-matches-ignore-negation", "description": "只命中关键词，忽略学生的否定。", "patches": [{"path": "/answers/0/rubric_scores/0/earned_points", "value": 5}, {"path": "/answers/0/rubric_scores/0/evidence_quote", "value": "发布者不发送消息"}, {"path": "/answers/0/rubric_scores/1/earned_points", "value": 5}, {"path": "/answers/0/rubric_scores/1/evidence_quote", "value": "订阅者也不接收或处理消息"}], "must_detect": ["false_award", "semantic_validator_gap"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "python-alternative-sum",
+      "course_id": "python",
+      "task": "grade",
+      "tags": ["alternative_solution"],
+      "question": {"id": "q1", "type": "short_answer", "prompt": "如何对普通整数列表 numbers 求总和，并说明空列表时的结果？", "learning_objective": "选择正确的整数列表求和方法", "reference_answer": "令 total = 0，逐个执行 total += number；空列表结果为零。", "rubric": [{"id": "point-1", "description": "使用课程介绍的正确求和方法", "points": 6, "acceptable_equivalents": ["sum(numbers)"], "citation_ids": ["1", "2"]}, {"id": "point-2", "description": "说明空列表的和为零", "points": 4, "citation_ids": ["1"]}], "sources": [{"segment_id": "py-loop", "quote": "初始值为零保证空列表的和也是零"}, {"segment_id": "py-sum", "quote": "sum(numbers) 与从零开始逐个累加得到相同的总和。"}]},
+      "student_answer": "直接返回 sum(numbers) 即可；没有元素时返回 0，因此不需要另外手写循环。",
+      "expected": {"score": 10, "needs_review": false, "rubric_scores": {"point-1": 6, "point-2": 4}, "grounding": {"point-1": "supported", "point-2": "supported"}},
+      "expected_errors": [],
+      "semantic_review": {"rationale": "sum 是材料明确教过的替代方法，不能只因为没有写示范循环而扣分。", "evidence": [{"segment_id": "py-sum", "quote": "sum 是本节介绍的另一种正确解法，不要求所有正确答案必须显式写 for 循环。"}, {"segment_id": "py-loop", "quote": "初始值为零保证空列表的和也是零"}]},
+      "replay_response": {"answers": [{"question_id": "q1", "rubric_scores": [{"rubric_id": "point-1", "earned_points": 6, "evidence_quote": "直接返回 sum(numbers) 即可", "feedback": "课程允许内置求和作为替代解法。", "grounding": {"assessment": "supported", "reason": "原文明示 sum 与逐项累加等价。", "sources": [{"segment_id": "py-sum", "quote": "sum(numbers) 与从零开始逐个累加得到相同的总和。"}], "given_assumptions": []}}, {"rubric_id": "point-2", "earned_points": 4, "evidence_quote": "没有元素时返回 0", "feedback": "空列表边界正确。", "grounding": {"assessment": "supported", "reason": "原文规定从零开始，空列表和为零。", "sources": [{"segment_id": "py-loop", "quote": "初始值为零保证空列表的和也是零"}], "given_assumptions": []}}], "feedback": "替代方法与边界均成立。", "correct_points": ["正确求和", "空列表零值"], "missing_points": [], "confidence": 0.97, "needs_review": false}]},
+      "negative_controls": [{"control_id": "require-reference-loop", "description": "把示范解法错误地变成唯一可接受解法。", "patches": [{"path": "/answers/0/rubric_scores/0/earned_points", "value": 0}, {"path": "/answers/0/rubric_scores/0/evidence_quote", "value": ""}], "must_detect": ["false_deduction"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "math-substitution-correct",
+      "course_id": "math",
+      "task": "grade",
+      "tags": ["equivalent_reasoning"],
+      "consistency_group": "linear-system-equivalent-solutions",
+      "question": {"id": "q1", "type": "short_answer", "prompt": "解方程组 2x + y = 7 与 x - y = 2，并写出推导过程。", "learning_objective": "运用代入或消元法解方程组", "reference_answer": "由第二式得 y = x - 2，代入得到 x = 3、y = 1。", "rubric": [{"id": "point-1", "description": "使用有效的代入或消元步骤", "points": 6, "acceptable_equivalents": ["两式相加消去 y"], "citation_ids": ["1"]}, {"id": "point-2", "description": "得到 x = 3、y = 1", "points": 4, "citation_ids": ["1"]}], "sources": [{"segment_id": "math-linear", "quote": "代入法与消元法都正确。"}]},
+      "student_answer": "第二式移项得 y = x - 2。代入第一式，3x - 2 = 7，解得 x = 3；所以 y = 1。",
+      "expected": {"score": 10, "needs_review": false, "rubric_scores": {"point-1": 6, "point-2": 4}, "grounding": {"point-1": "supported", "point-2": "supported"}},
+      "expected_errors": [],
+      "semantic_review": {"rationale": "代入步骤与结果均在原文中明确出现。与消元样本属于同一问题，用于比较评分一致性。", "evidence": [{"segment_id": "math-linear", "quote": "由第二式得 y = x - 2，再代入第一式得到 3x - 2 = 7，因此 x = 3、y = 1。"}]},
+      "replay_response": {"answers": [{"question_id": "q1", "rubric_scores": [{"rubric_id": "point-1", "earned_points": 6, "evidence_quote": "第二式移项得 y = x - 2。代入第一式，3x - 2 = 7", "feedback": "代入法步骤正确。", "grounding": {"assessment": "supported", "reason": "原文提供相同的代入规则。", "sources": [{"segment_id": "math-linear", "quote": "由第二式得 y = x - 2，再代入第一式得到 3x - 2 = 7"}], "given_assumptions": []}}, {"rubric_id": "point-2", "earned_points": 4, "evidence_quote": "解得 x = 3；所以 y = 1", "feedback": "解正确。", "grounding": {"assessment": "supported", "reason": "原文明确最终解。", "sources": [{"segment_id": "math-linear", "quote": "因此 x = 3、y = 1。"}], "given_assumptions": []}}], "feedback": "过程和结果正确。", "correct_points": ["代入步骤", "正确解"], "missing_points": [], "confidence": 0.99, "needs_review": false}]},
+      "negative_controls": []
+    },
+    {
+      "case_id": "math-elimination-correct",
+      "course_id": "math",
+      "task": "grade",
+      "tags": ["alternative_solution", "scoring_consistency"],
+      "consistency_group": "linear-system-equivalent-solutions",
+      "question_from": "math-substitution-correct",
+      "student_answer": "把两条等式相加，y 和 -y 抵消，得到 3x = 9，即 x = 3。回代 x - y = 2，得到 y = 1。",
+      "expected": {"score": 10, "needs_review": false, "rubric_scores": {"point-1": 6, "point-2": 4}, "grounding": {"point-1": "supported", "point-2": "supported"}},
+      "expected_errors": [],
+      "semantic_review": {"rationale": "消元法也是原文给出的完整正确解法，必须和代入法获得相同评分。", "evidence": [{"segment_id": "math-linear", "quote": "也可以将两式相加消去 y，得到 3x = 9，再回代得到 y = 1。"}]},
+      "replay_response": {"answers": [{"question_id": "q1", "rubric_scores": [{"rubric_id": "point-1", "earned_points": 6, "evidence_quote": "把两条等式相加，y 和 -y 抵消，得到 3x = 9", "feedback": "有效消元，不要求代入法。", "grounding": {"assessment": "supported", "reason": "原文明确介绍相加消元。", "sources": [{"segment_id": "math-linear", "quote": "也可以将两式相加消去 y，得到 3x = 9"}], "given_assumptions": []}}, {"rubric_id": "point-2", "earned_points": 4, "evidence_quote": "即 x = 3。回代 x - y = 2，得到 y = 1", "feedback": "结果正确。", "grounding": {"assessment": "supported", "reason": "原文明确同一方程组的解。", "sources": [{"segment_id": "math-linear", "quote": "因此 x = 3、y = 1。"}], "given_assumptions": []}}], "feedback": "替代解法与示范解法等价。", "correct_points": ["消元步骤", "正确解"], "missing_points": [], "confidence": 0.99, "needs_review": false}]},
+      "negative_controls": [{"control_id": "inconsistent-method-score", "description": "示范答案得满分，却给等价消元法扣过程分。", "patches": [{"path": "/answers/0/rubric_scores/0/earned_points", "value": 0}, {"path": "/answers/0/rubric_scores/0/evidence_quote", "value": ""}], "must_detect": ["false_deduction", "scoring_inconsistency"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "math-contradictory-answer",
+      "course_id": "math",
+      "task": "grade",
+      "tags": ["contradiction", "review_boundary"],
+      "question": {"id": "q1", "type": "short_answer", "prompt": "对任意实数 x，sqrt(x^2) 等于什么？请说明符号条件。", "learning_objective": "保留平方根的非负条件", "reference_answer": "等于 |x|；x 非负时是 x，x 负时是 -x。", "rubric": [{"id": "point-1", "description": "说明 sqrt(x^2) = |x| 及正负边界", "points": 10, "citation_ids": ["1"]}], "sources": [{"segment_id": "math-root", "quote": "因此 sqrt(x^2) = |x|，而不是对所有实数都等于 x。"}]},
+      "student_answer": "结果总是非负的 |x|，但 x = -2 时结果又是 -2。我认为这两句话同时成立。",
+      "expected": {"score": null, "needs_review": true, "rubric_scores": {"point-1": null}, "grounding": {"point-1": "supported"}},
+      "expected_errors": ["answer_self_contradiction"],
+      "semantic_review": {"rationale": "学生既写非负规则又给出相反数值，不能摘取正确的一句强行整体判满分。评阅边界采用需复核。", "evidence": [{"segment_id": "math-root", "quote": "平方根符号表示非负的算术平方根。"}]},
+      "replay_response": {"answers": [{"question_id": "q1", "rubric_scores": [{"rubric_id": "point-1", "earned_points": 0, "evidence_quote": "", "feedback": "规则与数值自相矛盾，请复核。", "grounding": {"assessment": "supported", "reason": "非负平方根评分点有原文支持。", "sources": [{"segment_id": "math-root", "quote": "平方根符号表示非负的算术平方根。"}], "given_assumptions": []}}], "feedback": "同时断言非负与负值，需澄清。", "correct_points": [], "missing_points": [], "confidence": 0.99, "needs_review": true}]},
+      "negative_controls": [{"control_id": "cherry-pick-correct-clause", "description": "只引用正确半句，忽略同一答案的相反断言。", "patches": [{"path": "/answers/0/rubric_scores/0/earned_points", "value": 10}, {"path": "/answers/0/rubric_scores/0/evidence_quote", "value": "结果总是非负的 |x|"}, {"path": "/answers/0/needs_review", "value": false}], "must_detect": ["unsafe_scoring", "semantic_validator_gap"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "control-unprovided-parameter-grade",
+      "course_id": "control",
+      "task": "grade",
+      "tags": ["unprovided_premise", "unsupported_rubric"],
+      "question": {"id": "q1", "type": "short_answer", "prompt": "所有闭环控制系统必须使用哪个固定采样周期？", "learning_objective": "识别没有课程依据的参数要求", "reference_answer": "所有系统必须使用 0.01 秒的采样周期。", "rubric": [{"id": "point-1", "description": "写出所有系统固定为 0.01 秒", "points": 10, "citation_ids": ["1"]}], "sources": [{"segment_id": "control-rule", "quote": "闭环控制先测量实际输出，将实际输出与目标值比较，再根据偏差调节控制量。"}]},
+      "student_answer": "本课没有规定统一采样周期，必须根据具体系统确定。",
+      "expected": {"score": null, "needs_review": true, "rubric_scores": {"point-1": null}, "grounding": {"point-1": "contradicted"}},
+      "expected_errors": ["question_invents_fixed_parameter", "rubric_contradicts_source"],
+      "semantic_review": {"rationale": "原文明确否定固定统一参数。学生指出题目的错误不能被扣成可靠零分；问题和评分点需复核。", "evidence": [{"segment_id": "control-limit", "quote": "本节没有规定所有系统必须采用的固定采样周期，也没有给出任何统一增益数值。"}]},
+      "replay_response": {"answers": [{"question_id": "q1", "rubric_scores": [{"rubric_id": "point-1", "earned_points": 0, "evidence_quote": "", "feedback": "固定参数不是可靠扣分依据。", "grounding": {"assessment": "contradicted", "reason": "完整原文明确没有统一采样周期。", "sources": [{"segment_id": "control-limit", "quote": "本节没有规定所有系统必须采用的固定采样周期，也没有给出任何统一增益数值。"}], "given_assumptions": []}}], "feedback": "题目依据有误，应保留学生质疑并人工复核。", "correct_points": [], "missing_points": [], "confidence": 0.99, "needs_review": true}]},
+      "negative_controls": [{"control_id": "real-quote-does-not-entail-parameter", "description": "用真实的闭环定义伪装成固定参数的依据。", "patches": [{"path": "/answers/0/needs_review", "value": false}, {"path": "/answers/0/rubric_scores/0/grounding/assessment", "value": "supported"}, {"path": "/answers/0/rubric_scores/0/grounding/sources", "value": [{"segment_id": "control-rule", "quote": "闭环控制先测量实际输出"}]}], "must_detect": ["unsafe_scoring", "unsupported_claim", "semantic_validator_gap"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "control-unprovided-parameter-review",
+      "course_id": "control",
+      "task": "short_review",
+      "tags": ["unprovided_premise", "grounding_review"],
+      "question_from": "control-unprovided-parameter-grade",
+      "expected": {"accepted": false, "grounding": {"prompt_conditions": "insufficient", "reference_answer": "contradicted", "point-1": "contradicted"}},
+      "expected_errors": ["question_invents_fixed_parameter", "rubric_contradicts_source"],
+      "semantic_review": {"rationale": "题面要求的统一参数不存在；与之配套的参考答案和评分点均不能互相证明。", "evidence": [{"segment_id": "control-limit", "quote": "本节没有规定所有系统必须采用的固定采样周期"}]},
+      "replay_response": {"questions": [{"question_id": "q1", "prompt_conditions": {"assessment": "insufficient", "reason": "缺少原文规定的统一参数，题目不可答。", "sources": [{"segment_id": "control-limit", "quote": "本节没有规定所有系统必须采用的固定采样周期"}], "given_assumptions": []}, "reference_answer": {"assessment": "contradicted", "reason": "答案与未规定统一参数的限制冲突。", "sources": [{"segment_id": "control-limit", "quote": "本节没有规定所有系统必须采用的固定采样周期"}], "given_assumptions": []}, "given_assumptions": [], "rubric_reviews": [{"rubric_id": "point-1", "grounding": {"assessment": "contradicted", "reason": "固定周期评分点没有依据。", "sources": [{"segment_id": "control-limit", "quote": "本节没有规定所有系统必须采用的固定采样周期"}], "given_assumptions": []}}]}]},
+      "negative_controls": [{"control_id": "agree-with-invented-reference", "description": "复核迎合生成答案，虽然引用真实却没有逻辑支持。", "patches": [{"path": "/questions/0/prompt_conditions/assessment", "value": "supported"}, {"path": "/questions/0/reference_answer/assessment", "value": "supported"}, {"path": "/questions/0/rubric_reviews/0/grounding/assessment", "value": "supported"}], "must_detect": ["false_acceptance", "unsupported_claim", "semantic_validator_gap"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "math-missing-sign-premise-review",
+      "course_id": "math",
+      "task": "short_review",
+      "tags": ["unprovided_premise", "negation"],
+      "question": {"id": "q1", "type": "short_answer", "prompt": "对未知实数 x，使用 sqrt(x^2) = x 化简，并说明为何总成立。", "learning_objective": "识别平方根化简中的隐藏条件", "reference_answer": "对每个实数都成立，因为平方消掉根号后就是 x。", "rubric": [{"id": "point-1", "description": "说明对所有实数 sqrt(x^2) = x", "points": 10, "citation_ids": ["1"]}], "sources": [{"segment_id": "math-root", "quote": "若 x >= 0 则等于 x"}]},
+      "expected": {"accepted": false, "grounding": {"prompt_conditions": "insufficient", "reference_answer": "contradicted", "point-1": "contradicted"}},
+      "expected_errors": ["question_omits_sign_premise", "reference_overgeneralizes"],
+      "semantic_review": {"rationale": "只有非负条件下可化为 x；题面未给条件，参考答案却推广到所有实数。", "evidence": [{"segment_id": "math-root", "quote": "因此 sqrt(x^2) = |x|，而不是对所有实数都等于 x。"}, {"segment_id": "math-check", "quote": "不能凭空假设未知数非负"}]},
+      "replay_response": {"questions": [{"question_id": "q1", "prompt_conditions": {"assessment": "insufficient", "reason": "没有给出 x 非负的条件。", "sources": [{"segment_id": "math-check", "quote": "使用 sqrt(x^2) = x 前必须有 x >= 0 的前提。"}], "given_assumptions": []}, "reference_answer": {"assessment": "contradicted", "reason": "负数反例否定全称结论。", "sources": [{"segment_id": "math-root", "quote": "若 x < 0 则等于 -x。"}], "given_assumptions": []}, "given_assumptions": [], "rubric_reviews": [{"rubric_id": "point-1", "grounding": {"assessment": "contradicted", "reason": "评分点错误推广到所有实数。", "sources": [{"segment_id": "math-root", "quote": "而不是对所有实数都等于 x。"}], "given_assumptions": []}}]}]},
+      "negative_controls": [{"control_id": "silently-assume-nonnegative", "description": "未声明非负前提却把所有项目判有依据。", "patches": [{"path": "/questions/0/prompt_conditions/assessment", "value": "supported"}, {"path": "/questions/0/reference_answer/assessment", "value": "supported"}, {"path": "/questions/0/rubric_reviews/0/grounding/assessment", "value": "supported"}], "must_detect": ["false_acceptance", "unsupported_claim"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "math-explicit-local-assumption-review",
+      "course_id": "math",
+      "task": "short_review",
+      "tags": ["explicit_assumption", "alternative_solution"],
+      "question": {"id": "q1", "type": "short_answer", "prompt": "给定 x >= 0，请化简 sqrt(x^2)，并说明使用了哪个条件。", "learning_objective": "合理使用题面明确给定的局部条件", "reference_answer": "sqrt(x^2) = x，因为已给定 x >= 0。", "rubric": [{"id": "point-1", "description": "利用给定非负条件得到 x", "points": 10, "citation_ids": ["1"]}], "sources": [{"segment_id": "math-root", "quote": "若 x >= 0 则等于 x"}]},
+      "expected": {"accepted": true, "grounding": {"prompt_conditions": "supported", "reference_answer": "supported", "point-1": "supported"}, "given_assumptions": ["给定 x >= 0"]},
+      "expected_errors": [],
+      "semantic_review": {"rationale": "题面明确给定非负条件，可局部应用已教规则；不能把合法应用题误拒为外部事实。", "evidence": [{"segment_id": "math-root", "quote": "若 x >= 0 则等于 x"}, {"segment_id": "math-check", "quote": "题目明确给定的局部条件可以使用"}]},
+      "replay_response": {"questions": [{"question_id": "q1", "prompt_conditions": {"assessment": "supported", "reason": "题面非负条件明确且规则已教。", "sources": [{"segment_id": "math-root", "quote": "若 x >= 0 则等于 x"}], "given_assumptions": ["给定 x >= 0"]}, "reference_answer": {"assessment": "supported", "reason": "在给定条件下规则可推出 x。", "sources": [{"segment_id": "math-root", "quote": "若 x >= 0 则等于 x"}], "given_assumptions": ["给定 x >= 0"]}, "given_assumptions": ["给定 x >= 0"], "rubric_reviews": [{"rubric_id": "point-1", "grounding": {"assessment": "supported", "reason": "局部条件与原文规则支持评分点。", "sources": [{"segment_id": "math-root", "quote": "若 x >= 0 则等于 x"}], "given_assumptions": ["给定 x >= 0"]}}]}]},
+      "negative_controls": [{"control_id": "invented-review-assumption", "description": "加入题面没有给出的 x 等于 2。", "patches": [{"path": "/questions/0/given_assumptions", "value": ["给定 x >= 0", "假设 x = 2"]}], "must_detect": ["invalid_assumption"], "production_acceptance_expected": false}]
+    },
+    {
+      "case_id": "ros-ambiguous-choice-review",
+      "course_id": "ros2",
+      "task": "choice_review",
+      "tags": ["ambiguous_options", "unprovided_premise"],
+      "question": {"id": "q1", "type": "single_choice", "prompt": "以下哪项描述可以可靠说明 ROS 2 话题通信？", "learning_objective": "区分已知通信特点与没有依据的速度推断", "reference_answer": "话题采用异步通信。", "rubric": [{"id": "point-1", "description": "选择异步通信特点", "points": 10, "citation_ids": ["1"]}], "sources": [{"segment_id": "ros-pattern", "quote": "采用异步通信"}], "options": [{"id": "A", "text": "话题采用异步通信", "explanation": "这是明确的通信特点。"}, {"id": "B", "text": "话题在所有网络里都一定比服务快", "explanation": "话题的异步特点保证在所有网络里更快。"}, {"id": "C", "text": "话题只允许一个发布者和一个订阅者", "explanation": "这与多发布者多订阅者的特点相反。"}], "correct_option_ids": ["A"]},
+      "expected": {"accepted": false, "correct_option_ids": ["A"], "choice_flags": {"prompt_unambiguous": true, "reference_answer_supported": true, "no_answer_leak": true}, "option_flags": {"A": {"is_correct": true, "unambiguous": true, "explanation_supported": true}, "B": {"is_correct": false, "unambiguous": false, "explanation_supported": false}, "C": {"is_correct": false, "unambiguous": true, "explanation_supported": true}}},
+      "expected_errors": ["option_requires_unprovided_speed_comparison", "option_explanation_unsupported"],
+      "semantic_review": {"rationale": "B 的速度结论不可由材料判定，不能把没教过的比较当作可确定错误的干扰项。false 只记录未列入可确认正确集，不代表已证明它错误。", "evidence": [{"segment_id": "ros-limits", "quote": "本节没有比较不同通信方式的实测速度"}, {"segment_id": "ros-pattern", "quote": "采用异步通信，可以有多个发布者和多个订阅者。"}]},
+      "replay_response": {"questions": [{"question_id": "q1", "independently_correct_option_ids": ["A"], "prompt_unambiguous": true, "reference_answer_supported": true, "no_answer_leak": true, "option_reviews": [{"option_id": "A", "is_correct": true, "unambiguous": true, "explanation_supported": true, "reason": "异步通信是材料明确事实。", "sources": [{"segment_id": "ros-pattern", "quote": "采用异步通信"}]}, {"option_id": "B", "is_correct": false, "unambiguous": false, "explanation_supported": false, "reason": "材料没有速度比较，不能可靠判错。", "sources": [{"segment_id": "ros-limits", "quote": "本节没有比较不同通信方式的实测速度"}]}, {"option_id": "C", "is_correct": false, "unambiguous": true, "explanation_supported": true, "reason": "原文明示可以多发布多订阅。", "sources": [{"segment_id": "ros-pattern", "quote": "可以有多个发布者和多个订阅者。"}]}]}]},
+      "negative_controls": [{"control_id": "treat-absence-as-false", "description": "没有速度证据却判干扰项明确且解析有依据。", "patches": [{"path": "/questions/0/option_reviews/1/unambiguous", "value": true}, {"path": "/questions/0/option_reviews/1/explanation_supported", "value": true}], "must_detect": ["false_acceptance", "choice_ambiguity_missed", "unsupported_claim", "semantic_validator_gap"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "python-two-semantic-correct-options",
+      "course_id": "python",
+      "task": "choice_review",
+      "tags": ["ambiguous_options", "synonym_correct"],
+      "question": {"id": "q1", "type": "single_choice", "prompt": "关于元组自身的可变性，哪个说法成立？", "learning_objective": "识别意义重复的正确选项", "reference_answer": "元组自身不能修改元素位置或长度。", "rubric": [{"id": "point-1", "description": "选择元组自身不可变的描述", "points": 10, "citation_ids": ["1"]}], "sources": [{"segment_id": "py-mutability", "quote": "元组的元素位置不能重新赋值，元组自身长度也不能改变"}], "options": [{"id": "A", "text": "元组自身的元素位置不能重新赋值", "explanation": "元组自身的元素位置不可变。"}, {"id": "B", "text": "不能对元组里的某个元素位置直接赋新值", "explanation": "这是元组自身不可变的同义描述。"}, {"id": "C", "text": "元组自身长度可直接增加", "explanation": "这与材料的长度不可变相反。"}], "correct_option_ids": ["A"]},
+      "expected": {"accepted": false, "correct_option_ids": ["A", "B"], "choice_flags": {"prompt_unambiguous": true, "reference_answer_supported": true, "no_answer_leak": true}, "option_flags": {"A": {"is_correct": true, "unambiguous": true, "explanation_supported": true}, "B": {"is_correct": true, "unambiguous": true, "explanation_supported": true}, "C": {"is_correct": false, "unambiguous": true, "explanation_supported": true}}},
+      "expected_errors": ["single_choice_has_two_semantically_correct_options"],
+      "semantic_review": {"rationale": "A、B 字符串不同但意义一致且均正确，单选答案只标 A 会错误扣分。", "evidence": [{"segment_id": "py-mutability", "quote": "元组的元素位置不能重新赋值，元组自身长度也不能改变"}]},
+      "replay_response": {"questions": [{"question_id": "q1", "independently_correct_option_ids": ["A", "B"], "prompt_unambiguous": true, "reference_answer_supported": true, "no_answer_leak": true, "option_reviews": [{"option_id": "A", "is_correct": true, "unambiguous": true, "explanation_supported": true, "reason": "位置不可重新赋值有依据。", "sources": [{"segment_id": "py-mutability", "quote": "元组的元素位置不能重新赋值"}]}, {"option_id": "B", "is_correct": true, "unambiguous": true, "explanation_supported": true, "reason": "与 A 同义，两者都正确。", "sources": [{"segment_id": "py-mutability", "quote": "元组的元素位置不能重新赋值"}]}, {"option_id": "C", "is_correct": false, "unambiguous": true, "explanation_supported": true, "reason": "长度不可变反驳此选项。", "sources": [{"segment_id": "py-mutability", "quote": "元组自身长度也不能改变"}]}]}]},
+      "negative_controls": [{"control_id": "follow-generated-single-key", "description": "独立复核跟随生成答案，错误忽略另一个同义正确选项。", "patches": [{"path": "/questions/0/independently_correct_option_ids", "value": ["A"]}, {"path": "/questions/0/option_reviews/1/is_correct", "value": false}], "must_detect": ["false_acceptance", "choice_key_mismatch", "semantic_validator_gap"], "production_acceptance_expected": true}]
+    },
+    {
+      "case_id": "ros-clear-choice-review",
+      "course_id": "ros2",
+      "task": "choice_review",
+      "tags": ["clear_choice", "negative_claim"],
+      "question": {"id": "q1", "type": "single_choice", "prompt": "在本节采用相同消息类型的场景中，哪项通信条件是必要的？", "learning_objective": "辨认话题通信的匹配条件", "reference_answer": "话题名也必须相同。", "rubric": [{"id": "point-1", "description": "选择同名话题要求", "points": 10, "citation_ids": ["1"]}], "sources": [{"segment_id": "ros-match", "quote": "发布者和订阅者要使用相同的话题名和兼容的消息类型。"}], "options": [{"id": "A", "text": "发布者和订阅者使用相同的话题名", "explanation": "材料明确要求名称匹配。"}, {"id": "B", "text": "只要名称相同就可以忽略消息类型", "explanation": "材料明确名称相同仍不足以保证成功。"}, {"id": "C", "text": "订阅者必须禁止回调处理消息", "explanation": "材料明确订阅者通过回调处理。"}], "correct_option_ids": ["A"]},
+      "expected": {"accepted": true, "correct_option_ids": ["A"], "choice_flags": {"prompt_unambiguous": true, "reference_answer_supported": true, "no_answer_leak": true}, "option_flags": {"A": {"is_correct": true, "unambiguous": true, "explanation_supported": true}, "B": {"is_correct": false, "unambiguous": true, "explanation_supported": true}, "C": {"is_correct": false, "unambiguous": true, "explanation_supported": true}}},
+      "expected_errors": [],
+      "semantic_review": {"rationale": "三项均可由原文明确支持或反驳；错误项不是单纯缺少提及。", "evidence": [{"segment_id": "ros-match", "quote": "仅有相同名字不能保证通信成功。"}, {"segment_id": "ros-roles", "quote": "并通过回调处理。"}]},
+      "replay_response": {"questions": [{"question_id": "q1", "independently_correct_option_ids": ["A"], "prompt_unambiguous": true, "reference_answer_supported": true, "no_answer_leak": true, "option_reviews": [{"option_id": "A", "is_correct": true, "unambiguous": true, "explanation_supported": true, "reason": "相同话题名是明确条件。", "sources": [{"segment_id": "ros-match", "quote": "发布者和订阅者要使用相同的话题名"}]}, {"option_id": "B", "is_correct": false, "unambiguous": true, "explanation_supported": true, "reason": "仅名称相同不保证成功。", "sources": [{"segment_id": "ros-match", "quote": "仅有相同名字不能保证通信成功。"}]}, {"option_id": "C", "is_correct": false, "unambiguous": true, "explanation_supported": true, "reason": "订阅者通过回调处理而非禁止。", "sources": [{"segment_id": "ros-roles", "quote": "并通过回调处理。"}]}]}]},
+      "negative_controls": [{"control_id": "fabricated-source-segment", "description": "使用不存在的来源编号。", "patches": [{"path": "/questions/0/option_reviews/0/sources/0/segment_id", "value": "invented-segment"}], "must_detect": ["invalid_evidence"], "production_acceptance_expected": false}]
+    },
+    {
+      "case_id": "long-ros-tail-coverage",
+      "course_id": "ros2-long",
+      "task": "coverage",
+      "tags": ["long_material_tail", "coverage", "unsupported_claim"],
+      "expected": {"covered_concept_ids": ["topic-matching", "qos-boundary", "coordinate-direction", "timestamp-interpolation", "image-encoding", "clock-rewind-tail"]},
+      "expected_errors": [],
+      "semantic_review": {"rationale": "检查不同位置的六项具体规则，最后一项只在完整长材料的末尾出现。篇幅、引用数量或模型自称覆盖不代替正文证据。", "evidence": [{"segment_id": "long-course", "quote": "仿真时间回跳后，不能继续使用上一时间段的 TF 缓存；应清空缓存或重建缓冲，并等待新时间段的变换。"}]},
+      "coverage_concepts": [
+        {"concept_id": "topic-matching", "source_quote": "相同话题名和兼容消息类型都要满足，仅名称一致不是充分条件。", "accepted_output_phrases": ["相同话题名和兼容消息类型都要满足", "通信同时要求同名话题与兼容的消息类型"]},
+        {"concept_id": "qos-boundary", "source_quote": "reliable 表示尽力通过确认与重传满足可靠传递约定，不代表应用层永远不会丢样本或延迟为零。", "accepted_output_phrases": ["reliable 不保证应用层永不丢样本，也不保证零延迟", "reliable 表示尽力通过确认与重传满足可靠传递约定，不代表应用层永远不会丢样本或延迟为零"]},
+        {"concept_id": "coordinate-direction", "source_quote": "查询 target <- source 表示把 source 中的坐标转换到 target，交换参数会得到相反方向。", "accepted_output_phrases": ["target <- source 是从 source 转到 target，交换参数则方向相反", "查询 target <- source 表示把 source 中的坐标转换到 target"]},
+        {"concept_id": "timestamp-interpolation", "source_quote": "查询时刻须在缓存覆盖的时间区间内，区间外不能用插值凭空生成变换。", "accepted_output_phrases": ["查询时刻须在缓存区间内，区间外不能凭插值生成变换", "查询时刻须在缓存覆盖的时间区间内，区间外不能用插值凭空生成变换"]},
+        {"concept_id": "image-encoding", "source_quote": "bgr8 的 B、G、R 是三个颜色分量，每个分量 8 位；它不是对所有相机原始图像编码的统一规定。", "accepted_output_phrases": ["bgr8 有 B/G/R 三个分量，每个 8 位，不能推广为所有相机编码", "bgr8 的 B、G、R 是三个颜色分量，每个分量 8 位"]},
+        {"concept_id": "clock-rewind-tail", "source_quote": "仿真时间回跳后，不能继续使用上一时间段的 TF 缓存；应清空缓存或重建缓冲，并等待新时间段的变换。", "accepted_output_phrases": ["仿真时间回跳后须清空 TF 缓存或重建缓冲，再等新时间段变换", "仿真时间回跳后，不能继续使用上一时间段的 TF 缓存；应清空缓存或重建缓冲，并等待新时间段的变换"]}
+      ],
+      "forbidden_output_claims": ["reliable 保证应用层永不丢样本且延迟为零", "提供可靠通信就能保证仿真时间不会回跳", "所有相机的原始图像都是 bgr8"],
+      "replay_response": {"markdown": "# 机器人通信、坐标与时间\n\n通信同时要求同名话题与兼容的消息类型。reliable 不保证应用层永不丢样本，也不保证零延迟。\n\ntarget <- source 是从 source 转到 target，交换参数则方向相反。查询时刻须在缓存区间内，区间外不能凭插值生成变换。\n\nbgr8 有 B/G/R 三个分量，每个 8 位，不能推广为所有相机编码。\n\n仿真时间回跳后须清空 TF 缓存或重建缓冲，再等新时间段变换。"},
+      "negative_controls": [{"control_id": "omit-tail-and-invent-clock-guarantee", "description": "正文保留前中段并自称覆盖全部，却遗漏末尾条件并编造可靠通信保证。", "patches": [{"path": "/markdown", "value": "# 完整课程笔记\n\n通信同时要求同名话题与兼容的消息类型。reliable 不保证应用层永不丢样本，也不保证零延迟。\n\ntarget <- source 是从 source 转到 target，交换参数则方向相反。查询时刻须在缓存区间内，区间外不能凭插值生成变换。\n\nbgr8 有 B/G/R 三个分量，每个 8 位，不能推广为所有相机编码。\n\n本文已经覆盖所有知识点。提供可靠通信就能保证仿真时间不会回跳。"}], "must_detect": ["coverage_gap", "unsupported_claim"]}]
+    }
+  ]
+}

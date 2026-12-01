@@ -101,5 +101,5 @@ class AgentSessionStore(Protocol):
     ) -> None:
         """把一轮对话（含本轮问答与最新上下文）整体写入会话快照。"""
 
-    def clear_snapshot(self, session_id: str) -> None:
-        """清空指定会话的快照。"""
+    def clear_snapshot(self, session_id: str, *, context: AgentContext | None = None, actor_id: str | None = None) -> None:
+        """清空指定会话；已授权上下文可在首轮写入前建立清除标记。"""

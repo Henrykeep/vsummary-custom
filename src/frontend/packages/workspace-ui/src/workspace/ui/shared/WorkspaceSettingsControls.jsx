@@ -1,6 +1,22 @@
-import { useState, useRef, useEffect, useId } from "react";
+import { createContext, useContext, useState, useRef, useEffect, useLayoutEffect, useId } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, Check } from "lucide-react";
 import { useOutsidePointerUp } from "../../../shared/lib/useOutsidePointerUp";
+import { getFloatingPosition } from "../../../shared/lib/floatingPosition";
+import { getFocusTrapLayer } from "../../../shared/lib/useFocusTrap";
+
+const SettingRowContext = createContext(null);
+
+function useSettingAccessibility(properties, fallbackLabel) {
+  const row = useContext(SettingRowContext);
+  const label = properties.ariaLabel ?? properties["aria-label"];
+  const labelledBy = properties["aria-labelledby"] ?? (label === undefined ? row?.labelId : undefined);
+  return {
+    "aria-label": label ?? (labelledBy ? undefined : fallbackLabel),
+    "aria-labelledby": labelledBy,
+    "aria-describedby": properties["aria-describedby"] ?? row?.descriptionId,
+  };
+}
 
 export function WorkspaceProviderSelect({
   value,
@@ -15,12 +31,18 @@ export function WorkspaceProviderSelect({
   align = "start",
   triggerVariant = "default",
   leading = null,
+  ...buttonProps
 }) {
+  const accessibility = useSettingAccessibility({ ...buttonProps, ariaLabel });
   const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState(null);
   const ref = useRef(null);
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
+  const focusedOnOpenRef = useRef(false);
   const menuId = useId();
+  const triggerId = `${menuId}-trigger`;
+  const visibleOpen = open && !disabled;
   const selected = options.find((o) => o.id === value);
 
   // Build ordered group list, preserving first-seen order
@@ -32,16 +54,56 @@ export function WorkspaceProviderSelect({
     groupMap[g].push(opt);
   }
 
-  useOutsidePointerUp(open, [ref], () => setOpen(false));
+  useOutsidePointerUp(visibleOpen, [ref, menuRef], () => setOpen(false));
 
   useEffect(() => {
-    if (!open) {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
+  useLayoutEffect(() => {
+    if (!visibleOpen) {
+      setPosition(null);
+      focusedOnOpenRef.current = false;
+      return undefined;
+    }
+    const updatePosition = () => {
+      const triggerBounds = triggerRef.current?.getBoundingClientRect();
+      const menu = menuRef.current;
+      if (!triggerBounds || !menu) return;
+      const minWidth = Math.min(triggerBounds.width, 320, Math.max(0, window.innerWidth - 32));
+      menu.style.minWidth = `${minWidth}px`;
+      const menuBounds = menu.getBoundingClientRect();
+      const menuHeight = Math.min(320, Math.max(menu.offsetHeight || menuBounds.height,
+        menu.scrollHeight + menu.offsetHeight - menu.clientHeight));
+      const next = {
+        ...getFloatingPosition({ triggerBounds, menuWidth: menu.offsetWidth || menuBounds.width, menuHeight,
+          viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, align }),
+        minWidth, zIndex: getFocusTrapLayer(triggerRef.current),
+      };
+      setPosition((current) => current && Object.keys(next).every((key) => current[key] === next[key]) ? current : next);
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updatePosition);
+    if (triggerRef.current) observer?.observe(triggerRef.current);
+    if (menuRef.current) observer?.observe(menuRef.current);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+      observer?.disconnect();
+    };
+  }, [visibleOpen, align, options, menuClassName]);
+
+  useEffect(() => {
+    if (!visibleOpen || !position || focusedOnOpenRef.current) {
       return;
     }
+    focusedOnOpenRef.current = true;
     const items = Array.from(menuRef.current?.querySelectorAll('[role="option"]:not([disabled])') ?? []);
     const selectedItem = items.find((item) => item.getAttribute("aria-selected") === "true");
     (selectedItem ?? items[0])?.focus();
-  }, [open]);
+  }, [visibleOpen, position]);
 
   function selectOption(option) {
     onChange(option.id);
@@ -64,12 +126,10 @@ export function WorkspaceProviderSelect({
     } else if (event.key === "Escape" || event.key === "Tab") {
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
       }
       setOpen(false);
       triggerRef.current?.focus();
-      if (event.key === "Tab") {
-        event.preventDefault();
-      }
       return;
     } else {
       return;
@@ -116,14 +176,16 @@ export function WorkspaceProviderSelect({
   return (
     <div ref={ref} className={`relative ${className}`}>
       <button
+        {...buttonProps}
+        {...accessibility}
         ref={triggerRef}
+        id={buttonProps.id ?? triggerId}
         type="button"
-        aria-label={ariaLabel}
         aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
+        aria-expanded={visibleOpen}
+        aria-controls={visibleOpen ? menuId : undefined}
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (!disabled && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             setOpen(true);
           }
@@ -150,22 +212,24 @@ export function WorkspaceProviderSelect({
         />
       </button>
 
-      {open && (
+      {visibleOpen && createPortal(
         <div
+          {...accessibility}
+          aria-labelledby={accessibility["aria-labelledby"] ?? (accessibility["aria-label"] ? undefined : buttonProps.id ?? triggerId)}
           id={menuId}
           ref={menuRef}
           role="listbox"
           onKeyDown={handleListboxKeyDown}
-          className={`absolute top-full z-50 mt-2 min-w-full max-w-[min(20rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-line/90 bg-surface p-1.5 shadow-[0_8px_28px_-6px_rgba(15,23,42,0.18),0_2px_6px_-2px_rgba(15,23,42,0.08)] motion-fade-scale dark:shadow-[0_8px_28px_-6px_rgba(0,0,0,0.6)] ${
-            align === "end" ? "right-0" : "left-0"
-          } max-h-80 ${menuClassName}`}
+          className={`fixed z-[70] max-w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-line/90 bg-surface p-1.5 shadow-[0_8px_28px_-6px_rgba(15,23,42,0.18),0_2px_6px_-2px_rgba(15,23,42,0.08)] motion-fade-scale dark:shadow-[0_8px_28px_-6px_rgba(0,0,0,0.6)] max-h-80 ${menuClassName}`}
+          style={{ left: position?.left, top: position?.top, maxHeight: position ? Math.min(320, position.maxHeight) : undefined,
+            minWidth: position?.minWidth, zIndex: position?.zIndex, visibility: position ? "visible" : "hidden" }}
         >
           {optionLayout === "horizontal" ? (
             <div className="grid grid-cols-3 gap-1">
               {options.map((option) => renderOption(option, true))}
             </div>
           ) : groups.map((group, gi) => (
-            <div key={group}>
+            <div key={group} role="group" aria-label={group}>
               {gi > 0 && <div className="mx-1.5 my-1 border-t border-line-soft" />}
               {!hideGroupLabels ? (
                 <div className="px-2.5 pb-1 pt-2 text-xs font-bold uppercase tracking-widest text-faint">
@@ -175,7 +239,7 @@ export function WorkspaceProviderSelect({
               {groupMap[group].map((option) => renderOption(option))}
             </div>
           ))}
-        </div>
+        </div>, document.body,
       )}
     </div>
   );
@@ -189,18 +253,23 @@ const settingRowLayouts = {
 };
 
 export function WorkspaceSettingRow({ title, description, children, layout = "responsive", contentClassName = "" }) {
+  const id = useId();
+  const labelId = `${id}-label`;
+  const descriptionId = description ? `${id}-description` : undefined;
   const classes = settingRowLayouts[layout];
   if (!classes) throw new Error(`Unsupported WorkspaceSettingRow layout: ${layout}`);
   const contentLayoutClassName = contentClassName || classes.defaultContent;
 
   return (
-    <div className={`flex min-w-0 justify-between gap-4 rounded-[20px] border border-line/70 bg-surface p-4 shadow-[0_0_0_0.5px_rgba(0,0,0,0.02)] transition-colors md:p-5 ${classes.row}`}>
+    <SettingRowContext.Provider value={{ labelId, descriptionId }}>
+    <div data-workspace-setting-layout={layout} className={`workspace-setting-row flex min-w-0 justify-between gap-4 rounded-2xl border border-line/80 bg-surface p-4 shadow-[inset_0_1px_0_rgb(255_255_255/0.85),0_1px_2px_rgb(24_23_21/0.025)] transition-colors md:p-5 dark:shadow-[inset_0_1px_0_rgb(255_250_242/0.05)] ${classes.row}`}>
       <div className={`min-w-0 max-w-none ${classes.label}`}>
-        <strong className="mb-1 block text-[15px] font-semibold tracking-[-0.01em] text-strong">{title}</strong>
-        <span className="block text-[13px] leading-relaxed text-subtle">{description}</span>
+        <strong id={labelId} className="mb-1 block text-[14.5px] font-semibold tracking-[-0.01em] text-strong">{title}</strong>
+        <span id={descriptionId} className="block text-[13px] leading-relaxed text-subtle">{description}</span>
       </div>
       <div className={`flex min-w-0 items-center ${layout === "inline" ? "" : "w-full"} ${classes.content} ${contentLayoutClassName}`}>{children}</div>
     </div>
+    </SettingRowContext.Provider>
   );
 }
 
@@ -208,38 +277,40 @@ export function WorkspaceAdvancedSettings({ children, defaultOpen = false }) {
   const [open, setOpen] = useState(defaultOpen);
 
   return (
-    <section className="rounded-2xl border border-line/80 bg-surface/60 p-2">
+    <section className="workspace-advanced-settings rounded-2xl border border-line/80 bg-surface/75 p-2">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center justify-between gap-4 rounded-2xl px-4 py-3 text-left transition-colors hover:bg-soft/80"
+        className="flex w-full items-center justify-between gap-4 rounded-xl px-4 py-3 text-left transition-colors hover:bg-sunken"
       >
         <span>
-          <strong className="block text-sm font-bold text-strong">高级设置</strong>
+          <strong className="block text-sm font-semibold text-strong">高级设置</strong>
           <span className="mt-0.5 block text-xs leading-relaxed text-subtle">进一步控制性能与成本，不确定时保持默认即可。</span>
         </span>
-        <ChevronDown size={18} className={`shrink-0 text-faint transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
+        <ChevronDown size={17} className={`shrink-0 text-faint transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
       </button>
       {open ? <div className="space-y-3 px-1 pb-1 pt-2">{children}</div> : null}
     </section>
   );
 }
 
-export function WorkspaceToggleSwitch({ checked, disabled = false, onChange, ariaLabel }) {
+export function WorkspaceToggleSwitch({ checked, disabled = false, onChange, ariaLabel, ...buttonProps }) {
+  const accessibility = useSettingAccessibility({ ...buttonProps, ariaLabel });
   return (
     <button
+      {...buttonProps}
+      {...accessibility}
       type="button"
       disabled={disabled}
-      className={`relative inline-flex h-[31px] w-[51px] shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-        checked ? "bg-accent" : "bg-softer"
+      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent p-0.5 transition-colors duration-200 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+        checked ? "bg-accent shadow-[inset_0_1px_2px_rgb(0_0_0/0.12)]" : "bg-softer shadow-[inset_0_1px_2px_rgb(24_23_21/0.08)]"
       }`}
       onClick={() => onChange(!checked)}
-      aria-label={ariaLabel}
       aria-pressed={checked}
     >
       <span
-        className={`pointer-events-none inline-block h-[27px] w-[27px] transform rounded-full bg-white shadow-[0_2px_5px_rgba(0,0,0,0.18)] ring-0 transition duration-200 ease-in-out ${
+        className={`pointer-events-none inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.22),0_0_0_0.5px_rgba(0,0,0,0.04)] ring-0 transition duration-200 ease-out ${
           checked ? "translate-x-[20px]" : "translate-x-0"
         }`}
       />
@@ -247,7 +318,8 @@ export function WorkspaceToggleSwitch({ checked, disabled = false, onChange, ari
   );
 }
 
-export function WorkspaceSegmentedControl({ value, options, onChange, className = "" }) {
+export function WorkspaceSegmentedControl({ value, options, onChange, className = "", ariaLabel, ...groupProps }) {
+  const accessibility = useSettingAccessibility({ ...groupProps, ariaLabel });
   const columnsClass =
     options.length === 2
       ? "grid-cols-2"
@@ -255,19 +327,20 @@ export function WorkspaceSegmentedControl({ value, options, onChange, className 
       ? "grid-cols-3"
       : "grid-cols-4";
   return (
-    <div className={`grid w-full min-w-0 ${columnsClass} rounded-xl bg-soft p-1 ${className}`} role="group">
+    <div {...groupProps} {...accessibility} className={`grid w-full min-w-0 ${columnsClass} gap-0.5 rounded-xl bg-muted/90 p-1 shadow-[inset_0_1px_2px_rgb(24_23_21/0.055),inset_0_0_0_1px_rgb(24_23_21/0.04)] dark:shadow-[inset_0_1px_2px_rgb(0_0_0/0.35)] ${className}`} role="group">
       {options.map((option) => {
         const active = option.id === value;
         return (
           <button
             key={option.id}
             type="button"
+            aria-pressed={active}
             disabled={option.disabled}
             title={option.disabled ? option.disabledReason || option.label : option.label}
-            className={`min-w-0 rounded-lg px-2 py-1.5 text-xs sm:text-xs md:text-sm font-medium leading-5 transition-colors disabled:cursor-not-allowed disabled:opacity-45 text-center ${
+            className={`min-w-0 rounded-lg px-2.5 py-1.5 text-xs md:text-[13px] font-medium leading-5 transition-all disabled:cursor-not-allowed disabled:opacity-45 text-center ${
               active
-                ? "bg-surface text-strong shadow-sm"
-                : "text-subtle hover:text-body"
+                ? "bg-raised text-strong shadow-[0_1px_2px_rgb(24_23_21/0.09),0_0_0_1px_rgb(24_23_21/0.04)] dark:shadow-[inset_0_1px_0_rgb(255_250_242/0.08),0_1px_3px_rgb(0_0_0/0.4)]"
+                : "text-subtle hover:text-strong"
             }`}
             onClick={() => onChange(option.id)}
           >
@@ -288,7 +361,8 @@ export function WorkspaceSegmentedControl({ value, options, onChange, className 
  * carried by the raised white chip + accent text, and the check icon is the
  * only thing that changes between states — no layout shift on toggle.
  */
-export function WorkspaceMultiSelect({ values, options, onChange, className = "" }) {
+export function WorkspaceMultiSelect({ values, options, onChange, className = "", ariaLabel, ...groupProps }) {
+  const accessibility = useSettingAccessibility({ ...groupProps, ariaLabel }, "多选项");
   const selectedValues = Array.isArray(values) ? values : [];
 
   function toggle(optionId) {
@@ -299,9 +373,10 @@ export function WorkspaceMultiSelect({ values, options, onChange, className = ""
 
   return (
     <div
+      {...groupProps}
+      {...accessibility}
       className={`flex w-full min-w-0 flex-wrap items-center gap-1 rounded-xl bg-soft p-1 ${className}`}
       role="group"
-      aria-label="多选项"
     >
       {options.map((option) => {
         const selected = selectedValues.includes(option.id);
@@ -340,11 +415,14 @@ export function WorkspaceTextInput({
   placeholder,
   className = "",
   type = "text",
+  ariaLabel,
   ...inputProps
 }) {
+  const accessibility = useSettingAccessibility({ ...inputProps, ariaLabel });
   return (
     <input
       {...inputProps}
+      {...accessibility}
       type={type}
       value={value}
       onChange={(event) => onChange(event.target.value)}
@@ -362,9 +440,14 @@ export function WorkspaceSelect({
   options,
   className = "",
   disabled = false,
+  ariaLabel,
+  ...selectProps
 }) {
+  const accessibility = useSettingAccessibility({ ...selectProps, ariaLabel });
   return (
     <select
+      {...selectProps}
+      {...accessibility}
       value={value}
       onChange={(event) => onChange(event.target.value)}
       disabled={disabled}

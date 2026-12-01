@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from backend.core.preferences import preference_cache_key
+from backend.core.errors import UserVisibleError
 from backend.video_summary.infrastructure.config.user_preferences import load_effective_settings
 
 from pathlib import Path
@@ -51,6 +52,7 @@ class ConfiguredMindmapWorkflow:
         progress_reporter=None,
         max_depth: int | None = None,
         title: str | None = None,
+        visual_mode: str | None = None,
     ) -> None:
         """基于当前配置执行一次思维导图生成。
 
@@ -64,19 +66,27 @@ class ConfiguredMindmapWorkflow:
             transcript_text: 转写全文文本，可选注入以丰富导图层级细节。
             progress_reporter: 可选进度上报端口；为 `None` 时不进行 SSE 上报。
         """
+        visual_input = visual_mode if visual_mode is not None else load_effective_settings(self._config_path, self._root_dir).generation.mindmap_visual_input
+        generation_warnings = []
+        if visual_input == "frames" and not visual_frame_paths:
+            if not visual_evidence_text.strip():
+                raise UserVisibleError("mindmap_visual_input_unavailable", "精细模式未获得视频画面或已保存视觉证据，已停止生成；未静默降级。")
+            generation_warnings.append("精细画面不可用：本次导图使用已保存的视觉证据与原文生成，没有重新读取视频画面。")
+        if visual_input == "evidence" and not visual_evidence_text.strip():
+            raise UserVisibleError("mindmap_visual_evidence_unavailable", "没有可用的已保存视觉证据，已停止生成；可先生成带画面理解的 AI 概括。")
         application = self._get_application()
-        settings = load_effective_settings(self._config_path, self._root_dir)
-        visual_input = settings.generation.mindmap_visual_input
+        warning_arguments = {"generation_warnings": generation_warnings} if generation_warnings else {}
         await application.use_case.run(
             title=title if title is not None else source_path.stem,
             duration_seconds=_resolve_duration_seconds(summary_data),
             summary_data=summary_data,
             output_dir=output_dir,
             transcript_text=transcript_text,
-            visual_evidence_text=visual_evidence_text if visual_input == "evidence" else "",
+            visual_evidence_text=visual_evidence_text if visual_input in {"evidence", "frames"} else "",
             visual_frame_paths=visual_frame_paths if visual_input == "frames" else None,
             progress_reporter=progress_reporter,
             max_depth=max_depth,
+            **warning_arguments,
         )
 
     def _get_application(self):

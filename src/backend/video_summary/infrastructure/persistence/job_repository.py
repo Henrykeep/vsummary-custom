@@ -6,26 +6,43 @@ from contextlib import nullcontext
 import secrets
 import hashlib
 import logging
+import json
 from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.video_summary.infrastructure.persistence.control_plane_repository import (
+    AiSummaryActiveConflictError,
+    AiSummaryRequestConflictError,
     SqlControlPlaneRepository,
     SubmittedJob,
+    _request_hash,
 )
 from backend.core.ids import new_ulid
+from backend.core.job_queue import JobQueueFull
 from backend.core.quota import QuotaGuard, QuotaReservation, UsageEstimate, UsageMeter, UsageRecord
 from backend.core.context import WorkspaceContext
-from backend.core.request_context import get_workspace_context
+from backend.core.request_context import bind_workspace_context, get_workspace_context
 from backend.video_summary.infrastructure.persistence.models import Job, JobAttempt, JobEvent, Workspace, Video, Series, VideoContentState, IdempotencyKey, OutboxEvent
 from backend.core.preferences import current_preferences
 from backend.shared.llm.usage import MySqlLlmUsageStore
 from backend.video_summary.infrastructure.persistence.execution_context import JobLeaseLostError
 from backend.video_summary.infrastructure.persistence.job_queue import estimate_seconds
+
+
+_PRIVATE_JOB_OPERATIONS = ("generate_video_practice", "grade_video_practice")
+
+
+def _visible_job_query(query, *, workspace_id=None, actor_id=None):
+    if workspace_id is not None:
+        query = query.where(Job.workspace_id == workspace_id)
+    if actor_id is not None:
+        query = query.where(or_(Job.operation.not_in(_PRIVATE_JOB_OPERATIONS), Job.actor_id == actor_id))
+    return query
 
 
 @dataclass(frozen=True)
@@ -48,6 +65,7 @@ class JobSnapshot:
     actor_id: str | None = None
     created_at: datetime | None = None
     accounting_status: str = "none"
+    result_reference: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +80,7 @@ class ClaimedJob:
     worker_id: str
     lease_token: str
     lease_expires_at: datetime
+    actor_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +100,17 @@ class IndexRefreshPlan:
     generation: str | None
     changes: tuple[dict[str, Any], ...]
     completed_revision: int
+
+
+class _SubmissionSessions:
+    def __init__(self, session):
+        self.session = session
+
+    def __call__(self):
+        return nullcontext(self.session)
+
+    def begin(self):
+        return nullcontext(self.session)
 
 
 class SqlJobRepository:
@@ -158,7 +188,9 @@ class SqlJobRepository:
                 from dataclasses import replace
                 estimate = replace(estimate, transcript_available=True)
             payload["_usage_estimate"] = asdict(estimate)
-            if self._quota_guard is not None and parent_job_id is None:
+            from backend.core.preferences import AUTO_ARTIFACT_OPERATIONS
+            independently_billed_child = operation in AUTO_ARTIFACT_OPERATIONS.values()
+            if self._quota_guard is not None and (parent_job_id is None or independently_billed_child):
                 if reservation is None:
                     reservation = self._quota_guard.reserve_job(context,operation,estimate,idempotency_key or estimate.operation_id)
                 payload["_quota_reservation"] = {
@@ -192,6 +224,155 @@ class SqlJobRepository:
         if not submitted.created:
             self._release_reservation(reservation, "existing job reused")
         return submitted
+
+    def submit_video_ai_summary(self, context, *, series_id, video_id, template, request_id=None) -> SubmittedJob:
+        """原子受理一次付费生成意图；重放收据不再排队、占额或复用他人的任务。"""
+        operation = "generate_video_ai_summary"
+        payload = {"series_id": series_id, "video_id": video_id, "template": template}
+        scope_id = hashlib.sha256(json.dumps([context.workspace_id, context.actor_id, operation],
+            ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+        fingerprint = _request_hash({"operation": operation, "resource_type": "video", "resource_id": video_id,
+            "request_payload": payload})
+        with self._session_factory() as session:
+            self._require_ai_summary_video(session, context, series_id, video_id)
+            existing = self._find_ai_summary_submission(session, context, scope_id, request_id, fingerprint, video_id)
+            if existing is not None:
+                return existing
+        with bind_workspace_context(context):
+            estimate = self.estimate_usage(context, "video", video_id, new_ulid(), operation=operation)
+        duration_seconds = estimate_seconds(asdict(estimate))
+        reservation = None
+        submitted = None
+        writing_receipt = False
+
+        class SubmissionQuota:
+            def reserve_job(_quota, *args):
+                nonlocal reservation
+                reservation = self._quota_guard.reserve_job(*args)
+                return reservation
+
+            def release(_quota, _reservation_id, _reason):
+                return None
+
+        try:
+            with self.admission(context, 1, duration_seconds), self._session_factory.begin() as session:
+                workspace = session.scalar(select(Workspace).where(Workspace.id == context.workspace_id,
+                    Workspace.deleted_at.is_(None)).with_for_update(read=True))
+                if workspace is None:
+                    raise LookupError("video not found in workspace")
+                self._require_ai_summary_video(session, context, series_id, video_id, lock=True)
+                existing = self._find_ai_summary_submission(session, context, scope_id, request_id, fingerprint, video_id)
+                if existing is not None:
+                    return existing
+                active = session.scalar(select(Job.id).where(Job.workspace_id == context.workspace_id,
+                    Job.resource_type == "video", Job.resource_id == video_id, Job.operation == operation,
+                    Job.status.in_(("queued", "retrying", "running", "cancelling", "waiting_children"))))
+                if active is not None:
+                    raise AiSummaryActiveConflictError("该视频已有AI概括任务正在执行，请等待后再提交。")
+                with bind_workspace_context(context):
+                    transactional_jobs = self.in_transaction(_SubmissionSessions(session))
+                    if self._quota_guard is not None:
+                        transactional_jobs._quota_guard = SubmissionQuota()
+                    submitted = transactional_jobs.submit(
+                        workspace_id=context.workspace_id, resource_type="video", resource_id=video_id,
+                        operation=operation, request_payload=payload, active_key=f"video:{video_id}:{operation}",
+                        idempotency_scope_id=None, idempotency_key=None,
+                    )
+                if not submitted.created:
+                    raise AiSummaryActiveConflictError("该视频已有AI概括任务正在执行，请等待后再提交。")
+                job = session.get(Job, submitted.id)
+                saved_reservation = job.request_payload.get("_quota_reservation")
+                if saved_reservation is not None:
+                    reservation = QuotaReservation(id=saved_reservation["id"])
+                if request_id is not None:
+                    session.add(IdempotencyKey(id=new_ulid(), scope_id=scope_id, key=str(request_id),
+                        request_hash=fingerprint, job_id=submitted.id, expires_at=None))
+                    writing_receipt = True
+                    session.flush()
+                    writing_receipt = False
+            return submitted
+        except Exception as submission_error:
+            driver_arguments = getattr(getattr(submission_error, "orig", None), "args", ())
+            lock_conflict = (isinstance(submission_error, OperationalError)
+                and not submission_error.connection_invalidated and driver_arguments
+                and driver_arguments[0] in {1205, 1213})
+            recover_receipt = request_id is not None and (isinstance(submission_error, JobQueueFull)
+                or (writing_receipt and isinstance(submission_error, IntegrityError)) or lock_conflict)
+            recovered = None
+            recovery_conflict = None
+            releasable_reservation = reservation
+            if (submitted is not None and submitted.created) or recover_receipt:
+                try:
+                    with self._session_factory() as recovery:
+                        job = recovery.get(Job, submitted.id) if submitted is not None and submitted.created else None
+                        if job is not None:
+                            if (job.workspace_id == context.workspace_id and job.actor_id == context.actor_id
+                                    and job.resource_id == video_id and job.operation == operation):
+                                if request_id is not None:
+                                    receipt = self._find_ai_summary_submission(recovery, context, scope_id, request_id, fingerprint, video_id)
+                                    if receipt is None or receipt.id != job.id:
+                                        raise RuntimeError("Committed AI summary job is missing its matching submission receipt.")
+                                return SubmittedJob(id=job.id, created=False, status=job.status)
+                            raise RuntimeError("Committed AI summary job ownership does not match its submission.")
+                        if recover_receipt:
+                            self._require_ai_summary_video(recovery, context, series_id, video_id)
+                            receipt = recovery.scalar(select(IdempotencyKey).where(
+                                IdempotencyKey.scope_id == scope_id, IdempotencyKey.key == str(request_id)))
+                            if receipt is not None:
+                                winner = recovery.get(Job, receipt.job_id)
+                                if (winner is None or winner.workspace_id != context.workspace_id
+                                    or winner.actor_id != context.actor_id or winner.resource_type != "video"
+                                    or winner.operation != operation):
+                                    raise RuntimeError("Recovered AI summary receipt has inconsistent ownership.")
+                                winner_reservation = winner.request_payload.get("_quota_reservation", {})
+                                if reservation is not None and winner_reservation.get("id") == reservation.id:
+                                    releasable_reservation = None
+                                try:
+                                    recovered = self._find_ai_summary_submission(
+                                        recovery, context, scope_id, request_id, fingerprint, video_id)
+                                except AiSummaryRequestConflictError as error:
+                                    recovery_conflict = error
+                except Exception:
+                    raise submission_error
+            self._release_reservation(releasable_reservation, "AI summary submission transaction failed")
+            if recovery_conflict is not None:
+                raise recovery_conflict from submission_error
+            if recovered is not None:
+                return recovered
+            raise
+
+    @staticmethod
+    def _require_ai_summary_video(session, context, series_id, video_id, *, lock=False):
+        if lock:
+            series = session.scalar(select(Series).where(Series.id == series_id,
+                Series.workspace_id == context.workspace_id, Series.deleted_at.is_(None)).with_for_update())
+            if series is None:
+                raise LookupError("video not found in workspace")
+            query = select(Video).where(Video.id == video_id, Video.series_id == series_id,
+                Video.deleted_at.is_(None)).with_for_update()
+        else:
+            query = select(Video).join(Series, Series.id == Video.series_id).join(Workspace, Workspace.id == Series.workspace_id).where(
+                Video.id == video_id, Video.series_id == series_id, Video.deleted_at.is_(None),
+                Series.workspace_id == context.workspace_id, Series.deleted_at.is_(None), Workspace.deleted_at.is_(None),
+            )
+        if session.scalar(query) is None:
+            raise LookupError("video not found in workspace")
+
+    @staticmethod
+    def _find_ai_summary_submission(session, context, scope_id, request_id, fingerprint, video_id, *, lock=False):
+        if request_id is None:
+            return None
+        query = select(IdempotencyKey).where(IdempotencyKey.scope_id == scope_id, IdempotencyKey.key == str(request_id))
+        record = session.scalar(query.with_for_update() if lock else query)
+        if record is None:
+            return None
+        if record.request_hash != fingerprint:
+            raise AiSummaryRequestConflictError("此请求标识已用于不同的生成参数，请显式创建新请求。")
+        job = session.get(Job, record.job_id)
+        if (job is None or job.workspace_id != context.workspace_id or job.actor_id != context.actor_id
+                or job.resource_type != "video" or job.resource_id != video_id or job.operation != "generate_video_ai_summary"):
+            raise RuntimeError("AI summary submission receipt is inconsistent with its owned job.")
+        return SubmittedJob(id=job.id, created=False, status=job.status)
 
     def request_index_refresh(self, workspace_id: str, *, action: str = "refresh_all",
         series_id: str | None = None, video_id: str | None = None) -> None:
@@ -294,6 +475,14 @@ class SqlJobRepository:
                 Job.workspace_id == workspace_id).order_by(Job.created_at, Job.id)).all()
             return [_snapshot(job) for job in jobs]
 
+    def series_batch_dispatch_complete(self, job_id: str, *, workspace_id: str) -> bool:
+        with self._session_factory() as session:
+            dispatched = select(JobEvent.id).join(Job, Job.id == JobEvent.job_id).where(
+                Job.id == job_id, Job.workspace_id == workspace_id,
+                Job.operation == "generate_series_batch", JobEvent.stage == "waiting_children",
+            ).exists()
+            return bool(session.scalar(select(dispatched)))
+
     def claim(
         self,
         *,
@@ -325,12 +514,18 @@ class SqlJobRepository:
                 return None
             token = secrets.token_urlsafe(32)
             lease_expires_at = now + timedelta(seconds=lease_seconds)
+            retrying_previous_attempt = job.status == "retrying"
             job.status = "running"
             job.attempt_count += 1
             job.claimed_by = worker_id
             job.lease_token = token
             job.lease_expires_at = lease_expires_at
             job.started_at = job.started_at or now
+            if retrying_previous_attempt:
+                # Job-level fields describe the current attempt. Historical
+                # provider failures remain available on JobAttempt.
+                job.failure_code = None
+                job.failure_detail = None
             session.add(
                 JobAttempt(
                     id=new_ulid(),
@@ -354,7 +549,64 @@ class SqlJobRepository:
                 worker_id=worker_id,
                 lease_token=token,
                 lease_expires_at=lease_expires_at,
+                actor_id=job.actor_id,
             )
+
+    def checkpoint_job_id_for(self, claim: ClaimedJob) -> str:
+        """Choose the job whose successful generation steps may be resumed.
+
+        Checkpoints remain directory-isolated by job. A fresh generation may
+        continue the latest terminal, unpublished job for the same video and
+        actor. That selected parent is pinned on the current job so every
+        automatic attempt reads and writes the same checkpoint directory.
+        Without pinning, attempt one can resume an older job while attempt two
+        switches to the current job and repeats every completed model step.
+        """
+        if (
+            claim.resource_type != "video"
+            or claim.operation
+            not in {
+                "generate_summary",
+                "generate_transcript",
+                "generate_video_ai_summary",
+            }
+        ):
+            return claim.id
+        with self._session_factory.begin() as session:
+            current = session.scalar(
+                select(Job)
+                .where(
+                    Job.id == claim.id,
+                    Job.workspace_id == claim.workspace_id,
+                    Job.actor_id == claim.actor_id,
+                )
+                .with_for_update()
+            )
+            if current is None:
+                raise JobLeaseLostError("Job is missing while resolving checkpoints.")
+            payload = dict(current.request_payload or {})
+            pinned = payload.get("_checkpoint_job_id")
+            if isinstance(pinned, str) and pinned:
+                return pinned
+            previous_id = session.scalar(
+                select(Job.id)
+                .where(
+                    Job.workspace_id == claim.workspace_id,
+                    Job.resource_type == "video",
+                    Job.resource_id == claim.resource_id,
+                    Job.operation == claim.operation,
+                    Job.id != claim.id,
+                    Job.actor_id == claim.actor_id,
+                    Job.status.in_(("failed", "cancelled")),
+                    Job.result_content_version.is_(None),
+                )
+                .order_by(Job.created_at.desc(), Job.id.desc())
+                .limit(1)
+            )
+            checkpoint_job_id = previous_id or claim.id
+            payload["_checkpoint_job_id"] = checkpoint_job_id
+            current.request_payload = payload
+            return checkpoint_job_id
 
     def renew_lease(self, claim: ClaimedJob, *, lease_seconds: int) -> datetime:
         with self._session_factory.begin() as session:
@@ -397,22 +649,28 @@ class SqlJobRepository:
                 raise JobLeaseLostError("Job lease was replaced.")
             return job.cancel_requested_at is not None or job.status in {"cancelling", "cancelled"}
 
-    def request_cancel(self, job_id: str, *, workspace_id: str | None = None) -> JobSnapshot | None:
+    def request_cancel(self, job_id: str, *, workspace_id: str | None = None,
+        actor_id: str | None = None) -> JobSnapshot | None:
         with self._session_factory.begin() as session:
             now = _database_now(session)
-            statement = select(Job).where(Job.id == job_id)
-            if workspace_id is not None:
-                statement = statement.where(Job.workspace_id == workspace_id)
+            statement = _visible_job_query(select(Job).where(Job.id == job_id),
+                workspace_id=workspace_id, actor_id=actor_id)
             job = session.scalar(statement.with_for_update())
             if job is None:
                 return None
-            if job.operation == "generate_series_batch":
-                children = session.scalars(select(Job).where(Job.parent_job_id == job.id,
-                    Job.workspace_id == job.workspace_id).with_for_update()).all()
-                for child in children:
-                    self._request_cancel_locked(session, child, now)
+            # Cancel-request and child submission lock the same parent row. A
+            # child submitted before this transaction is included here; a later
+            # submission observes parent.cancel_requested_at and is refused.
+            children = session.scalars(select(Job).where(Job.parent_job_id == job.id,
+                Job.workspace_id == job.workspace_id).with_for_update()).all()
+            for child in children:
+                self._request_cancel_locked(session, child, now)
             snapshot = self._request_cancel_locked(session, job, now)
-        self.finalize_accounting(job_id, workspace_id=workspace_id)
+        try:
+            self.finalize_accounting(job_id, workspace_id=snapshot.workspace_id)
+        except Exception as error:
+            logging.getLogger(__name__).warning("Job cancellation committed; accounting will retry",
+                extra={"job_id": job_id, "workspace_id": snapshot.workspace_id, "error_type": type(error).__name__})
         return snapshot
 
     def estimate_usage(self, context, resource_type, resource_id, operation_id, *, processing_mode=None, video_ids=None, operation=None):
@@ -454,7 +712,6 @@ class SqlJobRepository:
             return self._usage_estimator(context,resource_type,resource_id,operation,estimate) if self._usage_estimator is not None else estimate
         child_operation = operation if operation not in {None, "generate_series_batch", "process_agent_video"} else (
             "generate_transcript" if processing_mode == "transcript" else "generate_summary")
-        include_artifacts = child_operation == "generate_summary" and processing_mode != "transcript"
         estimates = tuple(
             UsageEstimate(
                 units=1,
@@ -466,8 +723,6 @@ class SqlJobRepository:
                 input_tokens=incoming,
                 output_tokens=outgoing,
                 transcript_available=row.transcript_version is not None and row.transcript_version > 0,
-                artifacts=self.estimate_auto_artifacts(f"{operation_id}:{row.id}", profile,
-                    row.duration_ms / 1000 if row.duration_ms is not None else None) if include_artifacts else (),
             )
             for row in rows
         )
@@ -523,24 +778,12 @@ class SqlJobRepository:
         durations = session.scalars(select(Video.duration_ms).where(Video.id.in_(video_ids))).all() if video_ids else []
         seconds = sum(durations) / 1000 if durations and all(value is not None for value in durations) else None
         preferences = job.request_payload.get("_user_preferences", {})
-        artifacts = []
-        if job.operation in {"generate_summary", "process_agent_video"} and job.request_payload.get("processing_mode", "summary") != "transcript":
-            from backend.core.preferences import AUTO_ARTIFACT_OPERATIONS
-            for artifact in preferences.get("auto_generate_artifacts", []):
-                artifact_id = f"{job.id}:{artifact}"
-                artifact_totals = MySqlLlmUsageStore(self._session_factory).summarize(range_key="all",
-                    workspace_id=job.workspace_id, actor_id=job.actor_id, operation_ids=[artifact_id]).total
-                artifacts.append(UsageRecord(units=1 if artifact_totals.total_tokens else 0,
-                    operation_id=artifact_id, operation=AUTO_ARTIFACT_OPERATIONS[artifact],
-                    model_profile=preferences.get("model_profile"), input_tokens=artifact_totals.prompt_tokens,
-                    output_tokens=artifact_totals.completion_tokens, transcript_available=True))
         return UsageRecord(units=len(completed), operation_id=job.id, operation=job.operation,
                            model_profile=preferences.get("model_profile"), duration_seconds=seconds,
                            input_tokens=totals.prompt_tokens, output_tokens=totals.completion_tokens,
                            transcript_available=job.request_payload.get("_usage_estimate", {}).get("transcript_available"),
                            multimodal_enabled=job.request_payload.get("_usage_estimate", {}).get("multimodal_enabled", False),
-                           children=tuple(self.measured_usage(session, child) for child in completed) if children else (),
-                           artifacts=tuple(artifacts))
+                           children=tuple(self.measured_usage(session, child) for child in completed) if children else ())
 
     def mark_series_batch_waiting(self, claim, *, child_count: int) -> None:
         if child_count < 1:
@@ -640,10 +883,10 @@ class SqlJobRepository:
             except Exception:
                 logging.getLogger(__name__).exception("Job accounting remains pending", extra={"job_id": job_id})
 
-    def list_jobs(self, *, workspace_id=None, actor_id=None, status=None, operation=None, offset=0, limit=50, user_tasks=True):
+    def list_jobs(self, *, workspace_id=None, actor_id=None, status=None, operation=None, offset=0, limit=50, user_tasks=True, view=None):
         if offset < 0 or not 1 <= limit <= 100:
             raise ValueError("Invalid task pagination.")
-        query = self._jobs_query(workspace_id, actor_id, status, operation, user_tasks)
+        query = self._jobs_query(workspace_id, actor_id, status, operation, user_tasks, view)
         with self._session_factory() as session:
             total = session.scalar(select(func.count()).select_from(query.subquery()))
             rows = session.scalars(query.order_by(Job.created_at.desc(), Job.id.desc()).offset(offset).limit(limit)).all()
@@ -655,21 +898,40 @@ class SqlJobRepository:
             return dict(session.execute(select(query.c.status, func.count()).group_by(query.c.status)).all())
 
     @staticmethod
-    def _jobs_query(workspace_id, actor_id, status, operation, user_tasks):
+    def _jobs_query(workspace_id, actor_id, status, operation, user_tasks, view=None):
         query = select(Job)
         if workspace_id is not None:
             query = query.where(Job.workspace_id == workspace_id)
         if actor_id is not None:
-            query = query.where(Job.actor_id == actor_id)
+            query = query.where(Job.actor_id == actor_id) if user_tasks else _visible_job_query(query, actor_id=actor_id)
         if status is not None:
-            if status not in {"queued", "running", "retrying", "cancelling", "succeeded", "failed", "cancelled"}:
+            if status not in {"queued", "running", "retrying", "cancelling", "waiting_children", "succeeded", "failed", "cancelled"}:
                 raise ValueError("Unsupported task status.")
             query = query.where(Job.status == status)
         if operation is not None:
             query = query.where(Job.operation == operation)
+        if view is not None:
+            views = {"active": ("queued", "running", "retrying", "cancelling", "waiting_children"),
+                "attention": ("failed", "cancelled"), "completed": ("succeeded",), "all": ()}
+            if view not in views:
+                raise ValueError("Unsupported task view.")
+            if views[view]:
+                query = query.where(Job.status.in_(views[view]))
         if user_tasks:
             query = query.where(Job.actor_id.is_not(None), Job.resource_type.in_(("video", "series")), Job.operation != "generate_series_batch")
         return query
+
+    def latest_events(self, job_ids, *, workspace_id, actor_id):
+        if not job_ids:
+            return {}
+        visible_jobs = _visible_job_query(select(Job.id), workspace_id=workspace_id, actor_id=actor_id).where(Job.id.in_(job_ids))
+        latest = select(JobEvent.job_id, func.max(JobEvent.sequence).label("sequence")).where(
+            JobEvent.job_id.in_(visible_jobs)).group_by(JobEvent.job_id).subquery()
+        with self._session_factory() as session:
+            events = session.scalars(select(JobEvent).join(latest,
+                (JobEvent.job_id == latest.c.job_id) & (JobEvent.sequence == latest.c.sequence))).all()
+            return {event.job_id: {"sequence": event.sequence, "stage": event.stage,
+                "stage_progress": event.progress, "detail": event.detail} for event in events}
 
     def request_cancel_for_resource(self, *, workspace_id: str, resource_id: str, operation: str) -> JobSnapshot | None:
         with self._session_factory() as session:
@@ -742,8 +1004,12 @@ class SqlJobRepository:
             job = self._owned_job(session, claim, now, allow_cancelling=True)
             job.status = "cancelled"
             job.active_key = None
+            job.claimed_by = None
+            job.lease_token = None
             job.finished_at = now
             job.lease_expires_at = None
+            job.failure_code = None
+            job.failure_detail = None
             self._finish_attempt(session, claim, now, outcome="cancelled")
             self._append_event(session, job.id, "cancelled", "cancelled", None, detail)
 
@@ -765,6 +1031,8 @@ class SqlJobRepository:
                 job.lease_token = None
                 job.lease_expires_at = None
                 job.finished_at = now
+                job.failure_code = None
+                job.failure_detail = None
                 self._finish_attempt(session, claim, now, outcome="cancelled")
                 self._append_event(session, job.id, "cancelled", "cancelled", None, "任务已取消")
                 return True
@@ -790,7 +1058,11 @@ class SqlJobRepository:
             if job.cancel_requested_at is not None:
                 job.status = "cancelled"
                 job.active_key = None
+                job.claimed_by = None
+                job.lease_token = None
                 job.finished_at = now
+                job.failure_code = None
+                job.failure_detail = None
                 self._finish_attempt(session, claim, now, outcome="cancelled")
                 self._append_event(session, job.id, "cancelled", "cancelled", None, "任务已取消")
                 return
@@ -810,11 +1082,11 @@ class SqlJobRepository:
                 job.finished_at = now
                 self._append_event(session, job.id, "failed", "failed", None, failure_detail)
 
-    def get(self, job_id: str, *, workspace_id: str | None = None) -> JobSnapshot | None:
+    def get(self, job_id: str, *, workspace_id: str | None = None,
+        actor_id: str | None = None) -> JobSnapshot | None:
         with self._session_factory() as session:
-            statement = select(Job).where(Job.id == job_id)
-            if workspace_id is not None:
-                statement = statement.where(Job.workspace_id == workspace_id)
+            statement = _visible_job_query(select(Job).where(Job.id == job_id),
+                workspace_id=workspace_id, actor_id=actor_id)
             job = session.scalar(statement)
             return _snapshot(job) if job is not None else None
 
@@ -849,6 +1121,8 @@ class SqlJobRepository:
         if job.status in {"succeeded", "failed", "cancelled"}:
             return _snapshot(job)
         job.cancel_requested_at = now
+        job.failure_code = None
+        job.failure_detail = None
         if job.status in {"queued", "retrying"}:
             job.status = "cancelled"
             job.active_key = None
@@ -884,11 +1158,11 @@ class SqlJobRepository:
             started_at=job.started_at,
         )
 
-    def events(self, job_id: str, *, after_sequence: int, workspace_id: str | None = None) -> list[JobEventSnapshot]:
+    def events(self, job_id: str, *, after_sequence: int, workspace_id: str | None = None,
+        actor_id: str | None = None) -> list[JobEventSnapshot]:
         with self._session_factory() as session:
-            job_statement = select(Job).where(Job.id == job_id)
-            if workspace_id is not None:
-                job_statement = job_statement.where(Job.workspace_id == workspace_id)
+            job_statement = _visible_job_query(select(Job).where(Job.id == job_id),
+                workspace_id=workspace_id, actor_id=actor_id)
             status = session.scalar(job_statement)
             if status is None:
                 return []
@@ -995,6 +1269,8 @@ class SqlJobRepository:
                 job.status = "cancelled"
                 job.active_key = None
                 job.finished_at = now
+                job.failure_code = None
+                job.failure_detail = None
                 self._append_event(session, job.id, "cancelled", "cancelled", None, "Worker lease 过期后确认取消")
             elif job.attempt_count < job.max_attempts:
                 job.status = "retrying"
@@ -1066,6 +1342,12 @@ class SqlJobRepository:
 
 
 def _snapshot(job: Job) -> JobSnapshot:
+    result_reference = None
+    if job.operation in {"generate_video_practice", "grade_video_practice"}:
+        payload = job.request_payload or {}
+        if payload.get("video_id") == job.resource_id and isinstance(payload.get("set_id"), str):
+            result_reference = {key: payload[key] for key in ("series_id", "video_id", "set_id", "attempt_id")
+                if isinstance(payload.get(key), str) and payload[key]}
     return JobSnapshot(
         id=job.id,
         workspace_id=job.workspace_id,
@@ -1083,6 +1365,7 @@ def _snapshot(job: Job) -> JobSnapshot:
         started_at=job.started_at,
         finished_at=job.finished_at,
         actor_id=job.actor_id, created_at=job.created_at, accounting_status=job.accounting_status,
+        result_reference=result_reference,
     )
 
 

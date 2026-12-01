@@ -24,26 +24,26 @@ export function WorkspaceStateBlock({
 
   return (
     <div
-      className={twMerge(`${toneClassName} flex min-h-[320px] rounded-3xl border mt-10 p-6 ${
+      className={twMerge(`${toneClassName} flex min-h-40 rounded-lg border px-5 py-7 ${
         centered ? "items-center justify-center text-center" : ""
       } ${dashed ? "border-dashed" : ""}`,className)}
     >
       <div className={`${centered ? "max-w-md" : "w-full"}`}>
         {loading ? (
-          <div className="mx-auto mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-surface/90 text-accent shadow-sm">
+          <div className="mx-auto mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-surface text-accent">
             <LoaderCircle size={20} strokeWidth={2.2} className="animate-spin" />
           </div>
         ) : null}
-        <h3 className="mt-3 text-2xl font-bold text-strong">{title}</h3>
+        <h3 className="text-lg font-semibold tracking-tight text-strong">{title}</h3>
         {description ? (
-          <p className="mt-3 text-sm leading-relaxed text-subtle">{description}</p>
+          <p className="mt-2 text-sm leading-relaxed text-subtle">{description}</p>
         ) : null}
         {actionLabel && typeof onAction === "function" ? (
           <button
             type="button"
             onClick={onAction}
             disabled={actionDisabled}
-            className="mt-5 inline-flex items-center justify-center gap-2 rounded-xl border border-accent/40 bg-accent/10 px-4 py-2.5 text-sm font-semibold text-accent transition-colors hover:bg-accent/15 disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-4 inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {actionIcon}
             {actionLabel}

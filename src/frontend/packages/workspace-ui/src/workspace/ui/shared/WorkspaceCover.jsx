@@ -27,18 +27,27 @@ export function WorkspaceCoverPlaceholder({ seed, iconSize = 28, className = "" 
 }
 
 /** A video cover that falls back to a tinted placeholder when there is no image or it fails to load. */
-export function WorkspaceCover({ url, seed, alt = "", iconSize, className = "", imageClassName = "" }) {
+export function WorkspaceCover({ url, seed, alt = "", iconSize, className = "", imageClassName = "", fallback = null, loading = "lazy" }) {
   const { api } = useWorkspaceRuntime();
   const [failedUrl, setFailedUrl] = useState(null);
+  const [loadedUrl, setLoadedUrl] = useState(null);
   if (!url || failedUrl === url) {
-    return <WorkspaceCoverPlaceholder seed={seed} iconSize={iconSize} className={className} />;
+    return fallback ?? <WorkspaceCoverPlaceholder seed={seed} iconSize={iconSize} className={className} />;
   }
   const src = url.startsWith("/api/") && api?.resourceUrl ? api.resourceUrl(url) : url;
+  if (fallback !== null) {
+    return <div className={`relative h-full w-full ${className}`}>
+      {loadedUrl !== url ? fallback : null}
+      <img src={src} alt={alt} loading={loading} draggable={false}
+        onLoad={() => setLoadedUrl(url)} onError={() => setFailedUrl(url)}
+        className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${loadedUrl === url ? "opacity-100" : "opacity-0"} ${imageClassName}`} />
+    </div>;
+  }
   return (
     <img
       src={src}
       alt={alt}
-      loading="lazy"
+      loading={loading}
       draggable={false}
       onError={() => setFailedUrl(url)}
       className={`h-full w-full object-cover ${className} ${imageClassName}`}

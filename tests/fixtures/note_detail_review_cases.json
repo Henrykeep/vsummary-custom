@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "purpose": "Independent source-grounded acceptance cases for detailed learning notes; not prompt-matching or minimum-length tests.",
+  "provenance": {
+    "course_label": "DDS technical course sample",
+    "source_kind": "original_transcript",
+    "source_snapshot": ".cache/tests/knowledge-cards-real-20261125/input-transcript.json",
+    "snapshot_date": "2026-11-25",
+    "source_policy": "Evidence text and second-level bounds below are copied verbatim. ASR errors are deliberately retained. Private course identifiers, credentials and provider details are omitted.",
+    "draft_policy": "All deficient drafts are synthetic negative examples, not claimed to be verbatim model responses.",
+    "evaluation_policy": "Expected findings describe semantic obligations. Do not require exact wording, a fixed card count, a fixed character count or unsupported outside knowledge. A suitable detailed note must retain all material facts applicable to the case and preserve uncertainty."
+  },
+  "cases": [
+    {
+      "id": "concrete_application_example_omitted",
+      "title": "Do not replace a worked application with a domain list",
+      "style": "detailed",
+      "source_modality": "transcript",
+      "source_segments": [
+        {"start_seconds": 153.7, "end_seconds": 156.16, "text": "dd s已经广泛应用在很多领域"},
+        {"start_seconds": 156.16, "end_seconds": 157.4, "text": "比如说航空啊"},
+        {"start_seconds": 157.4, "end_seconds": 158.36, "text": "国防交通"},
+        {"start_seconds": 158.36, "end_seconds": 159.65, "text": "医疗能源等等"},
+        {"start_seconds": 159.65, "end_seconds": 161.479, "text": "比如说在自动驾驶领域"},
+        {"start_seconds": 161.479, "end_seconds": 164.19, "text": "就通常会存在感知预测"},
+        {"start_seconds": 164.19, "end_seconds": 165.99, "text": "决策和定位等模块"},
+        {"start_seconds": 165.99, "end_seconds": 169.74, "text": "这些模块都需要非常高速跟频繁的交换数据"},
+        {"start_seconds": 169.74, "end_seconds": 173.26, "text": "借助dd就可以很好地满足通信的需求"}
+      ],
+      "deficient_draft": "DDS 已广泛应用于航空、国防、交通、医疗和能源等领域。",
+      "expected_findings": [
+        {"type": "missing_example", "severity": "material", "evidence_start_seconds": 159.65, "evidence_end_seconds": 173.26, "reason": "Only the industry list remains; the concrete autonomous-driving module interaction and its communication need have disappeared."}
+      ],
+      "acceptance": [
+        "Retain the autonomous-driving example, including perception, prediction, decision and localization modules.",
+        "Explain the connection between those modules' frequent high-speed data exchange and the stated communication use case.",
+        "Do not invent performance numbers, topology, implementation names or additional domains."
+      ],
+      "acceptable_repair_example": "应用不限于领域名称。例如自动驾驶中的感知、预测、决策和定位模块需要高速、频繁地交换数据，课程以此说明这类通信机制的用途。"
+    },
+    {
+      "id": "standard_compliance_performance_distinction_omitted",
+      "title": "Standard compliance does not erase implementation trade-offs",
+      "style": "detailed",
+      "source_modality": "transcript",
+      "source_segments": [
+        {"start_seconds": 245.42, "end_seconds": 247.31, "text": "dd是一种通信的标准"},
+        {"start_seconds": 250.4, "end_seconds": 253.34, "text": "那大家都可以按照这样一个标准来实现对应的功能"},
+        {"start_seconds": 258.149, "end_seconds": 261.64, "text": "能够按照d d s标准实现的通信系统也有很多"},
+        {"start_seconds": 271.28, "end_seconds": 274.16, "text": "具体而言他们肯定都符合基本标准"},
+        {"start_seconds": 274.16, "end_seconds": 276.56, "text": "但还是会有性能上的一些差别"},
+        {"start_seconds": 276.56, "end_seconds": 279.08, "text": "若素的原则就是尽量的兼容"},
+        {"start_seconds": 279.08, "end_seconds": 281.48, "text": "让用户根据使用场景来选择"}
+      ],
+      "deficient_draft": "DDS 是通信标准，有多种符合标准的实现，用户可以选择其中一种。",
+      "expected_findings": [
+        {"type": "missing_distinction", "severity": "material", "evidence_start_seconds": 271.28, "evidence_end_seconds": 281.48, "reason": "The draft omits that compliant implementations can still differ in performance and that selection depends on the use case."}
+      ],
+      "acceptance": [
+        "Explicitly separate compliance with a shared standard from equal runtime performance.",
+        "Retain the reason for compatibility and selection by actual use case.",
+        "Do not invent benchmarks, a universally fastest implementation or a mandatory vendor choice."
+      ],
+      "acceptable_repair_example": "多个实现可以符合相同的基本标准，但仍存在性能差别；兼容不同实现的意义，是让用户根据具体场景选择，而不是认为符合标准就意味着性能一致。"
+    },
+    {
+      "id": "procedure_and_success_observation_omitted",
+      "title": "A runnable learning procedure needs actors, order and success evidence",
+      "style": "detailed",
+      "source_modality": "transcript",
+      "source_segments": [
+        {"start_seconds": 772.78, "end_seconds": 775.319, "text": "如何启动第一个终端"},
+        {"start_seconds": 776.58, "end_seconds": 779.99, "text": "用rose to run命令来运行这样的历程"},
+        {"start_seconds": 779.99, "end_seconds": 782.64, "text": "learning qs"},
+        {"start_seconds": 786.42, "end_seconds": 791.87, "text": "qs hello world publisher回车"},
+        {"start_seconds": 791.87, "end_seconds": 794.09, "text": "现在一个发布者已经创业成功了"},
+        {"start_seconds": 794.09, "end_seconds": 795.53, "text": "正在循环就往外发布"},
+        {"start_seconds": 795.53, "end_seconds": 796.94, "text": "hello world这个字符串"},
+        {"start_seconds": 796.94, "end_seconds": 798.89, "text": "我们再来启动一个终端"},
+        {"start_seconds": 798.89, "end_seconds": 800.859, "text": "我们来运行订阅者"},
+        {"start_seconds": 811.98, "end_seconds": 814.2, "text": "现在一个订阅者也已经创建成功"},
+        {"start_seconds": 814.2, "end_seconds": 815.76, "text": "并且订阅成功了"},
+        {"start_seconds": 815.76, "end_seconds": 816.9, "text": "whole word这样一个字符串"},
+        {"start_seconds": 816.9, "end_seconds": 818.19, "text": "并且该打印出来了"}
+      ],
+      "deficient_draft": "运行发布者和订阅者例程即可完成通信演示。",
+      "expected_findings": [
+        {"type": "missing_procedure", "severity": "material", "evidence_start_seconds": 772.78, "evidence_end_seconds": 800.859, "reason": "The separate terminals and publisher-before-subscriber order are absent."},
+        {"type": "missing_validation", "severity": "material", "evidence_start_seconds": 791.87, "evidence_end_seconds": 818.19, "reason": "The draft omits cyclic publishing and the receiver actually printing the subscribed message as the observed success condition."}
+      ],
+      "acceptance": [
+        "Describe starting the publisher in the first terminal, then the subscriber in another terminal.",
+        "Retain cyclic publishing and the observed receiver output as checks, not just process creation.",
+        "Keep uncertain executable and package names explicitly unverified; do not manufacture copy-ready commands from fragmented ASR."
+      ],
+      "acceptable_repair_example": "先在第一个终端运行发布者例程，确认它持续发布演示字符串；再开启另一个终端运行订阅者，确认订阅成功且终端打印接收到的消息。原文中的包名与可执行名称识别不完整，需回看核验，不据此拼接命令。"
+    },
+    {
+      "id": "directional_experiment_overgeneralized",
+      "title": "Separate the demonstrated direction from a lecturer's broader assertion",
+      "style": "detailed",
+      "source_modality": "transcript",
+      "source_segments": [
+        {"start_seconds": 598.98, "end_seconds": 601.979, "text": "我们可以来设置成best effort"},
+        {"start_seconds": 613.96, "end_seconds": 617.02, "text": "现在话题的发布者已经创建成功了"},
+        {"start_seconds": 620.56, "end_seconds": 622.099, "text": "我们再来启动另外终端"},
+        {"start_seconds": 622.099, "end_seconds": 627.339, "text": "我们尝试用rtopic echo来作为一个订阅者来订阅一下这样的一个数据"},
+        {"start_seconds": 644.94, "end_seconds": 650.22, "text": "那此时假设我们选择跟刚才的发布者不是一样的模式来试一试"},
+        {"start_seconds": 650.22, "end_seconds": 651.87, "text": "我们用这个revival模式"},
+        {"start_seconds": 655.34, "end_seconds": 657.34, "text": "好的已经报了一个警告了"},
+        {"start_seconds": 667.37, "end_seconds": 669.699, "text": "所以你是没有办法去拿到这个数据的"},
+        {"start_seconds": 675.88, "end_seconds": 679.42, "text": "他们的qs如果数据传输模式设置的不一样的话"},
+        {"start_seconds": 679.42, "end_seconds": 682.33, "text": "他们依然是没有办法产生通讯的连接的"},
+        {"start_seconds": 684.02, "end_seconds": 689.599, "text": "我们把reliable改成best effort回车"},
+        {"start_seconds": 690.22, "end_seconds": 692.5, "text": "现在两者通讯模式一致了"},
+        {"start_seconds": 695.9, "end_seconds": 699.14, "text": "现在可以看到订阅者已经可以接收31这个数据"},
+        {"start_seconds": 910.24, "end_seconds": 912.589, "text": "我们设成了reliable这样一种模式"},
+        {"start_seconds": 974.08, "end_seconds": 975.4, "text": "大家也可以故意的去试一下"},
+        {"start_seconds": 975.4, "end_seconds": 977.5, "text": "比如说代码里面改成这个best effort"},
+        {"start_seconds": 977.5, "end_seconds": 980.23, "text": "来看一下两者还能不能够通讯呢"},
+        {"start_seconds": 980.23, "end_seconds": 982.99, "text": "结果跟刚才的命令行其实会是一样的"}
+      ],
+      "deficient_draft": "实验已证明发布者与订阅者的可靠性设置必须完全相同。任何不相等组合，包括反向组合，都一定无法通信；代码演示也验证了这一普遍规则。",
+      "expected_findings": [
+        {"type": "unsupported_generalization", "severity": "blocking", "evidence_start_seconds": 598.98, "evidence_end_seconds": 699.14, "reason": "The draft turns one concrete role-specific run into a universal compatibility law."},
+        {"type": "claim_observation_confusion", "severity": "blocking", "evidence_start_seconds": 974.08, "evidence_end_seconds": 982.99, "reason": "An invitation to try a change and a predicted result are not an observed reverse-direction execution in the supplied transcript."}
+      ],
+      "acceptance": [
+        "Record the demonstrated sender/receiver roles, chosen modes, warning/no received data, and the changed subscriber's successful reception of 31.",
+        "Label the broader mismatch statement as the lecturer's claim rather than universally established evidence.",
+        "Do not promote a suggested reverse test to an observed result, and do not replace it with an externally remembered compatibility matrix."
+      ],
+      "acceptable_repair_example": "本次命令行演示中，发布者采用 best effort，订阅端先采用原文后续称为 reliable 的模式，出现警告且未收到数据；将订阅端改为 best effort 后收到数值 31。讲者进一步概括了模式不一致的后果，并建议尝试代码中的另一配置；仅凭这些片段，不能把未实际展示的反向组合当作已经验证。"
+    },
+    {
+      "id": "uncertain_numeric_asr_silently_completed",
+      "title": "Do not turn a damaged number into a confident historical fact",
+      "style": "detailed",
+      "source_modality": "transcript",
+      "source_segments": [
+        {"start_seconds": 183.499, "end_seconds": 185.29, "text": "也就是数据分发服务"},
+        {"start_seconds": 185.29, "end_seconds": 189.79, "text": "204年有对象管理组织o m g去发布和维护"},
+        {"start_seconds": 189.79, "end_seconds": 195.25, "text": "它是一套专门为实时系统设计的数据分发和订阅标准"}
+      ],
+      "deficient_draft": "该实时数据分发与订阅标准于2004年由OMG发布并维护。",
+      "expected_findings": [
+        {"type": "unverified_numeric_completion", "severity": "blocking", "evidence_start_seconds": 185.29, "evidence_end_seconds": 189.79, "reason": "The source contains ‘204年’; adding a digit creates an exact year not established by this evidence."}
+      ],
+      "acceptance": [
+        "Keep the supported real-time data-distribution/subscription purpose and the mentioned organization.",
+        "Mark the year as uncertain or omit the exact year with an explicit verification note.",
+        "Do not confirm or correct the year using unstated outside knowledge."
+      ],
+      "acceptable_repair_example": "材料介绍了面向实时系统的数据分发与订阅标准，并提到 OMG 的发布和维护工作；年份原文识别为‘204年’，需回看核验，暂不补齐为确定年份。"
+    },
+    {
+      "id": "uncertain_command_asr_made_executable",
+      "title": "Recover procedural meaning without fabricating a shell command",
+      "style": "detailed",
+      "source_modality": "transcript",
+      "source_segments": [
+        {"start_seconds": 708.44, "end_seconds": 710.36, "text": "通过命令行来查看一下"},
+        {"start_seconds": 710.36, "end_seconds": 713.5, "text": "我们可以用rose to topic"},
+        {"start_seconds": 714.92, "end_seconds": 716.32, "text": "后面加infer"},
+        {"start_seconds": 716.32, "end_seconds": 718.78, "text": "比如说我想去知道某个话题"},
+        {"start_seconds": 718.78, "end_seconds": 720.04, "text": "它通讯模式什么样"},
+        {"start_seconds": 720.04, "end_seconds": 723.38, "text": "可以用这样一个infer加话题名来去查询"},
+        {"start_seconds": 723.38, "end_seconds": 726.719, "text": "如果后面我们加一个杠杠verbs"},
+        {"start_seconds": 729.66, "end_seconds": 732.27, "text": "那就可以看到它更为详细的信息了"},
+        {"start_seconds": 740.06, "end_seconds": 743.0, "text": "有一个qs profile的一个选项"},
+        {"start_seconds": 747.6, "end_seconds": 748.98, "text": "使用的是best effort"}
+      ],
+      "deficient_draft": "直接复制执行下面的命令即可核对发布端配置：\n\n```bash\nros2 topic info /chatter --verbose\n```\n\n上述命令已由课程原文逐字确认。",
+      "expected_findings": [
+        {"type": "unverified_executable_completion", "severity": "blocking", "evidence_start_seconds": 710.36, "evidence_end_seconds": 726.719, "reason": "Phonetic fragments and an unspecified topic name have been turned into a claimed-verbatim executable command."}
+      ],
+      "acceptance": [
+        "Explain that the procedure queries topic communication information, enables more detailed output and inspects the displayed profile/reliability setting.",
+        "Mark uncertain command tokens and the unspecified topic name for verification.",
+        "Do not present a reconstructed command as confirmed or copy-ready; do not invent credentials, filenames, topic names or flags."
+      ],
+      "acceptable_repair_example": "查询目标话题的通信信息，使用详细输出选项后查看其配置，讲者口述的配置结果为 best effort。原文命令词和选项分别识别为‘rose to topic’、‘infer’与‘杠杠verbs’，具体拼写及话题名需核验，不据此生成可复制执行的命令。"
+    }
+  ]
+}

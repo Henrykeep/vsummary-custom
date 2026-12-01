@@ -15,6 +15,8 @@ export function findNodeById(root, targetId) {
 }
 
 export function findChapterForNode(chapters, node) {
+  if (!Number.isFinite(node?.start_seconds) || !Number.isFinite(node?.end_seconds)
+    || node.start_seconds < 0 || node.end_seconds <= node.start_seconds) return null;
   return (
     chapters.find(
       (chapter) =>

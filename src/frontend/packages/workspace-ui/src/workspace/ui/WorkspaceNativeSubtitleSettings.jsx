@@ -1,8 +1,12 @@
 import { createPortal } from "react-dom";
-import { useEffect, useRef, useState } from "react";
-import { Palette, RotateCcw, Settings2, Type } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { RotateCcw, Settings2, X } from "lucide-react";
 
 import { WorkspaceToggleSwitch } from "./shared/WorkspaceSettingsControls";
+import { getFloatingPosition } from "../../shared/lib/floatingPosition";
+import { getFocusTrapLayer } from "../../shared/lib/useFocusTrap";
+import { useOutsidePointerUp } from "../../shared/lib/useOutsidePointerUp";
+import "./workspaceSubtitleSettings.css";
 
 export const DEFAULT_SUBTITLE_STYLE = {
   color: "#ffffff",
@@ -18,115 +22,131 @@ export function WorkspaceNativeSubtitleSettings({
   onFollowOverviewPlaybackChange,
   style,
   onStyleChange,
+  open: openProp,
+  onOpenChange,
+  anchorRef = null,
+  hideTrigger = false,
 }) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = openProp === undefined ? internalOpen : openProp;
+  const setOpen = (next) => {
+    if (openProp === undefined) {
+      setInternalOpen(next);
+    }
+    onOpenChange?.(next);
+  };
   const [panelPosition, setPanelPosition] = useState(null);
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
-  const pointerStartedInsideRef = useRef(false);
+  const focusedOnOpenRef = useRef(false);
+  const panelId = useId();
+  const returnFocusRef = anchorRef ?? triggerRef;
   const updateStyle = (next) => onStyleChange({ ...style, ...next });
   const colorControls = [
-    { id: "color", label: "文字颜色", value: style.color, icon: Type },
-    { id: "backgroundColor", label: "背景颜色", value: style.backgroundColor, icon: Palette },
+    { id: "color", label: "文字颜色", value: style.color },
+    { id: "backgroundColor", label: "背景颜色", value: style.backgroundColor },
   ];
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
+      setPanelPosition(null);
       return undefined;
     }
 
     const updatePanelPosition = () => {
-      const bounds = triggerRef.current?.getBoundingClientRect();
-      if (!bounds) {
-        return;
-      }
+      const anchor = returnFocusRef.current;
+      const bounds = anchor?.getBoundingClientRect();
+      const panel = panelRef.current;
+      if (!bounds || !panel) return;
       const panelWidth = Math.min(320, window.innerWidth - 32);
-      const left = Math.min(
-        Math.max(16, bounds.right - panelWidth),
-        window.innerWidth - panelWidth - 16,
-      );
-      setPanelPosition({ left, top: bounds.bottom + 8, width: panelWidth });
+      const body = panel.querySelector(".workspace-subtitle-settings-body");
+      const panelHeight = panel.offsetHeight + Math.max(0, (body?.scrollHeight ?? 0) - (body?.clientHeight ?? 0));
+      const next = { ...getFloatingPosition({ triggerBounds: bounds, menuWidth: panelWidth, menuHeight: panelHeight,
+        viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, align: "end" }),
+        width: panelWidth, zIndex: getFocusTrapLayer(anchor) };
+      setPanelPosition((current) => current && Object.keys(next).every((key) => current[key] === next[key]) ? current : next);
     };
     updatePanelPosition();
     window.addEventListener("resize", updatePanelPosition);
     window.addEventListener("scroll", updatePanelPosition, true);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updatePanelPosition);
+    if (returnFocusRef.current) observer?.observe(returnFocusRef.current);
+    if (panelRef.current) observer?.observe(panelRef.current);
     return () => {
       window.removeEventListener("resize", updatePanelPosition);
       window.removeEventListener("scroll", updatePanelPosition, true);
+      observer?.disconnect();
     };
-  }, [open]);
+  }, [open, returnFocusRef]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
-      return undefined;
+      focusedOnOpenRef.current = false;
+      return;
     }
+    if (!panelPosition || focusedOnOpenRef.current) return;
+    panelRef.current?.focus({ preventScroll: true });
+    focusedOnOpenRef.current = true;
+  }, [open, panelPosition]);
 
-    const isInside = (target) => (
-      triggerRef.current?.contains(target) || panelRef.current?.contains(target)
-    );
-    const recordPointerStart = (event) => {
-      pointerStartedInsideRef.current = Boolean(isInside(event.target));
-    };
-    const dismissAfterOutsideClick = (event) => {
-      const endedInside = Boolean(isInside(event.target));
-      if (!pointerStartedInsideRef.current && !endedInside) {
-        setOpen(false);
-      }
-      pointerStartedInsideRef.current = false;
-    };
-    const dismissOnEscape = (event) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", recordPointerStart);
-    window.addEventListener("pointerup", dismissAfterOutsideClick);
-    window.addEventListener("keydown", dismissOnEscape);
-    return () => {
-      window.removeEventListener("pointerdown", recordPointerStart);
-      window.removeEventListener("pointerup", dismissAfterOutsideClick);
-      window.removeEventListener("keydown", dismissOnEscape);
-    };
-  }, [open]);
+  useOutsidePointerUp(open, [returnFocusRef, panelRef], () => setOpen(false));
+
+  function closeAndRestoreFocus() {
+    setOpen(false);
+    returnFocusRef.current?.focus({ preventScroll: true });
+  }
+
+  function handlePanelKeyDown(event) {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndRestoreFocus();
+    } else if (event.key === "Tab") {
+      const controls = [...panelRef.current.querySelectorAll('button:not([disabled]),input:not([disabled])')];
+      const focused = document.activeElement;
+      // This is a non-modal popover: leaving either end resumes the page's Tab order.
+      if (event.shiftKey && (focused === controls[0] || focused === panelRef.current)
+        || !event.shiftKey && focused === controls.at(-1)) closeAndRestoreFocus();
+    }
+  }
 
   return (
     <div>
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-label="字幕设置"
-        aria-expanded={open}
-        title="字幕设置"
-        onClick={() => setOpen((current) => !current)}
-        className="workspace-mosaic-action"
-      >
-        <Settings2 size={17} aria-hidden="true" />
-      </button>
-      {open && panelPosition ? createPortal(
+      {hideTrigger ? null : (
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-label="字幕设置"
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-controls={open ? panelId : undefined}
+          title="字幕设置"
+          onClick={() => setOpen(!open)}
+          className="workspace-subtitle-settings-trigger"
+        >
+          <Settings2 size={15} aria-hidden="true" /><span>字幕</span>
+        </button>
+      )}
+      {open ? createPortal(
         <div
           ref={panelRef}
-          className="workspace-elevated-panel fixed z-[70] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border p-4 text-strong shadow-2xl motion-fade-scale"
-          style={{ left: panelPosition.left, top: panelPosition.top, width: panelPosition.width }}
+          id={panelId}
+          role="dialog"
+          aria-label="字幕设置"
+          tabIndex={-1}
+          onKeyDown={handlePanelKeyDown}
+          className="workspace-subtitle-settings"
+          style={{ ...panelPosition, visibility: panelPosition ? undefined : "hidden" }}
         >
-          <div className="mb-4 flex items-center justify-between border-b border-line/80 pb-3">
+          <header className="workspace-subtitle-settings-header">
+            <h2>字幕设置</h2>
+            <button type="button" onClick={closeAndRestoreFocus} aria-label="关闭字幕设置"><X size={17} aria-hidden="true" /></button>
+          </header>
+          <div className="workspace-subtitle-settings-body">
+          <div className="workspace-subtitle-settings-row">
             <div>
-              <p className="text-sm font-bold tracking-tight">字幕外观</p>
-              <p className="mt-0.5 text-xs text-faint">调整播放时的字幕显示效果</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onStyleChange(DEFAULT_SUBTITLE_STYLE)}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-accent/10 hover:text-accent dark:hover:bg-accent/15"
-              aria-label="恢复默认字幕样式"
-              title="恢复默认字幕样式"
-            >
-              <RotateCcw size={15} aria-hidden="true" />
-            </button>
-          </div>
-          <div className="workspace-muted-panel mb-2 flex items-center justify-between rounded-2xl border px-4 py-3">
-            <div>
-              <p className="text-sm font-semibold">显示字幕</p>
-              <p className="mt-0.5 text-xs text-faint">在播放器中显示当前字幕</p>
+              <p>显示字幕</p>
+              <p className="workspace-subtitle-settings-description">在播放器中显示当前字幕</p>
             </div>
             <WorkspaceToggleSwitch
               checked={subtitlesEnabled}
@@ -135,49 +155,48 @@ export function WorkspaceNativeSubtitleSettings({
             />
           </div>
           {onFollowOverviewPlaybackChange ? (
-            <div className="workspace-muted-panel mb-4 flex items-center justify-between rounded-2xl border px-4 py-3">
+            <div className="workspace-subtitle-settings-row">
               <div>
-                <p className="text-sm font-semibold">概括跟随播放</p>
-                <p className="mt-0.5 text-xs text-faint">播放时自动定位当前原文</p>
+                <p>原文跟随播放</p>
+                <p className="workspace-subtitle-settings-description">播放时自动定位当前原文</p>
               </div>
               <WorkspaceToggleSwitch
                 checked={followOverviewPlayback}
                 onChange={() => onFollowOverviewPlaybackChange(!followOverviewPlayback)}
-                ariaLabel="AI 概括跟随播放"
+                ariaLabel="原文跟随播放"
               />
             </div>
           ) : null}
-          <section className="mt-4">
-            <p className="mb-2 px-1 text-xs font-bold uppercase tracking-widest text-faint">颜色</p>
-            <div className="grid grid-cols-2 gap-2">
-              {colorControls.map(({ id, label, value, icon: Icon }) => (
-                <label key={id} className="workspace-muted-panel flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 transition-colors hover:border-accent/40">
-                  <Icon size={15} className="shrink-0 text-faint" aria-hidden="true" />
-                  <span className="min-w-0 flex-1 text-xs font-semibold">{label}</span>
-                  <span className="relative h-6 w-6 shrink-0 overflow-hidden rounded-md border border-line-strong shadow-sm" style={{ backgroundColor: value }}>
+          <section className="workspace-subtitle-settings-appearance" aria-label="字幕外观">
+            <h3>字幕外观</h3>
+            <div className="workspace-subtitle-settings-colors">
+              {colorControls.map(({ id, label, value }) => (
+                <label key={id}>
+                  <span>{label}</span>
+                  <span className="workspace-subtitle-settings-color" style={{ backgroundColor: value }}>
                     <input
                       aria-label={`字幕${label}`}
                       type="color"
                       value={value}
                       onChange={(event) => updateStyle({ [id]: event.target.value })}
-                      className="absolute inset-[-0.5rem] h-10 w-10 cursor-pointer opacity-0"
                     />
                   </span>
                 </label>
               ))}
             </div>
-          </section>
-          <section className="mt-4 space-y-3">
-            <p className="px-1 text-xs font-bold uppercase tracking-widest text-faint">排版</p>
-            <label className="workspace-muted-panel block cursor-pointer rounded-2xl border px-4 py-3">
-              <span className="mb-2 flex items-center justify-between text-sm font-semibold"><span>字体大小</span><span className="text-accent">{style.fontScale}%</span></span>
-              <input aria-label="字幕字体大小" type="range" min="1" max="8" step="0.1" value={style.fontScale} onChange={(event) => updateStyle({ fontScale: Number(event.target.value) })} className="block w-full cursor-pointer accent-accent" />
+            <label className="workspace-subtitle-settings-range">
+              <span><span>字体大小</span><span>{style.fontScale}%</span></span>
+              <input aria-label="字幕字体大小" type="range" min="1" max="8" step="0.1" value={style.fontScale} onChange={(event) => updateStyle({ fontScale: Number(event.target.value) })} />
             </label>
-            <label className="workspace-muted-panel block cursor-pointer rounded-2xl border px-4 py-3">
-              <span className="mb-2 flex items-center justify-between text-sm font-semibold"><span>字幕位置</span><span className="text-accent">{Math.round(style.position)}%</span></span>
-              <input aria-label="字幕位置" type="range" min="8" max="92" value={style.position} onChange={(event) => updateStyle({ position: Number(event.target.value) })} className="block w-full cursor-pointer accent-accent" />
+            <label className="workspace-subtitle-settings-range">
+              <span><span>字幕位置</span><span>{Math.round(style.position)}%</span></span>
+              <input aria-label="字幕位置" type="range" min="8" max="92" value={style.position} onChange={(event) => updateStyle({ position: Number(event.target.value) })} />
             </label>
           </section>
+          </div>
+          <footer className="workspace-subtitle-settings-footer">
+            <button type="button" onClick={() => onStyleChange(DEFAULT_SUBTITLE_STYLE)} aria-label="恢复默认字幕样式"><RotateCcw size={14} aria-hidden="true" />恢复默认样式</button>
+          </footer>
         </div>,
         document.body,
       ) : null}

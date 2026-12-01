@@ -1,25 +1,28 @@
 """知识卡生成与落盘的用例。
 
-知识卡是基于视频总结数据提炼出的"卡片式"知识条目，区别于总结本身，
+知识卡是基于完整课程原文整理出的"卡片式"知识条目，区别于总结本身，
 更偏问答/概念粒度；本模块把"调用生成器 → 写回制品 → 触发索引刷新"封装为
 单一用例，供 API 路由直接调用。
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
+from backend.core.errors import UserVisibleError
 from backend.video_summary.library.models import VideoKnowledgeCardsDTO
 from backend.video_summary.library.ports import KnowledgeCardGenerator, VideoKnowledgeCardStore, VisualFramePoolBuilder, WorkspaceIndexRefresher
 
 
 class GenerateVideoKnowledgeCards:
-    """基于已有视频总结生成知识卡并落盘。
+    """基于完整课程原文生成知识卡并落盘。
 
     业务场景：在视频已经完成总结后，用户希望进一步获得"问答/概念卡"形式的
-    可记忆知识；本用例读取总结 → 调用生成器 → 写回制品目录 → 视情况触发
+    可记忆知识；本用例读取完整原文 → 调用生成器 → 写回制品目录 → 视情况触发
     RAG 索引刷新，使得后续 Agent 检索能即时看到新增的知识卡。
 
-    前置条件：必须先存在该视频的 `VideoSourceDTO` 与 `VideoSummaryDTO`；
-    缺一即短路返回 `None`，避免在残缺制品上做无意义的生成调用。
+    前置条件：课程处理已完成且完整原文存在。缺少总结时返回 `None`；
+    缺原文或精细模式缺画面时明确报错，避免发布来源不完整的卡片。
     """
 
     def __init__(
@@ -32,6 +35,7 @@ class GenerateVideoKnowledgeCards:
         max_visual_input_images: int | None = None,
         frame_pool_builder: VisualFramePoolBuilder | None = None,
         saved_visual_paths=None,
+        visual_settings_policy: Callable[[], tuple[str, int | None]] | None = None,
     ) -> None:
         """注入读/写知识卡的复合端口、生成器与可选的索引刷新器。
 
@@ -48,6 +52,7 @@ class GenerateVideoKnowledgeCards:
         self._max_visual_input_images = max_visual_input_images
         self._frame_pool_builder = frame_pool_builder
         self._saved_visual_paths = saved_visual_paths
+        self._visual_settings_policy = visual_settings_policy
 
     def run(self, series_id: str, video_id: str):
         workflow = self._card_requests(series_id, video_id)
@@ -86,23 +91,33 @@ class GenerateVideoKnowledgeCards:
             落盘后的 `VideoKnowledgeCardsDTO`；若视频源或总结不存在则返回 `None`，
             不会抛异常（由调用方决定如何处理"未生成"场景）。
         """
-        source = self._workspace.get_video_source(series_id, video_id) if self._visual_input == "frames" else None
+        visual_input, max_visual_input_images = self._visual_settings_policy() if self._visual_settings_policy else (self._visual_input, self._max_visual_input_images)
+        if visual_input not in {"none", "evidence", "frames"}:
+            raise ValueError("知识卡视觉模式无效。")
+        source = self._workspace.get_video_source(series_id, video_id) if visual_input == "frames" else None
 
         summary = self._workspace.get_video_summary(series_id, video_id)
         if summary is None:
             return None
+        transcript = self._workspace.get_video_transcript(series_id, video_id)
+        if transcript is None or not any(segment.text.strip() for segment in transcript.segments):
+            raise UserVisibleError("knowledge_cards_transcript_missing", "知识卡需要完整课程原文，请先提取或恢复原文。已有卡片不会被覆盖。")
 
         visual_reader = getattr(self._workspace, "get_video_ai_summary_visual_evidence", None)
-        visual_evidence = visual_reader(series_id, video_id) if self._visual_input != "none" and callable(visual_reader) else None
-        visual_evidence_text = "\n".join(frame.text for frame in visual_evidence.frames) if visual_evidence is not None else ""
-        arguments = {"title": summary.title, "summary_data": summary.summary}
+        visual_evidence = visual_reader(series_id, video_id) if visual_input == "evidence" and callable(visual_reader) else None
+        visual_evidence_text = "\n".join(f"[{frame.timestamp_seconds:.3f}s] {frame.text}" for frame in visual_evidence.frames if frame.text.strip()) if visual_evidence is not None else ""
+        if visual_input == "evidence" and not visual_evidence_text.strip():
+            raise UserVisibleError("knowledge_cards_visual_evidence_missing", "标准模式需要已保存的画面证据。请先开启多模态生成 AI 概括，或选择基础/精细模式；未静默改用纯文字模式，已有卡片保持不变。")
+        arguments = {"title": transcript.title, "transcript": transcript, "visual_mode": visual_input}
         visual_frame_paths = _visual_frame_pool_paths(
             source,
-            visual_input=self._visual_input,
-            max_visual_input_images=self._max_visual_input_images, frame_pool_builder=self._frame_pool_builder,
+            visual_input=visual_input,
+            max_visual_input_images=max_visual_input_images, frame_pool_builder=self._frame_pool_builder,
         )
-        if source is None and self._visual_input == 'frames' and self._saved_visual_paths is not None:
-            visual_frame_paths = self._saved_visual_paths(series_id, video_id)[:self._max_visual_input_images]
+        if source is None and visual_input == 'frames' and self._saved_visual_paths is not None:
+            visual_frame_paths = self._saved_visual_paths(series_id, video_id)[:max_visual_input_images]
+        if visual_input == "frames" and not visual_frame_paths:
+            raise UserVisibleError("knowledge_cards_visual_input_missing", "精细模式需要课程画面，但当前没有可读取的帧；请恢复视频或画面后重试，未静默改用纯文字模式。")
         if visual_frame_paths:
             arguments["visual_frame_paths"] = visual_frame_paths
         if visual_evidence_text:

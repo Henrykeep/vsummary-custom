@@ -9,6 +9,7 @@ export function useNativeFullscreenSubtitles({
   subtitleTrackRef,
   subtitleSource,
   subtitlesEnabled,
+  mediaSource,
 }) {
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
 
@@ -38,7 +39,7 @@ export function useNativeFullscreenSubtitles({
       video.removeEventListener("webkitbeginfullscreen", syncTrackMode);
       video.removeEventListener("webkitendfullscreen", syncTrackMode);
     };
-  }, [subtitleSource, subtitlesEnabled, subtitleTrackRef, videoRef]);
+  }, [subtitleSource, subtitlesEnabled, subtitleTrackRef, videoRef, mediaSource]);
 
   return nativeFullscreen;
 }

@@ -1,0 +1,103 @@
+.practice-transfer-comparison {
+  min-width: 0;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.practice-transfer-disclosure > .workspace-disclosure-trigger {
+  width: 100%;
+  min-height: 40px;
+  align-items: flex-start;
+}
+
+.practice-transfer-disclosure > .workspace-disclosure-trigger > span {
+  min-width: 0;
+  flex: 1;
+}
+
+.practice-transfer-summary {
+  display: block;
+  color: rgb(var(--strong));
+  line-height: 1.6;
+}
+
+.practice-transfer-caption {
+  display: block;
+  margin-top: 4px;
+  color: rgb(var(--faint));
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.65;
+}
+
+.practice-transfer-disclosure > .workspace-disclosure-trigger > .workspace-disclosure-chevron {
+  margin-top: 4px;
+}
+
+.practice-transfer-pair,
+.practice-transfer-answer {
+  min-width: 0;
+}
+
+.practice-transfer-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+
+.practice-transfer-scenarios {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.practice-transfer-scenario {
+  min-height: 40px;
+  padding: 4px 10px;
+  color: rgb(var(--subtle));
+  border-bottom: 1px solid transparent;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.practice-transfer-scenario[aria-pressed="true"] {
+  color: rgb(var(--strong));
+  border-bottom-color: rgb(var(--strong));
+}
+
+.practice-transfer-scenario:hover {
+  color: rgb(var(--strong));
+}
+
+.practice-transfer-scenario:focus-visible {
+  outline: 2px solid rgb(var(--accent) / 0.25);
+  outline-offset: 2px;
+}
+
+.practice-transfer-comparison .workspace-markdown-content {
+  min-width: 0;
+}
+
+.practice-transfer-comparison .workspace-markdown-content pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.practice-transfer-comparison .workspace-markdown-content code {
+  overflow-wrap: anywhere;
+}
+
+.practice-transfer-comparison .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+@container (min-width: 640px) {
+  .practice-transfer-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 28px;
+  }
+}

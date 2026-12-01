@@ -19,6 +19,7 @@ import {
   hasRecoveredChatScope,
   isGenerationSnapshotActive,
   markVideoAsReady,
+  mergeChatSessionDirectory,
   normalizeUiSettings,
   persistChatSessionIdsByScope,
   persistProcessingMode,
@@ -35,6 +36,17 @@ import {
 import { applyChatStreamEvent, appendChatThreadMessage } from "./workspaceChatState";
 import { PLAYGROUND_SERIES_ID } from "./workspaceControllerConstants";
 import { buildVideoKey, updateVideoCardInLibrary } from "./workspaceControllerUtils";
+import { loadAiSummaryJobs, matchesAiSummaryOperation, persistAiSummaryJobChange } from "./aiSummaryJobs";
+import { isCurrentVideo, knowledgeCardsForSelection, matchesKnowledgeCardsTask, updateKnowledgeCardsTask } from "./knowledgeCardsState";
+import { mergeVideoContentLibrary, reduceVideoContentRead } from "./videoContentReads";
+
+function matchesMindmapRead(state, action, seriesScope = false) {
+  if (action.seriesId != null && (state.selectedSeriesId !== action.seriesId
+    || state.selectedContextType !== (seriesScope ? "series" : "video"))) return false;
+  if (!seriesScope && action.videoId != null && state.selectedVideoId !== action.videoId) return false;
+  if (action.requestId == null || action.type.endsWith("loading_started")) return true;
+  return state[seriesScope ? "seriesMindmapReadRequestId" : "mindmapReadRequestId"] === action.requestId;
+}
 
 function resolveNextSessionTitle(chatSessionListsByScope, chatBaseScopeKey, sessionId, message) {
   const currentMeta = getChatSessionMetaForScope(chatSessionListsByScope, chatBaseScopeKey, sessionId);
@@ -86,19 +98,22 @@ function isActiveDownloadStatus(status) {
   return status === "running" || status === "cancelling";
 }
 
-function mergeRagModelsAfterStatusPoll(currentModels, incomingModels) {
+function mergeModelsAfterStatusPoll(currentModels, incomingModels, keyField = "key") {
   const currentByKey = new Map(
-    (Array.isArray(currentModels) ? currentModels : []).map((model) => [model.key, model]),
+    (Array.isArray(currentModels) ? currentModels : []).map((model) => [model[keyField], model]),
   );
   return (Array.isArray(incomingModels) ? incomingModels : []).map((incoming) => {
-    const existing = currentByKey.get(incoming.key);
+    const existing = currentByKey.get(incoming[keyField]);
     if (!existing) {
       return incoming;
     }
     const existingJobId = existing.jobId ?? existing.job_id ?? null;
     const incomingJobId = incoming.jobId ?? incoming.job_id ?? null;
-    const incomingSameJob = !incomingJobId || !existingJobId || incomingJobId === existingJobId;
+    const incomingSameJob = Boolean(incomingJobId && incomingJobId === existingJobId);
     const incomingNewerJob = Boolean(incomingJobId && existingJobId && incomingJobId > existingJobId);
+    if (existing.pendingSubmission) return existing;
+    if (existingJobId && incomingJobId && !incomingSameJob && !incomingNewerJob) return existing;
+    if (incomingSameJob && isTerminalDownloadStatus(existing.status) && isActiveDownloadStatus(incoming.status)) return existing;
     if (
       isActiveDownloadStatus(existing.status) &&
       incomingJobId &&
@@ -115,13 +130,14 @@ function mergeRagModelsAfterStatusPoll(currentModels, incomingModels) {
     if (
       isActiveDownloadStatus(existing.status) &&
       !incoming.downloaded &&
-      incoming.status === "idle"
+      incoming.status === "idle" &&
+      !incomingSameJob
     ) {
       // A status poll can race the durable job submission or read a stale
       // in-memory snapshot. Do not let it erase a live SSE download.
       return existing;
     }
-    if (isActiveDownloadStatus(existing.status) && isActiveDownloadStatus(incoming.status)) {
+    if (!incomingNewerJob && isActiveDownloadStatus(existing.status) && isActiveDownloadStatus(incoming.status)) {
       const existingProgress = normalizeProgressPercent(existing.progress);
       const incomingProgress = normalizeProgressPercent(incoming.progress);
       return {
@@ -143,27 +159,51 @@ function mergeRagModelsAfterStatusPoll(currentModels, incomingModels) {
   });
 }
 
+function getAsrModel(state, modelId) {
+  return {
+    ...(state.fasterWhisperModels?.find((model) => model.id === modelId) ?? { id: modelId }),
+    ...(state.modelDownloadsById?.[modelId] ?? {}),
+  };
+}
+
+function asrDownloadState(models) {
+  const active = models.find((model) => isActiveDownloadStatus(model.status));
+  const failed = models.find((model) => model.status === "failed");
+  return {
+    fasterWhisperModels: models,
+    modelDownloadsById: Object.fromEntries(models
+      .filter((model) => isActiveDownloadStatus(model.status) || model.status === "failed")
+      .map((model) => [model.id, model])),
+    downloadingModelId: active?.id ?? null,
+    modelDownloadStatus: active?.status ?? (failed ? "failed" : null),
+    modelDownloadProgress: active?.progress ?? null,
+    modelDownloadErrorModelId: failed?.id ?? null,
+    modelDownloadError: failed?.error ?? null,
+  };
+}
+
+function applyAsrDownload(state, modelId, changes) {
+  const download = { ...getAsrModel(state, modelId), ...changes };
+  const models = [...(state.fasterWhisperModels ?? [])];
+  const modelIndex = models.findIndex((model) => model.id === modelId);
+  if (modelIndex < 0) models.push(download);
+  else models[modelIndex] = download;
+  return { ...state, ...asrDownloadState(models) };
+}
+
+function isStaleAsrDownloadAction(state, action) {
+  const current = getAsrModel(state, action.modelId);
+  const currentJobId = current.jobId ?? current.job_id;
+  return Boolean(action.jobId && (
+    current.pendingSubmission || (currentJobId && currentJobId !== action.jobId)
+  ));
+}
+
 function restoreLinkedDownloadStatus(video) {
   return {
     ...video,
     status: video.isLinked || video.status === "downloading" ? "linked" : video.status,
   };
-}
-
-function setModelDownloadForId(downloadsById, modelId, download) {
-  if (!modelId) {
-    return { ...(downloadsById ?? {}) };
-  }
-  return {
-    ...(downloadsById ?? {}),
-    [modelId]: download,
-  };
-}
-
-function removeModelDownloadForId(downloadsById, modelId) {
-  const nextDownloads = { ...(downloadsById ?? {}) };
-  delete nextDownloads[modelId];
-  return nextDownloads;
 }
 
 function resolveSeriesQueueStatus(snapshotStatus, currentStatus) {
@@ -220,7 +260,7 @@ function createRestoredSeriesQueue(action, snapshot) {
     activeJobs: null,
     focusVideo: null,
     eventsJobId: null,
-    progress: normalizeProgressPercent(snapshot?.progress) ?? queue.progress ?? null,
+    progress: normalizeProgressPercent(snapshot?.progress),
     currentIndex: 0,
     currentVideoId: null,
     currentVideoTitle: null,
@@ -348,6 +388,58 @@ function reconcileDurableProgress(state, action) {
 }
 
 export function workspaceReducer(state, action) {
+  const next = reduceWorkspaceAction(state, action);
+  return next.selectedContextType === state.selectedContextType && next.selectedSeriesId === state.selectedSeriesId
+    && next.selectedVideoId === state.selectedVideoId ? next
+    : { ...next, videoContentReadSelectionId: (state.videoContentReadSelectionId ?? 0) + 1 };
+}
+
+function reduceWorkspaceAction(state, action) {
+  if (action.type.startsWith("video_content_read_")) return reduceVideoContentRead(state, action);
+  if (action.type === "ai_summary_operation_registered") {
+    const remembered = loadAiSummaryJobs(state.preferenceStorage);
+    const jobs = { ...state.aiSummaryJobsByKey, ...remembered, [action.videoKey]: remembered[action.videoKey] ?? action.operation };
+    return { ...state, aiSummaryJobsByKey: jobs };
+  }
+  if (action.type === "ai_summary_operation_updated") {
+    const current = state.aiSummaryJobsByKey?.[action.videoKey];
+    if (!matchesAiSummaryOperation(current, action.expected)) return state;
+    const updated = persistAiSummaryJobChange(state.preferenceStorage, action.videoKey, { ...current, ...action.patch }, action.expected);
+    const jobs = { ...state.aiSummaryJobsByKey, ...updated.jobs };
+    return { ...state, aiSummaryJobsByKey: jobs };
+  }
+  if (action.type === "ai_summary_operation_forgotten") {
+    if (!matchesAiSummaryOperation(state.aiSummaryJobsByKey?.[action.videoKey], action.expected)) return state;
+    const jobs = { ...state.aiSummaryJobsByKey };
+    delete jobs[action.videoKey];
+    return { ...state, aiSummaryJobsByKey: jobs, ...(action.videoKey === buildVideoKey(state.selectedSeriesId, state.selectedVideoId)
+      ? { generatingAiSummary: false, aiSummaryLoading: false, aiSummaryNotice: "", error: "" } : {}) };
+  }
+  if (action.type === "ai_summary_job_registered") {
+    const operation = {
+      seriesId: action.seriesId, videoId: action.videoId, jobId: action.jobId,
+    };
+    const updated = persistAiSummaryJobChange(state.preferenceStorage, action.videoKey, operation, operation);
+    const jobs = { ...state.aiSummaryJobsByKey, ...updated.jobs };
+    return { ...state, aiSummaryJobsByKey: jobs };
+  }
+  if (action.type === "ai_summary_job_finished") {
+    const current = state.aiSummaryJobsByKey?.[action.videoKey];
+    if (!current || !action.jobId || current.jobId !== action.jobId || (action.requestId && current.requestId !== action.requestId)) return state;
+    const updated = persistAiSummaryJobChange(state.preferenceStorage, action.videoKey, null, current);
+    const jobs = { ...state.aiSummaryJobsByKey, ...updated.jobs };
+    if (!updated.matched) return { ...state, aiSummaryJobsByKey: jobs };
+    delete jobs[action.videoKey];
+    if (!updated.saved) {
+      jobs[action.videoKey] = { ...current, phase: "invalid", message: "任务已经结束，但本地恢复记录未能清除。请恢复浏览器存储后重新检查或手动清除记录；不要重复生成。" };
+    }
+    return { ...state, aiSummaryJobsByKey: jobs };
+  }
+  if ((action.type.startsWith("ai_summary_") || action.type.startsWith("summary_") || action.type.startsWith("tools_"))
+      && action.seriesId && action.videoId && (state.selectedContextType !== "video"
+        || action.seriesId !== state.selectedSeriesId || action.videoId !== state.selectedVideoId)) return state;
+  if (action.type.startsWith("faster_whisper_") && action.provider && state.ui?.asrProvider
+      && action.provider !== state.ui.asrProvider) return state;
   switch (action.type) {
     case "processing_mode_changed":
       persistProcessingMode(action.mode, state.preferenceStorage);
@@ -368,6 +460,9 @@ export function workspaceReducer(state, action) {
     case "workspace_settings_loaded":
       return {
         ...state,
+        ...(action.settings.asrProvider && action.settings.asrProvider !== state.ui?.asrProvider
+          ? { ...asrDownloadState([]), fasterWhisperModelsError: "", fasterWhisperModelsLoading: false }
+          : {}),
         ui: normalizeUiSettings({
           ...state.ui,
           ...action.settings,
@@ -420,50 +515,41 @@ export function workspaceReducer(state, action) {
         ...state,
         fasterWhisperModelsLoading: true,
       };
-    case "faster_whisper_model_download_started":
-      {
-        const modelDownloadsById = setModelDownloadForId(state.modelDownloadsById, action.modelId, {
-          status: "running",
-          progress: 0,
-          error: null,
-        });
-        return {
+    case "faster_whisper_models_load_failed":
+      return {
         ...state,
-        modelDownloadsById,
-        downloadingModelId: action.modelId,
-        modelDownloadStatus: "running",
-        modelDownloadProgress: 0,
-        modelDownloadErrorModelId: null,
-        modelDownloadError: null,
         fasterWhisperModelsLoading: false,
-        error: "",
+        fasterWhisperModelsError: action.message || "语音模型状态读取失败，正在自动重试。",
       };
-      }
+    case "faster_whisper_model_download_started":
+      return {
+        ...applyAsrDownload(state, action.modelId, {
+          status: "running",
+          progress: null,
+          detail: null,
+          error: null,
+          jobId: null,
+          job_id: null,
+          pendingSubmission: true,
+        }),
+        fasterWhisperModelsLoading: false,
+        fasterWhisperModelsError: "",
+      };
+    case "faster_whisper_model_download_job_attached":
+      return applyAsrDownload(state, action.modelId, { jobId: action.jobId, pendingSubmission: false });
     case "faster_whisper_model_download_cancel_requested":
-      {
-        const currentDownload = state.modelDownloadsById?.[action.modelId] ?? {};
-        const modelDownloadsById = setModelDownloadForId(state.modelDownloadsById, action.modelId, {
+      return applyAsrDownload(state, action.modelId, {
           status: "cancelling",
-          progress: typeof currentDownload.progress === "number" ? currentDownload.progress : state.modelDownloadProgress,
           error: null,
         });
-        return {
-        ...state,
-        modelDownloadsById,
-        downloadingModelId: action.modelId,
-        modelDownloadStatus: "cancelling",
-        modelDownloadProgress: typeof currentDownload.progress === "number" ? currentDownload.progress : state.modelDownloadProgress,
-        modelDownloadErrorModelId: null,
-        modelDownloadError: null,
-      };
-      }
     case "faster_whisper_model_download_progress_updated":
       {
-        const status = action.status ?? state.modelDownloadsById?.[action.modelId]?.status ?? state.modelDownloadStatus;
+        if (isStaleAsrDownloadAction(state, action)) return state;
+        const current = getAsrModel(state, action.modelId);
+        const status = action.status ?? current.status ?? "running";
+        if (isTerminalDownloadStatus(current.status) && isActiveDownloadStatus(status)) return state;
         const isTerminal = isTerminalDownloadStatus(status);
-        const previousProgress = normalizeProgressPercent(
-          state.modelDownloadsById?.[action.modelId]?.progress ?? state.modelDownloadProgress,
-        );
+        const previousProgress = normalizeProgressPercent(current.progress);
         const incomingProgress = normalizeProgressPercent(action.progress);
         const progress = isTerminal
           ? null
@@ -472,110 +558,38 @@ export function workspaceReducer(state, action) {
             : incomingProgress == null
               ? previousProgress
               : Math.max(previousProgress, incomingProgress);
-        const modelDownloadsById = isTerminalDownloadStatus(status)
-          ? removeModelDownloadForId(state.modelDownloadsById, action.modelId)
-          : setModelDownloadForId(state.modelDownloadsById, action.modelId, {
-              status,
-              progress,
-              error: null,
-            });
-        return {
-        ...state,
-        modelDownloadsById,
-        downloadingModelId: isTerminal ? null : action.modelId,
-        modelDownloadStatus: isTerminal ? null : status,
-        modelDownloadProgress: isTerminal ? null : progress,
-        modelDownloadErrorModelId: null,
-        modelDownloadError: null,
-      };
+        return applyAsrDownload(state, action.modelId, {
+          status,
+          progress,
+          jobId: action.jobId ?? current.jobId ?? current.job_id ?? null,
+          detail: action.detail ?? current.detail ?? null,
+          downloaded: status === "completed" ? true : current.downloaded,
+          error: null,
+        });
       }
     case "faster_whisper_model_download_failed":
       {
-        const modelDownloadsById = setModelDownloadForId(state.modelDownloadsById, action.modelId, {
-          status: "failed",
-          progress: null,
-          error: action.message,
-        });
+        if (isStaleAsrDownloadAction(state, action)) return state;
         return {
-        ...state,
-        modelDownloadsById,
-        downloadingModelId: null,
-        modelDownloadStatus: "failed",
-        modelDownloadProgress: null,
-        modelDownloadErrorModelId: action.modelId,
-        modelDownloadError: action.message,
-        fasterWhisperModelsLoading: false,
-      };
+          ...applyAsrDownload(state, action.modelId, {
+            status: "failed", progress: null, error: action.message, pendingSubmission: false,
+          }),
+          fasterWhisperModelsLoading: false,
+        };
       }
     case "faster_whisper_model_download_failure_cleared":
       {
-        const modelDownloadsById = state.modelDownloadsById?.[action.modelId]?.status === "failed"
-          ? removeModelDownloadForId(state.modelDownloadsById, action.modelId)
-          : state.modelDownloadsById;
-        return state.modelDownloadStatus === "failed" && state.modelDownloadErrorModelId === action.modelId
-          ? {
-              ...state,
-              modelDownloadsById,
-              modelDownloadStatus: null,
-              modelDownloadProgress: null,
-              modelDownloadErrorModelId: null,
-              modelDownloadError: null,
-            }
-          : {
-              ...state,
-              modelDownloadsById,
-            };
+        if (getAsrModel(state, action.modelId).status !== "failed") return state;
+        return applyAsrDownload(state, action.modelId, { status: "idle", progress: null, error: null, detail: null });
       }
     case "faster_whisper_models_loaded":
       {
-        const mergeActiveDownload = (modelId, incoming) => {
-          const previous = state.modelDownloadsById?.[modelId];
-          if (!previous || !isActiveDownloadStatus(previous.status) || !isActiveDownloadStatus(incoming.status)) {
-            return incoming;
-          }
-          const previousProgress = normalizeProgressPercent(previous.progress);
-          const incomingProgress = normalizeProgressPercent(incoming.progress);
-          return {
-            ...previous,
-            ...incoming,
-            progress: previousProgress == null
-              ? incomingProgress
-              : incomingProgress == null
-                ? previousProgress
-                : Math.max(previousProgress, incomingProgress),
-          };
-        };
-        const refreshedDownloadsById = Object.fromEntries(
-          action.models
-            .filter((model) => isActiveDownloadStatus(model.status))
-            .map((model) => [model.id, {
-              status: model.status,
-              progress: typeof model.progress === "number" ? model.progress : null,
-              error: null,
-            }]),
-        );
-        const runningDownloadsById = Object.fromEntries(
-          Object.entries(state.modelDownloadsById ?? {})
-            .filter(([, download]) => isActiveDownloadStatus(download?.status)),
-        );
+        const models = mergeModelsAfterStatusPoll(state.fasterWhisperModels, action.models, "id");
       return {
         ...state,
-        fasterWhisperModels: action.models,
+        ...asrDownloadState(models),
         fasterWhisperModelsLoading: false,
-        downloadingModelId: null,
-        modelDownloadsById: {
-          ...runningDownloadsById,
-          ...Object.fromEntries(
-            Object.entries(refreshedDownloadsById).map(([modelId, download]) => [
-              modelId,
-              mergeActiveDownload(modelId, download),
-            ]),
-          ),
-        },
-        modelDownloadStatus: null,
-        modelDownloadProgress: null,
-        modelDownloadErrorModelId: null,
-        modelDownloadError: null,
+        fasterWhisperModelsError: "",
       };
       }
     case "rag_models_loading_started":
@@ -605,6 +619,8 @@ export function workspaceReducer(state, action) {
             status: "running",
             progress: 0,
             jobId: null,
+            job_id: null,
+            pendingSubmission: true,
             error: null,
           }
           : model),
@@ -618,7 +634,10 @@ export function workspaceReducer(state, action) {
           ? {
             ...model,
             jobId: action.jobId ?? model.jobId ?? null,
-            status: action.status ?? model.status,
+            pendingSubmission: false,
+            status: isTerminalDownloadStatus(action.status)
+              ? action.status
+              : action.status === "cancelling" ? "cancelling" : "running",
           }
           : model),
       };
@@ -636,6 +655,9 @@ export function workspaceReducer(state, action) {
           return state;
         }
         const nextModelStatus = action.status ?? currentModel?.status;
+        if (currentModel?.pendingSubmission || (
+          isTerminalDownloadStatus(currentModel?.status) && isActiveDownloadStatus(nextModelStatus)
+        )) return state;
         const downloadingRagModelKeys = isTerminalDownloadStatus(nextModelStatus)
           ? removeDownloadingKey(state.downloadingRagModelKeys, action.modelKey)
           : addDownloadingKey(state.downloadingRagModelKeys, action.modelKey);
@@ -705,6 +727,7 @@ export function workspaceReducer(state, action) {
             status: "failed",
             progress: null,
             jobId: failureJobId ?? model.jobId ?? model.job_id ?? null,
+            pendingSubmission: false,
             error: action.message,
           }
           : model),
@@ -725,7 +748,7 @@ export function workspaceReducer(state, action) {
       };
     case "rag_models_loaded":
       {
-        const models = mergeRagModelsAfterStatusPoll(state.ragModels, action.models);
+        const models = mergeModelsAfterStatusPoll(state.ragModels, action.models);
         const downloadingRagModelKeys = models
           .filter((model) => isActiveDownloadStatus(model.status))
           .map((model) => model.key);
@@ -775,6 +798,7 @@ export function workspaceReducer(state, action) {
         videoDownloadErrorKey: null,
       };
     case "series_selected": {
+      if (state.selectedContextType === "series" && state.selectedSeriesId === action.seriesId) return state;
       const chatBaseScopeKey = buildChatScopeKey("series", action.seriesId, null);
       const chatSessionScope = resolveChatSessionsForScope(
         state.chatSessionIdsByScope,
@@ -791,8 +815,12 @@ export function workspaceReducer(state, action) {
         selectedContextType: "series",
         summary: null,
         mindmap: null,
-        knowledgeCards: null,
-        knowledgeCardsFeedback: null,
+        mindmapError: "",
+        mindmapReadRequestId: null,
+        seriesMindmap: null,
+        seriesMindmapError: "",
+        seriesMindmapReadRequestId: null,
+        ...knowledgeCardsForSelection(state, null, null),
         notes: null,
         selectedChapterId: null,
         selectedNodeId: null,
@@ -823,8 +851,12 @@ export function workspaceReducer(state, action) {
         tools: null,
         summary: null,
         mindmap: null,
-        knowledgeCards: null,
-        knowledgeCardsFeedback: null,
+        mindmapError: "",
+        mindmapReadRequestId: null,
+        seriesMindmap: null,
+        seriesMindmapError: "",
+        seriesMindmapReadRequestId: null,
+        ...knowledgeCardsForSelection(state, null, null),
         notes: null,
         selectedChapterId: null,
         selectedNodeId: null,
@@ -868,10 +900,16 @@ export function workspaceReducer(state, action) {
         selectedContextType: "video",
         tools: null,
         aiSummary: null,
+        generatingAiSummary: false,
+        aiSummaryLoading: false,
+        aiSummaryNotice: "",
         summary: null,
         mindmap: null,
-        knowledgeCards: null,
-        knowledgeCardsFeedback: null,
+        mindmapError: "",
+        mindmapReadRequestId: null,
+        seriesMindmapError: "",
+        seriesMindmapReadRequestId: null,
+        ...knowledgeCardsForSelection(state, action.seriesId, action.videoId),
         notes: null,
         selectedChapterId: null,
         selectedNodeId: null,
@@ -909,6 +947,7 @@ export function workspaceReducer(state, action) {
         error: "",
       };
     case "series_context_selected": {
+      if (state.selectedContextType === "series") return state;
       const chatBaseScopeKey = buildChatScopeKey("series", state.selectedSeriesId, null);
       const chatSessionScope = resolveChatSessionsForScope(
         state.chatSessionIdsByScope,
@@ -924,8 +963,11 @@ export function workspaceReducer(state, action) {
         tools: null,
         summary: null,
         mindmap: null,
-        knowledgeCards: null,
-        knowledgeCardsFeedback: null,
+        mindmapError: "",
+        mindmapReadRequestId: null,
+        seriesMindmapError: "",
+        seriesMindmapReadRequestId: null,
+        ...knowledgeCardsForSelection(state, null, null),
         notes: null,
         selectedChapterId: null,
         selectedNodeId: null,
@@ -960,21 +1002,22 @@ export function workspaceReducer(state, action) {
         error: "",
       };
     case "video_generation_content_refreshed": {
+      if (action.generationJobId != null && state.generationTasksByKey?.[buildVideoGenerationTaskKey(action.seriesId, action.videoId)]?.jobId !== action.generationJobId) return state;
       const isCurrentVideo =
         state.selectedContextType === "video" &&
         state.selectedSeriesId === action.seriesId &&
         state.selectedVideoId === action.videoId;
-      return {
+      const next = {
         ...state,
-        library: action.library,
-        tools: isCurrentVideo ? action.tools : state.tools,
+        library: action.library ? mergeVideoContentLibrary(state.library, action.library, action.seriesId, action.videoId) : state.library,
+        tools: isCurrentVideo && action.tools !== undefined ? action.tools : state.tools,
         toolsLoading: isCurrentVideo ? false : state.toolsLoading,
-        summary: isCurrentVideo ? action.summary : state.summary,
+        summary: isCurrentVideo && action.summary !== undefined ? action.summary : state.summary,
         summaryLoading: isCurrentVideo ? false : state.summaryLoading,
-        aiSummary: isCurrentVideo ? action.aiSummary : state.aiSummary,
+        aiSummary: isCurrentVideo && action.aiSummary !== undefined && !state.aiSummaryJobsByKey?.[buildVideoKey(action.seriesId, action.videoId)] ? action.aiSummary : state.aiSummary,
         aiSummaryLoading: isCurrentVideo ? false : state.aiSummaryLoading,
-        generatingAiSummary: isCurrentVideo ? false : state.generatingAiSummary,
       };
+      return isCurrentVideo && action.summary !== undefined ? createSummaryLoadedState(action.summary, next) : next;
     }
     case "summary_loading_started":
       return {
@@ -995,12 +1038,30 @@ export function workspaceReducer(state, action) {
         selectedChapterId: null,
       };
     case "series_overview_loading_started":
+      if (action.seriesId !== state.selectedSeriesId) return state;
       return {
         ...state,
         seriesOverviewSummariesByVideoId: {},
+        seriesOverviewStatusByVideoId: Object.fromEntries(action.videoIds.map((videoId) => [videoId, { status: "loading" }])),
         seriesOverviewLoading: true,
         error: "",
       };
+    case "series_overview_item_loading":
+      if (action.seriesId !== state.selectedSeriesId) return state;
+      return {
+        ...state,
+        seriesOverviewStatusByVideoId: { ...state.seriesOverviewStatusByVideoId, [action.videoId]: { status: "loading" } },
+      };
+    case "series_overview_item_loaded":
+      if (action.seriesId !== state.selectedSeriesId) return state;
+      return {
+        ...state,
+        seriesOverviewSummariesByVideoId: { ...state.seriesOverviewSummariesByVideoId, [action.videoId]: action.summary },
+        seriesOverviewStatusByVideoId: { ...state.seriesOverviewStatusByVideoId, [action.videoId]: { status: action.error ? "failed" : "ready", error: action.error } },
+      };
+    case "series_overview_loading_finished":
+      if (action.seriesId !== state.selectedSeriesId) return state;
+      return { ...state, seriesOverviewLoading: false };
     case "series_overview_loaded":
       return {
         ...state,
@@ -1012,61 +1073,107 @@ export function workspaceReducer(state, action) {
       return {
         ...state,
         seriesOverviewSummariesByVideoId: {},
+        seriesOverviewStatusByVideoId: {},
         seriesOverviewLoading: false,
       };
     case "mindmap_loading_started":
+      if (!matchesMindmapRead(state, action)) return state;
       return {
         ...state,
         mindmapLoading: true,
-        error: "",
+        mindmapError: "",
+        mindmapReadRequestId: action.requestId ?? null,
       };
     case "mindmap_loaded":
-      return createMindmapLoadedState(action.mindmap, {
-        ...state,
-        error: "",
-      });
+      if (!matchesMindmapRead(state, action)) return state;
+      return createMindmapLoadedState(action.mindmap, state);
+    case "mindmap_load_failed":
+      if (!matchesMindmapRead(state, action)) return state;
+      return { ...state, mindmapLoading: false, mindmapError: action.message, mindmapReadRequestId: null };
+    case "mindmap_retry_requested":
+      if (state.selectedContextType !== "video" || !state.selectedSeriesId || !state.selectedVideoId
+        || !state.tools?.mindmap?.generated || state.mindmapLoading) return state;
+      return { ...state, mindmapReadRevision: (state.mindmapReadRevision ?? 0) + 1 };
     case "mindmap_cleared":
       return {
         ...state,
         mindmap: null,
         mindmapLoading: false,
+        mindmapError: "",
+        mindmapReadRequestId: null,
         selectedNodeId: null,
       };
     case "knowledge_cards_loading_started":
+      if (!isCurrentVideo(state, action)) return state;
       return {
         ...state,
         knowledgeCardsLoading: true,
-        knowledgeCardsGenerating: false,
-        knowledgeCardsGenerationProgress: null,
-        error: "",
+        knowledgeCardsError: "",
+        knowledgeCardsReadRequestId: action.requestId ?? null,
       };
-    case "knowledge_cards_generation_started":
-      return {
-        ...state,
-        knowledgeCardsLoading: true,
-        knowledgeCardsGenerating: true,
-        knowledgeCardsGenerationProgress: {
-          ...createRunningSnapshot("正在准备生成知识卡片"),
-          startedAt: action.startedAt,
-        },
-        knowledgeCardsFeedback: null,
-        error: "",
-      };
-    case "knowledge_cards_generation_progress_updated":
-      return {
-        ...state,
-        knowledgeCardsGenerationProgress: {
+    case "knowledge_cards_generation_started": {
+      const next = updateKnowledgeCardsTask(state, action, { seriesId: action.seriesId, videoId: action.videoId, operationId: action.operationId, pendingSubmission: true,
+        jobId: null, resultPending: false, syncPaused: false, error: "", readRevision: 0,
+        snapshot: { ...createRunningSnapshot("正在准备生成知识卡片"), status: "queued", startedAt: action.startedAt } });
+      return isCurrentVideo(state, action) ? { ...next, ...knowledgeCardsForSelection(next, action.seriesId, action.videoId) } : next;
+    }
+    case "knowledge_cards_generation_submitted":
+    case "knowledge_cards_generation_progress_updated": {
+      if (!matchesKnowledgeCardsTask(state, action)) return state;
+      const existing = state.knowledgeCardsTasksByKey[buildVideoKey(action.seriesId, action.videoId)];
+      const snapshot = {
+          ...existing.snapshot,
           ...action.snapshot,
-          startedAt: action.snapshot.startedAt ?? state.knowledgeCardsGenerationProgress?.startedAt,
-        },
+          startedAt: action.snapshot?.startedAt ?? existing.snapshot?.startedAt,
       };
-    case "knowledge_cards_loaded":
+      if (["completed", "failed", "cancelled"].includes(existing.snapshot?.status)
+        && isGenerationSnapshotActive(snapshot)) return state;
+      const next = updateKnowledgeCardsTask(state, action, { snapshot, jobId: action.jobId ?? existing.jobId,
+        pendingSubmission: false, resultPending: snapshot.status === "completed", error: "" });
+      return isCurrentVideo(state, action) ? { ...next, ...knowledgeCardsForSelection(next, action.seriesId, action.videoId) } : next;
+    }
+    case "knowledge_cards_generation_failed":
+    case "knowledge_cards_sync_paused": {
+      if (!matchesKnowledgeCardsTask(state, action)) return state;
+      const paused = action.type === "knowledge_cards_sync_paused";
+      const next = updateKnowledgeCardsTask(state, action, { pendingSubmission: false, syncPaused: paused,
+        resultPending: paused && Boolean(action.completed), error: action.message,
+        ...(paused ? {} : { snapshot: { status: action.status ?? "failed", error: action.message } }) });
+      return isCurrentVideo(state, action) ? { ...next, ...knowledgeCardsForSelection(next, action.seriesId, action.videoId) } : next;
+    }
+    case "knowledge_cards_load_failed":
+      if (!isCurrentVideo(state, action) || (action.requestId != null && action.requestId !== state.knowledgeCardsReadRequestId)) return state;
+      return { ...state, knowledgeCardsLoading: false, knowledgeCardsError: action.message, knowledgeCardsReadRequestId: null };
+    case "knowledge_cards_retry_requested": {
+      if (state.selectedContextType !== "video" || state.knowledgeCardsLoading || !state.knowledgeCardsError) return state;
+      const scope = { seriesId: state.selectedSeriesId, videoId: state.selectedVideoId };
+      const task = state.knowledgeCardsTasksByKey?.[buildVideoKey(scope.seriesId, scope.videoId)];
+      const next = task?.syncPaused ? updateKnowledgeCardsTask(state, scope, { syncPaused: false, error: "", readRevision: (task.readRevision ?? 0) + 1 }) : state;
+      return { ...next, knowledgeCardsError: "", knowledgeCardsReadRevision: (state.knowledgeCardsReadRevision ?? 0) + 1,
+        ...(task?.syncPaused ? knowledgeCardsForSelection(next, scope.seriesId, scope.videoId) : {}) };
+    }
+    case "knowledge_cards_loaded": {
+      let next = state;
+      if (action.operationId != null) {
+        if (!matchesKnowledgeCardsTask(state, action)) return state;
+        next = updateKnowledgeCardsTask(state, action, { pendingSubmission: false, resultPending: false, syncPaused: false, error: "",
+          snapshot: { status: "completed", progress: 100 } });
+      } else {
+        if (!isCurrentVideo(state, action) || (action.requestId != null && action.requestId !== state.knowledgeCardsReadRequestId)) return state;
+        const task = state.knowledgeCardsTasksByKey?.[buildVideoKey(action.seriesId, action.videoId)];
+        if (action.generationId !== undefined && action.generationId !== (task?.operationId ?? null)) return state;
+      }
+      const videoKey = buildVideoKey(action.seriesId ?? state.selectedSeriesId, action.videoId ?? state.selectedVideoId);
+      next = { ...next, knowledgeCardsByVideoKey: { ...next.knowledgeCardsByVideoKey, [videoKey]: action.cards } };
+      if (!isCurrentVideo(state, action)) return next;
       return {
-        ...state,
+        ...next,
         knowledgeCards: action.cards,
         knowledgeCardsLoading: false,
         knowledgeCardsGenerating: false,
         knowledgeCardsGenerationProgress: null,
+        knowledgeCardsReadRequestId: null,
+        knowledgeCardsError: "",
         knowledgeCardsFeedback:
           action.feedbackMessage == null
             ? state.knowledgeCardsFeedback
@@ -1086,14 +1193,13 @@ export function workspaceReducer(state, action) {
             },
           },
       };
+    }
     case "knowledge_cards_cleared":
       return {
         ...state,
+        ...knowledgeCardsForSelection(state, state.selectedContextType === "video" ? state.selectedSeriesId : null,
+          state.selectedContextType === "video" ? state.selectedVideoId : null),
         knowledgeCards: null,
-        knowledgeCardsLoading: false,
-        knowledgeCardsGenerating: false,
-        knowledgeCardsGenerationProgress: null,
-        knowledgeCardsFeedback: null,
       };
     case "knowledge_cards_feedback_cleared":
       return {
@@ -1120,21 +1226,34 @@ export function workspaceReducer(state, action) {
         notesLoading: false,
       };
     case "note_save_started":
+      if (action.seriesId != null && (state.selectedSeriesId !== action.seriesId || state.selectedVideoId !== action.videoId)) return state;
       return {
         ...state,
         savingNote: true,
-        error: "",
       };
+    case "note_update_failed":
+      if (state.selectedSeriesId !== action.seriesId || state.selectedVideoId !== action.videoId) return state;
+      return { ...state, savingNote: false };
     case "ai_summary_loading_started":
       return { ...state, aiSummaryLoading: true, error: "" };
     case "ai_summary_loaded":
-      return { ...state, aiSummary: action.summary, aiSummaryLoading: false, generatingAiSummary: false, error: "" };
+      return { ...state, aiSummary: action.summary, aiSummaryLoading: false, generatingAiSummary: false, aiSummaryNotice: "", error: "",
+        tools: state.tools && action.summary ? { ...state.tools, aiSummary: { ...state.tools.aiSummary, generated: true, status: "ready" } } : state.tools };
+    case "ai_summary_existing_loaded":
+      if (!matchesAiSummaryOperation(state.aiSummaryJobsByKey?.[buildVideoKey(action.seriesId, action.videoId)], action.expected)) return state;
+      return { ...state, aiSummary: action.summary, aiSummaryLoading: false };
+    case "ai_summary_loading_finished":
+      return { ...state, aiSummaryLoading: false };
     case "ai_summary_cleared":
       return { ...state, aiSummary: null, aiSummaryLoading: false, generatingAiSummary: false };
     case "ai_summary_generation_started":
-      return { ...state, generatingAiSummary: true, error: "" };
+      return { ...state, aiSummaryLoading: false, generatingAiSummary: true, aiSummaryNotice: "", error: "" };
+    case "ai_summary_generation_paused":
+      return { ...state, aiSummaryLoading: false, generatingAiSummary: false, aiSummaryNotice: "", error: "" };
+    case "ai_summary_sync_pending":
+      return state.aiSummaryNotice === action.message ? state : { ...state, aiSummaryLoading: false, aiSummaryNotice: action.message };
     case "ai_summary_generation_failed":
-      return { ...state, generatingAiSummary: false, error: action.message };
+      return { ...state, aiSummaryLoading: false, generatingAiSummary: false, aiSummaryNotice: "", error: action.message };
     case "note_created":
       return {
         ...state,
@@ -1151,17 +1270,21 @@ export function workspaceReducer(state, action) {
             notes: [action.note, ...state.notes.notes],
           },
       };
-    case "note_updated":
+    case "note_update_conflicted":
+    case "note_updated": {
+      if (action.seriesId != null && (state.selectedSeriesId !== action.seriesId || state.selectedVideoId !== action.videoId)) return state;
+      const previousNote = state.notes?.notes?.find((note) => note.id === action.note?.id);
+      const canReplace = previousNote && Number.isSafeInteger(action.note?.version) && action.note.version > 0
+        && (!Number.isSafeInteger(previousNote.version) || action.note.version >= previousNote.version);
       return {
         ...state,
         savingNote: false,
-        notes: state.notes == null
-          ? state.notes
-          : {
+        notes: canReplace ? {
             ...state.notes,
             notes: state.notes.notes.map((note) => (note.id === action.note.id ? action.note : note)),
-          },
+          } : state.notes,
       };
+    }
     case "note_deleted":
       return {
         ...state,
@@ -1185,6 +1308,9 @@ export function workspaceReducer(state, action) {
         selectedChapterId: action.chapterId ?? state.selectedChapterId,
       };
     case "player_seek_requested":
+      if (action.chatScopeKey && (action.chatScopeKey !== state.chatScopeKey
+          || action.contextType !== state.selectedContextType || action.seriesId !== state.selectedSeriesId
+          || action.videoId !== state.selectedVideoId)) return state;
       return {
         ...state,
         playerSeekRequest: {
@@ -1223,17 +1349,20 @@ export function workspaceReducer(state, action) {
       }, true);
       const nextSessionListsByScope = updateChatSessionMetaForScope(
         nextState.chatSessionListsByScope,
-        nextState.chatBaseScopeKey,
+        action.chatBaseScopeKey ?? nextState.chatBaseScopeKey,
         action.chatScopeKey,
         {
-          title: resolveNextSessionTitle(nextState.chatSessionListsByScope, nextState.chatBaseScopeKey, action.chatScopeKey, action.message),
+          title: resolveNextSessionTitle(nextState.chatSessionListsByScope, action.chatBaseScopeKey ?? nextState.chatBaseScopeKey, action.chatScopeKey, action.message),
           updatedAt: Date.now(),
+          temporary: false,
         },
       );
       persistChatSessionIdsByScope(nextState.chatSessionIdsByScope, nextSessionListsByScope, state.preferenceStorage);
       return {
         ...nextState,
         chatSessionListsByScope: nextSessionListsByScope,
+        chatRecoveryByScope: setRecoveredChatScope(nextState.chatRecoveryByScope, action.chatScopeKey, true),
+        chatErrorByScope: { ...nextState.chatErrorByScope, [action.chatScopeKey]: "" },
       };
     }
     case "chat_stream_event_received":
@@ -1803,7 +1932,17 @@ export function workspaceReducer(state, action) {
         videoDownloadProgress: null,
         videoDownloadError: null,
         videoDownloadErrorKey: null,
-        library: action.library,
+        library: action.library ?? updateVideoCardInLibrary(
+          state.library,
+          action.seriesId,
+          action.videoId,
+          (video) => ({
+            ...video,
+            isLinked: false,
+            is_linked: false,
+            status: video.processed ? "ready" : "pending",
+          }),
+        ),
       };
     case "video_download_failed":
       return {
@@ -1863,22 +2002,77 @@ export function workspaceReducer(state, action) {
           },
         generatingMindmapKey: null,
       });
+    case "chat_directory_loading_started":
+      return { ...state, chatDirectoryByScope: { ...state.chatDirectoryByScope,
+        [action.scopeKey]: { ...state.chatDirectoryByScope?.[action.scopeKey], loading: true, error: "", requestId: action.requestId } } };
+    case "chat_directory_loaded": {
+      const directory = state.chatDirectoryByScope?.[action.scopeKey];
+      if (action.requestId != null && directory?.requestId !== action.requestId) return state;
+      let nextLists = mergeChatSessionDirectory(state.chatSessionListsByScope, action.scopeKey, action.sessions,
+        state.chatRemovedSessionIdsByScope?.[action.scopeKey]);
+      const sessions = nextLists[action.scopeKey] ?? [];
+      const hasInteraction = state.chatPending || (state.chatThreads[state.chatScopeKey] ?? []).some((message) => message.role === "user");
+      const canChoose = !action.preserveSelection && !hasInteraction && state.chatBaseScopeKey === action.scopeKey
+        && state.chatScopeKey === action.requestedSessionId;
+      const preferredId = sessions.some((entry) => entry.id === action.preferredSessionId) ? action.preferredSessionId
+        : action.sessions.find((entry) => sessions.some((candidate) => candidate.id === entry.id))?.id;
+      const sessionId = canChoose && preferredId ? preferredId : state.chatScopeKey;
+      const switched = sessionId !== state.chatScopeKey;
+      if (switched && nextLists[action.scopeKey]?.some((entry) => entry.id === state.chatScopeKey && entry.temporary)) {
+        nextLists = removeChatSessionForScope(nextLists, action.scopeKey, state.chatScopeKey);
+      }
+      const nextIds = switched ? setChatSessionIdForScope(state.chatSessionIdsByScope, action.scopeKey, sessionId) : state.chatSessionIdsByScope;
+      const stored = persistChatSessionIdsByScope(nextIds, nextLists, state.preferenceStorage);
+      return { ...state, chatSessionIdsByScope: nextIds, chatSessionListsByScope: nextLists,
+        chatDirectoryByScope: { ...state.chatDirectoryByScope, [action.scopeKey]: {
+          ...directory, loaded: true, loading: false, error: stored === false ? "会话已从服务读取，但浏览器索引未能缓存；历史仍保存在服务中。" : "" } },
+        ...(switched ? { chatScopeKey: sessionId, chatMessages: getChatMessagesForScope(state.chatThreads, sessionId),
+          chatRecoveryLoading: false, chatRecoveryRequestId: null,
+          contextUsage: getContextUsageForScope(state.contextUsageByScope, sessionId), contextUsageLoading: false } : {}) };
+    }
+    case "chat_directory_failed": {
+      const directory = state.chatDirectoryByScope?.[action.scopeKey];
+      if (action.requestId != null && directory?.requestId !== action.requestId) return state;
+      return { ...state, chatDirectoryByScope: { ...state.chatDirectoryByScope,
+        [action.scopeKey]: { ...directory, loading: false, error: action.message } } };
+    }
+    case "chat_request_failed":
+      return { ...state, chatPending: state.chatScopeKey === action.chatScopeKey ? false : state.chatPending,
+        chatErrorByScope: { ...state.chatErrorByScope, [action.chatScopeKey]: action.message } };
+    case "chat_usage_failed":
+      return { ...state, contextUsageLoading: state.chatScopeKey === action.chatScopeKey ? false : state.contextUsageLoading,
+        chatErrorByScope: { ...state.chatErrorByScope, [action.chatScopeKey]: action.message } };
     case "chat_pending_cleared":
       return {
         ...state,
-        chatPending: false,
+        chatPending: action.chatScopeKey == null || action.chatScopeKey === state.chatScopeKey ? false : state.chatPending,
       };
     case "chat_recovery_started":
+      if (action.chatScopeKey != null && action.chatScopeKey !== state.chatScopeKey) return state;
       return {
         ...state,
         chatRecoveryLoading: true,
+        chatRecoveryRequestId: action.requestId ?? null,
+        chatRecoveryErrorByScope: { ...state.chatRecoveryErrorByScope, [state.chatScopeKey]: "" },
       };
+    case "chat_recovery_failed":
+      if (action.chatScopeKey !== state.chatScopeKey || action.requestId !== state.chatRecoveryRequestId) return state;
+      return { ...state, chatRecoveryLoading: false, chatRecoveryRequestId: null,
+        chatRecoveryErrorByScope: { ...state.chatRecoveryErrorByScope, [action.chatScopeKey]: action.message } };
     case "chat_recovery_loaded": {
+      if (action.requestId != null && (action.chatScopeKey !== state.chatScopeKey || action.requestId !== state.chatRecoveryRequestId)) return state;
+      if (!action.replaceExisting && (state.chatThreads[action.chatScopeKey] ?? []).some((message) => message.role === "user")) {
+        return { ...state, chatRecoveryLoading: false, chatRecoveryRequestId: null,
+          chatRecoveryByScope: setRecoveredChatScope(state.chatRecoveryByScope, action.chatScopeKey, true) };
+      }
       const nextMessages =
         action.restored && action.messages.length ? action.messages : getChatMessagesForScope(state.chatThreads, action.chatScopeKey);
       return {
         ...state,
         chatRecoveryLoading: false,
+        chatRecoveryRequestId: null,
+        chatRecoveryErrorByScope: { ...state.chatRecoveryErrorByScope, [action.chatScopeKey]: "" },
+        chatErrorByScope: { ...state.chatErrorByScope, [action.chatScopeKey]: "" },
         chatRecoveryByScope: setRecoveredChatScope(state.chatRecoveryByScope, action.chatScopeKey, true),
         chatThreads: action.restored && action.messages.length
           ? setChatMessagesForScope(state.chatThreads, action.chatScopeKey, action.messages)
@@ -1908,12 +2102,15 @@ export function workspaceReducer(state, action) {
         chatThreads: setChatMessagesForScope(state.chatThreads, action.sessionId, createWelcomeChatMessages()),
         chatRecoveryByScope: setRecoveredChatScope(state.chatRecoveryByScope, action.sessionId, true),
         chatPending: false,
+        chatRecoveryLoading: false,
+        chatRecoveryRequestId: null,
         contextUsage: null,
         contextUsageLoading: false,
         error: "",
       };
     }
     case "chat_session_selected": {
+      if (!getChatSessionMetaForScope(state.chatSessionListsByScope, action.chatBaseScopeKey, action.sessionId)) return state;
       const chatSessionIdsByScope = setChatSessionIdForScope(
         state.chatSessionIdsByScope,
         action.chatBaseScopeKey,
@@ -1928,6 +2125,7 @@ export function workspaceReducer(state, action) {
         chatMessages: getChatMessagesForScope(state.chatThreads, action.sessionId),
         chatPending: false,
         chatRecoveryLoading: false,
+        chatRecoveryRequestId: null,
         contextUsage: getContextUsageForScope(state.contextUsageByScope, action.sessionId),
         contextUsageLoading: false,
       };
@@ -1941,26 +2139,31 @@ export function workspaceReducer(state, action) {
       const nextChatThreads = removeScopedValue(state.chatThreads, action.sessionId);
       const nextChatRecoveryByScope = removeScopedValue(state.chatRecoveryByScope, action.sessionId);
       const nextContextUsageByScope = removeScopedValue(state.contextUsageByScope, action.sessionId);
+      const remainingIds = { ...state.chatSessionIdsByScope };
+      if (remainingIds[action.chatBaseScopeKey] === action.sessionId) delete remainingIds[action.chatBaseScopeKey];
       const resolvedSessions = resolveChatSessionsForScope(
-        state.chatSessionIdsByScope,
+        remainingIds,
         nextSessionListsByScope,
         action.chatBaseScopeKey,
       );
       persistChatSessionIdsByScope(resolvedSessions.chatSessionIdsByScope, resolvedSessions.chatSessionListsByScope, state.preferenceStorage);
+      const currentRemoved = state.chatBaseScopeKey === action.chatBaseScopeKey && state.chatScopeKey === action.sessionId;
       return {
         ...state,
-        chatPending: false,
+        chatPending: currentRemoved ? false : state.chatPending,
+        chatRemovedSessionIdsByScope: { ...state.chatRemovedSessionIdsByScope, [action.chatBaseScopeKey]: [
+          ...(state.chatRemovedSessionIdsByScope?.[action.chatBaseScopeKey] ?? []), action.sessionId] },
+        chatRecoveryErrorByScope: removeScopedValue(state.chatRecoveryErrorByScope, action.sessionId),
+        chatErrorByScope: removeScopedValue(state.chatErrorByScope, action.sessionId),
         chatSessionIdsByScope: resolvedSessions.chatSessionIdsByScope,
         chatSessionListsByScope: resolvedSessions.chatSessionListsByScope,
-        chatScopeKey: resolvedSessions.activeSessionId,
-        chatMessages: getChatMessagesForScope(nextChatThreads, resolvedSessions.activeSessionId),
+        chatScopeKey: currentRemoved ? resolvedSessions.activeSessionId : state.chatScopeKey,
+        chatMessages: currentRemoved ? getChatMessagesForScope(nextChatThreads, resolvedSessions.activeSessionId) : state.chatMessages,
         chatThreads: nextChatThreads,
         chatRecoveryByScope: nextChatRecoveryByScope,
         contextUsageByScope: nextContextUsageByScope,
-        contextUsage: getContextUsageForScope(nextContextUsageByScope, resolvedSessions.activeSessionId),
-        contextUsageLoading: false,
-        chatRecoveryLoading: false,
-        error: "",
+        ...(currentRemoved ? { contextUsage: getContextUsageForScope(nextContextUsageByScope, resolvedSessions.activeSessionId),
+          contextUsageLoading: false, chatRecoveryLoading: false, chatRecoveryRequestId: null, error: "" } : {}),
       };
     }
     case "context_usage_loading_started":
@@ -1971,9 +2174,9 @@ export function workspaceReducer(state, action) {
     case "context_usage_loaded":
       return {
         ...state,
-        contextUsageLoading: false,
+        contextUsageLoading: state.chatScopeKey === action.chatScopeKey ? false : state.contextUsageLoading,
         contextUsage:
-          action.currentScopeKey === action.chatScopeKey
+          state.chatScopeKey === action.chatScopeKey
             ? action.usage
             : state.contextUsage,
         contextUsageByScope: setContextUsageForScope(state.contextUsageByScope, action.chatScopeKey, action.usage),
@@ -1984,21 +2187,35 @@ export function workspaceReducer(state, action) {
         knowledgeMemorySnapshot: action.snapshot,
       };
     case "series_mindmap_loading_started":
-      return { ...state, seriesMindmapLoading: true, error: "" };
+      if (!matchesMindmapRead(state, action, true)) return state;
+      return { ...state, seriesMindmapLoading: true, seriesMindmapError: "", seriesMindmapReadRequestId: action.requestId ?? null };
 
     case "series_mindmap_loaded":
+      if (!matchesMindmapRead(state, action, true)) return state;
       return {
         ...state,
         seriesMindmap: action.mindmap,
         seriesMindmapLoading: false,
+        seriesMindmapError: "",
+        seriesMindmapReadRequestId: null,
         seriesSelectedNodeId: action.mindmap?.children?.[0]?.id ?? action.mindmap?.id ?? null,
       };
+
+    case "series_mindmap_load_failed":
+      if (!matchesMindmapRead(state, action, true)) return state;
+      return { ...state, seriesMindmapLoading: false, seriesMindmapError: action.message, seriesMindmapReadRequestId: null };
+
+    case "series_mindmap_retry_requested":
+      if (state.selectedContextType !== "series" || !state.selectedSeriesId || state.seriesMindmapLoading) return state;
+      return { ...state, seriesMindmapReadRevision: (state.seriesMindmapReadRevision ?? 0) + 1 };
 
     case "series_mindmap_cleared":
       return {
         ...state,
         seriesMindmap: null,
         seriesMindmapLoading: false,
+        seriesMindmapError: "",
+        seriesMindmapReadRequestId: null,
         seriesSelectedNodeId: null,
       };
 
@@ -2014,6 +2231,9 @@ export function workspaceReducer(state, action) {
       return {
         ...state,
         seriesMindmap: action.mindmap,
+        seriesMindmapError: "",
+        seriesMindmapReadRequestId: null,
+        seriesMindmapLoading: false,
         generatingSeriesMindmap: false,
         seriesSelectedNodeId: action.mindmap?.children?.[0]?.id ?? action.mindmap?.id ?? null,
       };

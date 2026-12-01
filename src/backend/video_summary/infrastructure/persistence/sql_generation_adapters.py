@@ -4,14 +4,20 @@ from __future__ import annotations
 from backend.video_summary.generation.errors import MediaSourceUnavailableError
 
 import json
+import math
 import shutil
 from pathlib import Path
 from uuid import uuid4
 
 from backend.core.citations import CitationReference
 from backend.core.preferences import current_preferences
+from backend.shared.cache_safety import require_cache_path
+from backend.shared.filesystem import atomic_write_text
 from backend.video_summary.domain.models import ManualTranscriptInput
+from backend.video_summary.library.models import AiSummaryVisualEvidenceDTO
 from backend.video_summary.generation.ports import ProgressReporter
+from backend.video_summary.generation.checkpoints import clear_generation_checkpoints
+from backend.video_summary.infrastructure.persistence.execution_context import current_execution_claim
 from backend.video_summary.infrastructure.persistence.sql_video_workspace import SqlVideoWorkspace
 from backend.video_summary.infrastructure.video_summary_workflow import ConfiguredVideoSummaryWorkflow
 from backend.video_summary.infrastructure.mindmap_workflow import ConfiguredMindmapWorkflow
@@ -38,11 +44,12 @@ class SqlBackedVideoSummaryGenerator:
         processing_mode: str = "summary",
         ai_summary_template: str | None = None,
         job_id: str | None = None,
+        checkpoint_job_id: str | None = None,
         worker_id: str | None = None,
         lease_token: str | None = None,
     ) -> None:
         if progress_reporter is not None:
-            progress_reporter.update("prepare", 1.0, "正在准备生成素材")
+            progress_reporter.update("prepare", None, "正在准备生成素材")
         source = self._workspace.get_video_source(series_id, video_id)
         if source is None:
             raise MediaSourceUnavailableError("视频原媒体不可用，请重新上传后再处理。")
@@ -51,8 +58,21 @@ class SqlBackedVideoSummaryGenerator:
             ai_summary_template = str((current_preferences() or {}).get("ai_summary_template") or "general")
         output_dir = self._temp_root / "generation" / video_id / uuid4().hex
         cache_dir = self._workspace.cache_root / "generation-stages" / video_id
+        claim = current_execution_claim()
+        checkpoint_job_id = checkpoint_job_id or job_id or (
+            claim.id if claim is not None else None
+        )
         try:
-            await self._workflow.run(source.source_path, output_dir, cache_dir=cache_dir, source_url=source.source_url, progress_reporter=progress_reporter, transcript_enhancement_enabled=transcript_enhancement_enabled, manual_transcript=manual_transcript, use_saved_manual_transcript=use_saved_manual_transcript, processing_mode=processing_mode, ai_summary_template=ai_summary_template)
+            saved_transcript = None
+            if processing_mode == "summary" and manual_transcript is None and use_saved_manual_transcript:
+                saved_transcript = self._workspace.get_saved_transcript_artifact(series_id, video_id)
+                if saved_transcript is not None:
+                    # The workflow's saved-transcript reader uses output_dir. SQL
+                    # jobs create a fresh directory, so bridge the committed SQL
+                    # content into it before invoking that reader.
+                    atomic_write_text(output_dir / "transcript.cleaned.json",
+                        json.dumps(saved_transcript, ensure_ascii=False, allow_nan=False))
+            await self._workflow.run(source.source_path, output_dir, cache_dir=cache_dir, source_url=source.source_url, video_title=source.title, progress_reporter=progress_reporter, transcript_enhancement_enabled=transcript_enhancement_enabled, manual_transcript=manual_transcript, use_saved_manual_transcript=use_saved_manual_transcript, processing_mode=processing_mode, ai_summary_template=ai_summary_template, checkpoint_job_id=checkpoint_job_id)
             transcript_path = output_dir / "transcript.cleaned.json"
             summary_path = output_dir / "summary.json"
             if not transcript_path.is_file():
@@ -67,8 +87,8 @@ class SqlBackedVideoSummaryGenerator:
             payload = {
                 "transcript": {
                     "language": str(transcript.get("language") or "und"),
-                    "source_type": "generated",
-                    "duration_ms": round(float(transcript.get("duration_seconds") or 0) * 1000),
+                    "source_type": saved_transcript["source_type"] if saved_transcript is not None else "generated",
+                    "duration_ms": round(float((saved_transcript if saved_transcript is not None else transcript).get("duration_seconds") or 0) * 1000),
                     "segments": [
                         {"start_ms": round(float(item["start_seconds"]) * 1000), "end_ms": round(float(item["end_seconds"]) * 1000), "text": str(item["text"])}
                         for item in transcript.get("segments", []) if isinstance(item, dict)
@@ -101,15 +121,21 @@ class SqlBackedVideoSummaryGenerator:
             for manifest in (output_dir / 'visual_frame_pool').glob('*/manifest.json'):
                 pool = json.loads(manifest.read_text(encoding='utf-8'))
                 for filename in pool['images']:
-                    if Path(filename).name != filename:
+                    if not isinstance(filename, str) or Path(filename).name != filename or filename in {"", ".", ".."}:
                         raise ValueError('Invalid visual frame-pool filename.')
+                    frame_path = manifest.parent / 'grids' / filename
+                    if not frame_path.is_file() and pool.get('version') is None:
+                        frame_path = manifest.parent / filename
+                    require_cache_path(manifest.parent, frame_path)
                     self._workspace.save_generated_artifact(video_id=video_id, kind='visual_frame',
-                        source_path=manifest.parent/filename, media_type='image/jpeg')
+                        source_path=frame_path, media_type='image/jpeg')
                 self._workspace.save_generated_artifact(video_id=video_id, kind='visual_frame_manifest',
                     source_path=manifest, media_type='application/json')
             ai_summary_path = output_dir / "ai_summary.json"
             if ai_summary_path.is_file():
                 ai_summary = json.loads(ai_summary_path.read_text(encoding="utf-8"))
+                evidence_path = output_dir / "ai_summary.visual_evidence.json"
+                frames = _parse_ai_summary_visual_evidence(json.loads(evidence_path.read_text(encoding="utf-8"))) if evidence_path.is_file() else []
                 self._workspace.save_video_ai_summary(
                     series_id,
                     video_id,
@@ -120,27 +146,9 @@ class SqlBackedVideoSummaryGenerator:
                         for item in ai_summary.get("citations", [])
                         if isinstance(item, dict)
                     ],
+                    visual_evidence=frames,
                 )
-                evidence_path = output_dir / "ai_summary.visual_evidence.json"
-                if evidence_path.is_file():
-                    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
-                    from backend.video_summary.library.models import AiSummaryVisualEvidenceDTO
-
-                    self._workspace.save_video_ai_summary_visual_evidence(
-                        series_id,
-                        video_id,
-                        frames=[
-                            AiSummaryVisualEvidenceDTO(
-                                timestamp_seconds=float(item["timestamp_seconds"]),
-                                text=str(item["text"]),
-                            )
-                            for item in evidence.get("frames", [])
-                            if isinstance(item, dict)
-                            and isinstance(item.get("timestamp_seconds"), (int, float))
-                            and isinstance(item.get("text"), str)
-                            and item["text"].strip()
-                        ],
-                    )
+            clear_generation_checkpoints(cache_dir, checkpoint_job_id)
         finally:
             shutil.rmtree(output_dir, ignore_errors=True)
 
@@ -153,13 +161,13 @@ class SqlBackedVideoMindmapGenerator:
         self._workflow = workflow
         self._temp_root = temp_root
 
-    async def run(self, *, series_id: str, video_id: str, summary_data: dict[str, object], transcript_text: str = "", visual_evidence_text: str = "", visual_frame_paths=None, progress_reporter=None, max_depth: int | None = None) -> None:
+    async def run(self, *, series_id: str, video_id: str, summary_data: dict[str, object], transcript_text: str = "", visual_evidence_text: str = "", visual_frame_paths=None, progress_reporter=None, max_depth: int | None = None, visual_mode: str | None = None) -> None:
         title = self._workspace.get_video_title(series_id, video_id)
         if title is None:
             raise LookupError(f"video not found '{series_id}/{video_id}'")
         output_dir = self._temp_root / "mindmap" / video_id / uuid4().hex
         try:
-            await self._workflow.run(None, output_dir, summary_data, title=title, transcript_text=transcript_text, visual_evidence_text=visual_evidence_text, visual_frame_paths=visual_frame_paths, progress_reporter=progress_reporter, max_depth=max_depth)
+            await self._workflow.run(None, output_dir, summary_data, title=title, transcript_text=transcript_text, visual_evidence_text=visual_evidence_text, visual_frame_paths=visual_frame_paths, progress_reporter=progress_reporter, max_depth=max_depth, visual_mode=visual_mode)
             path = output_dir / "mindmap.json"
             if not path.is_file():
                 raise RuntimeError("Mindmap generation completed without a mindmap artifact.")
@@ -186,6 +194,23 @@ class SqlBackedSeriesMindmapGenerator:
             self._workspace.save_series_mindmap(series_id, mindmap=json.loads(path.read_text(encoding="utf-8")))
         finally:
             shutil.rmtree(output_dir, ignore_errors=True)
+
+
+def _parse_ai_summary_visual_evidence(payload: object) -> list[AiSummaryVisualEvidenceDTO]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("frames"), list):
+        raise ValueError("AI summary visual evidence artifact requires a frames array.")
+    frames = []
+    for item in payload["frames"]:
+        if not isinstance(item, dict):
+            raise ValueError("AI summary visual evidence artifact contains an invalid frame.")
+        timestamp = item.get("timestamp_seconds")
+        content = item.get("text")
+        if (isinstance(timestamp, bool) or not isinstance(timestamp, (int, float))
+            or not math.isfinite(timestamp) or timestamp < 0
+            or not isinstance(content, str) or not content.strip()):
+            raise ValueError("AI summary visual evidence requires a finite nonnegative timestamp and nonblank text.")
+        frames.append(AiSummaryVisualEvidenceDTO(timestamp_seconds=float(timestamp), text=content))
+    return frames
 
 
 def _chapters(summary: dict[str, object]) -> list[dict[str, object]]:

@@ -14,14 +14,17 @@ import mimetypes
 from pathlib import Path
 from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
+from srt import SRTParseError
 
 from backend.api.adapters.job_status import durable_status
 
-from fastapi import APIRouter, Body, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from backend.api.dependencies import JobRepositoryDep, WorkspaceServicesDep
+from backend.api.dependencies import JobRepositoryDep, WorkspaceServicesDep, get_workspace_context
+from backend.core.context import WorkspaceContext
 from backend.api.schemas.contracts import (
+    AiNoteTemplate,
     CancelSeriesSummariesRequest,
     CreateVideoNoteRequest,
     GenerateVideoAiSummaryRequest,
@@ -46,7 +49,9 @@ from backend.api.schemas.responses import (
 from backend.api.schemas.sse import stream_progress_events
 from backend.bilibili.ytdlp_bilibili import build_video_download_task_id
 from backend.video_summary.infrastructure.video_summary_runtime import AsrModelNotReadyError
-from backend.video_summary.infrastructure.persistence.control_plane_repository import ControlPlaneConflictError
+from backend.video_summary.infrastructure.persistence.control_plane_repository import (
+    AiSummaryActiveConflictError, AiSummaryRequestConflictError, ControlPlaneConflictError,
+)
 from backend.video_summary.domain.models import ManualTranscriptInput
 from backend.video_summary.generation.usecases.generate_summary import GenerateCancelledError
 from backend.video_summary.infrastructure.subtitle_transcripts import parse_srt_transcript
@@ -54,6 +59,8 @@ from backend.video_summary.library.markdown_exports import render_knowledge_card
 from backend.video_summary.library.markdown_exports import render_mixed_overview_markdown
 from backend.video_summary.library.markdown_exports import render_notes_markdown
 from backend.video_summary.library.markdown_exports import render_transcript_markdown
+from backend.video_summary.library.ai_summary_export import AiSummaryExportError, render_ai_summary_markdown
+from backend.video_summary.library.errors import VideoNoteVersionConflictError
 from backend.video_summary.library.subtitle_exports import render_srt, render_webvtt
 from backend.video_summary.generation.renderers import render_markdown
 from backend.video_summary.library.usecases.mutations import GenerationInProgressError
@@ -244,13 +251,16 @@ def export_video_summary_markdown(series_id: str, video_id: str, container: Work
 
 
 @router.get("/api/videos/{series_id}/{video_id}/exports/ai-summary.md")
-def export_video_ai_summary_markdown(series_id: str, video_id: str, container: WorkspaceServicesDep) -> Response:
+def export_video_ai_summary_markdown(series_id: str, video_id: str, request: Request, container: WorkspaceServicesDep) -> Response:
     """导出当前可编辑的 AI 概括 Markdown 文件。"""
     _ensure_video_exists(container, series_id, video_id)
     summary = container.get_video_ai_summary.run(series_id, video_id)
     if summary is None:
         raise HTTPException(status_code=404, detail=f"ai summary not found for video '{series_id}/{video_id}'")
-    markdown = f"# {summary.title.strip()}\n\n{summary.content.strip()}\n"
+    try:
+        markdown = render_ai_summary_markdown(summary, base_url=str(request.base_url))
+    except AiSummaryExportError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     return _markdown_response(markdown, _export_filename(video_id, "ai-summary"))
 
 
@@ -544,7 +554,8 @@ def get_video_knowledge_cards(
     video_cards = container.get_video_cards.run(series_id, video_id)
     if video_cards is None:
         raise HTTPException(status_code=404, detail=f"knowledge cards not found for video '{series_id}/{video_id}'")
-    return VideoKnowledgeCardsResponse.from_model(video_cards)
+    transcript = container.get_video_transcript.run(series_id, video_id)
+    return VideoKnowledgeCardsResponse.from_model(video_cards, transcript)
 
 
 @router.post("/api/videos/{series_id}/{video_id}/knowledge-cards/generate")
@@ -641,27 +652,23 @@ def generate_video_ai_summary(
     container: WorkspaceServicesDep,
     job_repository: JobRepositoryDep,
     request: GenerateVideoAiSummaryRequest = Body(default_factory=GenerateVideoAiSummaryRequest),
+    context: WorkspaceContext = Depends(get_workspace_context),
 ) -> JSONResponse:
+    if context.workspace_id != container.workspace_id:
+        raise HTTPException(status_code=404, detail="未找到该视频。")
     try:
-        submitted = job_repository.submit(
-            workspace_id=container.workspace_id,
-            resource_type="video",
-            resource_id=video_id,
-            operation="generate_video_ai_summary",
-            request_payload={"series_id": series_id, "video_id": video_id, "template": request.template},
-            active_key=f"video:{video_id}:generate_video_ai_summary",
-            idempotency_scope_id=None,
-            idempotency_key=None,
+        submitted = job_repository.submit_video_ai_summary(
+            context, series_id=series_id, video_id=video_id, template=request.template,
+            request_id=str(request.request_id) if request.request_id is not None else None,
         )
+    except AiSummaryRequestConflictError as error:
+        raise HTTPException(status_code=409, detail={"code": "ai_summary_request_conflict", "message": str(error)}) from error
+    except AiSummaryActiveConflictError as error:
+        raise HTTPException(status_code=409, detail={"code": "ai_summary_active_conflict", "message": str(error)}) from error
     except ControlPlaneConflictError as error:
-        active = job_repository.active_for_resource(
-            workspace_id=container.workspace_id,
-            resource_id=video_id,
-            operation="generate_video_ai_summary",
-        )
-        if active is None:
-            raise HTTPException(status_code=409, detail=str(error)) from error
-        submitted = active
+        raise HTTPException(status_code=409, detail={"code": "ai_summary_active_conflict", "message": "该视频的生成提交发生冲突，请确认任务状态后再操作。"}) from error
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail="未找到该视频。") from error
     return JSONResponse(
         status_code=202,
         content={
@@ -751,7 +758,7 @@ def update_video_note(
         series_id: 系列 ID。
         video_id: 视频 ID。
         note_id: 笔记 ID。
-        request: 包含更新后 title 和 content 的请求体。
+        request: 包含更新后 title、content 和底稿 expected_version 的请求体。
         container: FastAPI 依赖注入的 API 容器。
 
     Returns:
@@ -760,6 +767,7 @@ def update_video_note(
     Raises:
         HTTPException(400): 输入参数无效。
         HTTPException(404): 视频或笔记不存在。
+        HTTPException(409): 底稿已过期，响应包含当前已保存的笔记。
     """
     try:
         note = container.update_video_note.run(
@@ -768,7 +776,14 @@ def update_video_note(
             note_id,
             title=request.title,
             content=request.content,
+            expected_version=request.expected_version,
         )
+    except VideoNoteVersionConflictError as error:
+        raise HTTPException(status_code=409, detail={
+            "code": "note_version_conflict",
+            "message": str(error),
+            "current_note": VideoNoteResponse.from_model(error.current_note).model_dump(mode="json"),
+        }) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -958,6 +973,7 @@ async def upload_srt_and_generate_video_summary(
     series_id: str,
     video_id: str,
     file: UploadFile = File(...),
+    ai_summary_template: AiNoteTemplate = Query(default="general"),
     http_request: Request = None,
     container: WorkspaceServicesDep = None,
     job_repository: JobRepositoryDep = None,
@@ -972,7 +988,7 @@ async def upload_srt_and_generate_video_summary(
         raise HTTPException(status_code=400, detail="SRT 文件必须使用 UTF-8 编码") from error
     try:
         parse_srt_transcript(raw_srt)
-    except (ValueError, TypeError) as error:
+    except (ValueError, TypeError, SRTParseError) as error:
         raise HTTPException(status_code=400, detail=f"SRT 解析失败：{error}") from error
 
     _ensure_source_media_available(_require_video_source(container, series_id, video_id))
@@ -983,6 +999,7 @@ async def upload_srt_and_generate_video_summary(
         video_id=video_id,
         processing_mode="summary",
         transcript_enhancement_enabled=None,
+        ai_summary_template=ai_summary_template,
         idempotency_key=http_request.headers.get("Idempotency-Key") if http_request is not None else None,
         manual_transcript={"raw_srt": raw_srt, "filename": filename},
     )
@@ -993,6 +1010,7 @@ async def restore_automatic_transcript_and_generate_video_summary(
     series_id: str,
     video_id: str,
     http_request: Request,
+    ai_summary_template: AiNoteTemplate = Query(default="general"),
     container: WorkspaceServicesDep = None,
     job_repository: JobRepositoryDep = None,
 ) -> JSONResponse:
@@ -1005,6 +1023,7 @@ async def restore_automatic_transcript_and_generate_video_summary(
         video_id=video_id,
         processing_mode="summary",
         transcript_enhancement_enabled=None,
+        ai_summary_template=ai_summary_template,
         idempotency_key=http_request.headers.get("Idempotency-Key"),
         use_saved_manual_transcript=False,
     )
@@ -1076,6 +1095,8 @@ def generate_series_summaries(
                 "processing_mode": processing_mode,
                 "transcript_enhancement_enabled": None if request is None else request.transcript_enhancement_enabled,
                 "run_id": None if request is None else request.run_id,
+                **({"ai_summary_template": request.ai_summary_template}
+                   if request is not None and request.ai_summary_template is not None else {}),
             },
             active_key=f"series:{series_id}:generate_series_batch",
             idempotency_scope_id=None,

@@ -8,6 +8,7 @@ from .schemas import (
     MultimodalSummaryPayload,
     TranscriptEnhancementPayload,
     TranscriptSegmentPayload,
+    TranscriptTermCorrectionPayload,
     VisualEvidenceFramePayload,
     VisualEvidencePayload,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "MultimodalSummaryPayload",
     "TranscriptEnhancementPayload",
     "TranscriptSegmentPayload",
+    "TranscriptTermCorrectionPayload",
     "VisualEvidenceFramePayload",
     "VisualEvidencePayload",
     "build_chunk_prompt",

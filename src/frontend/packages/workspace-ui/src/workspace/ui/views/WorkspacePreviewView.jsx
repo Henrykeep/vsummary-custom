@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { DEFAULT_SUBTITLE_STYLE, WorkspaceNativeSubtitleSettings } from "../WorkspaceNativeSubtitleSettings";
 import { WorkspaceSubtitleDisplay } from "../WorkspaceSubtitleDisplay";
 import { useNativeFullscreenSubtitles } from "../useNativeFullscreenSubtitles";
+import { WorkspaceVideoControls } from "../shared/WorkspaceVideoControls";
+import "../workspaceVideoPlayer.css";
 
 export function WorkspacePreviewView({ previewSource, previewSubtitleSource = null, previewSeekRequest }) {
   const previewVideoRef = useRef(null);
@@ -14,6 +16,7 @@ export function WorkspacePreviewView({ previewSource, previewSubtitleSource = nu
     subtitleTrackRef,
     subtitleSource: previewSubtitleSource,
     subtitlesEnabled,
+    mediaSource: previewSource,
   });
 
   useEffect(() => {
@@ -50,9 +53,9 @@ export function WorkspacePreviewView({ previewSource, previewSubtitleSource = nu
   }, [previewSeekRequest, previewSource]);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="workspace-preview-document">
       {previewSubtitleSource ? (
-        <div className="flex justify-end">
+        <div className="mb-2 flex justify-end">
             <WorkspaceNativeSubtitleSettings
               subtitlesEnabled={subtitlesEnabled}
               onSubtitlesEnabledChange={setSubtitlesEnabled}
@@ -61,14 +64,14 @@ export function WorkspacePreviewView({ previewSource, previewSubtitleSource = nu
             />
         </div>
       ) : null}
-      <div className="workspace-elevated-panel relative overflow-hidden rounded-3xl border bg-black shadow-sm">
+      <div className="relative overflow-hidden rounded-t-lg bg-black">
         <video
           key={previewSource}
           ref={previewVideoRef}
           className="h-full w-full max-h-[72dvh] bg-black"
           controls
-          controlsList="nodownload noplaybackrate noremoteplayback"
-          disablePictureInPicture
+          controlsList="nodownload noremoteplayback"
+          playsInline
           preload="metadata"
         >
           <source src={previewSource} />
@@ -85,6 +88,7 @@ export function WorkspacePreviewView({ previewSource, previewSubtitleSource = nu
         {!nativeFullscreen ? (
           <WorkspaceSubtitleDisplay
             videoRef={previewVideoRef}
+            mediaSource={previewSource}
             subtitleTrackRef={subtitleTrackRef}
             subtitleSource={previewSubtitleSource}
             enabled={subtitlesEnabled}
@@ -92,6 +96,7 @@ export function WorkspacePreviewView({ previewSource, previewSubtitleSource = nu
           />
         ) : null}
       </div>
+      {previewSource ? <WorkspaceVideoControls videoRef={previewVideoRef} mediaSource={previewSource} /> : null}
     </div>
   );
 }

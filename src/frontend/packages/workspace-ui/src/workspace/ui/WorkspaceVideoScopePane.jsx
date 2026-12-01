@@ -2,12 +2,28 @@ import { WorkspaceReadingPane } from "./WorkspaceReadingPane";
 
 export function WorkspaceVideoScopePane({
   page,
+  learning = null,
+  aiSummaryTemplate,
+  onAiSummaryTemplateChange,
+  showLearningProgress = false,
+  practiceEntry = null,
+  readingTarget = null,
+  readingReturn = null,
+  onReadingReturnConsumed = null,
+  onPrepareQuestion = null,
+  onOpenReadingMarks = null,
+  onOpenReadingReference = null,
+  onOpenSearchSourcePreview = null,
+  readingGuideRequest = null,
   playbackTime = null,
   followOverviewPlayback = false,
   onFollowOverviewPlaybackChange = () => {},
   onProcessLinkedVideo = null,
   onExternalSeek = null,
+  onOpenSeekReference = null,
   onOpenVideoSummary = null,
+  onOpenPracticeVideo = null,
+  sourcePanelId = null,
   panelToolId = "studio",
   onPanelSelectTool = null,
   embeddedInStudioPanel = false,
@@ -18,7 +34,7 @@ export function WorkspaceVideoScopePane({
     if (!reference) {
       return;
     }
-    chat.openCitationReference?.(reference);
+    chat.openCitationReference?.({ ...reference, ...(sourcePanelId ? { sourcePanelId } : {}) });
     if (
       Number.isFinite(reference.seconds)
       && (!reference.videoId || reference.videoId === shell.selectedVideo?.id)
@@ -30,25 +46,46 @@ export function WorkspaceVideoScopePane({
   return (
     <WorkspaceReadingPane
       ui={shell.ui}
+      learning={learning}
+      showLearningProgress={showLearningProgress}
+      practiceEntry={practiceEntry}
+      onOpenPracticeIssueEntry={actions.openPracticeIssueEntry}
+      readingTarget={readingTarget}
+      readingReturn={readingReturn}
+      onReadingReturnConsumed={onReadingReturnConsumed}
+      readingGuideRequest={readingGuideRequest}
+      onPrepareQuestion={onPrepareQuestion}
+      onOpenReadingMarks={onOpenReadingMarks}
+      onOpenReadingReference={onOpenReadingReference}
+      onOpenSearchSourcePreview={onOpenSearchSourcePreview}
       tools={shell.tools}
       library={shell.library}
       chat={chat}
       summary={shell.summary}
+      videoContentRead={shell.videoContentRead}
+      onRetryVideoContent={actions.retryVideoContent}
       playbackTime={playbackTime}
       followOverviewPlayback={followOverviewPlayback}
       onFollowOverviewPlaybackChange={onFollowOverviewPlaybackChange}
       mindmap={shell.mindmap}
+      mindmapError={shell.mindmapError}
       seriesMindmap={shell.seriesMindmap}
+      seriesMindmapError={shell.seriesMindmapError}
       seriesMindmapAvailable={shell.seriesMindmapAvailable}
       seriesMindmapLoading={generation.seriesMindmapLoading}
       seriesOverviewSummariesByVideoId={shell.seriesOverviewSummariesByVideoId}
       seriesOverviewLoading={generation.seriesOverviewLoading}
+      seriesOverviewStatusByVideoId={shell.seriesOverviewStatusByVideoId}
+      onRetrySeriesOverview={shell.retrySeriesOverview}
       generatingSeriesMindmap={generation.generatingSeriesMindmap}
       mindmapGenerationProgress={generation.mindmapGenerationProgress}
       knowledgeCards={shell.knowledgeCards}
       knowledgeCardsGenerating={shell.knowledgeCardsGenerating}
       knowledgeCardsGenerationProgress={shell.knowledgeCardsGenerationProgress}
       knowledgeCardsFeedback={shell.knowledgeCardsFeedback}
+      knowledgeCardsError={shell.knowledgeCardsError}
+      knowledgeCardsRecoveryPending={shell.knowledgeCardsRecoveryPending}
+      onRetryKnowledgeCards={actions.retryKnowledgeCards}
       notes={shell.notes}
       activeSeries={shell.activeSeries}
       selectedVideo={shell.selectedVideo}
@@ -59,12 +96,15 @@ export function WorkspaceVideoScopePane({
       citationFocus={shell.citationFocus}
       onSeek={(request) => {
         if (shell.selectedVideo?.id && Number.isFinite(request?.seconds)) {
-          openReference({
+          const reference = {
             videoId: shell.selectedVideo.id,
             seconds: request.seconds,
             endSeconds: request.endSeconds ?? request.seconds,
             chapterTitle: request.chapterTitle ?? "",
-          });
+            ...(request.readingReturn ? { readingReturn: request.readingReturn } : {}),
+          };
+          if (onOpenSeekReference) onOpenSeekReference(reference);
+          else openReference(reference);
         } else {
           shell.player.seekToTime(request);
           onExternalSeek?.(request);
@@ -79,15 +119,20 @@ export function WorkspaceVideoScopePane({
       notesLoading={generation.notesLoading}
       savingNote={generation.savingNote}
       aiSummary={shell.aiSummary}
+      aiSummaryTemplate={aiSummaryTemplate}
+      onAiSummaryTemplateChange={onAiSummaryTemplateChange}
       aiSummaryLoading={generation.aiSummaryLoading}
       generatingAiSummary={generation.generatingAiSummary}
+      aiSummaryNotice={generation.aiSummaryNotice}
+      aiSummaryOperation={generation.aiSummaryOperation}
       isGeneratingMindmapSelectedVideo={generation.isGeneratingMindmap}
       isGeneratingSelectedVideo={generation.isGeneratingSummary}
       onSelectTool={(toolId) => onPanelSelectTool?.(toolId)}
       onSelectVideo={actions.selectVideo}
       onOpenVideoSummary={onOpenVideoSummary}
+      onOpenPracticeVideo={onOpenPracticeVideo}
       onFocusNode={(node) => {
-        actions.focusNode(node);
+        actions.focusNode(node, sourcePanelId);
         if (Number.isFinite(node?.start_seconds)) {
           onExternalSeek?.({
             seconds: node.start_seconds,
@@ -97,10 +142,14 @@ export function WorkspaceVideoScopePane({
         }
       }}
       onGenerateMindmap={actions.generateMindmap}
+      onRetryMindmap={actions.retryMindmap}
       onGenerateSeriesMindmap={actions.generateSeriesMindmap}
+      onRetrySeriesMindmap={actions.retrySeriesMindmap}
       onGenerateKnowledgeCards={actions.generateKnowledgeCards}
       onClearKnowledgeCardsFeedback={actions.clearKnowledgeCardsFeedback}
       onGenerateAiSummary={actions.generateAiSummary}
+      onResumeAiSummary={actions.resumeAiSummary}
+      onForgetAiSummary={actions.forgetAiSummary}
       onUpdateAiSummary={actions.updateAiSummary}
       onCreateNote={actions.createNote}
       onUpdateNote={actions.updateNote}

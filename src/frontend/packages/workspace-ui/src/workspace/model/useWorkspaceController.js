@@ -14,6 +14,10 @@ import { isPlaygroundSeries, PLAYGROUND_SERIES_ID } from "./workspaceControllerC
 import { buildVideoKey } from "./workspaceControllerUtils";
 import { workspaceReducer } from "./workspaceReducer";
 import { createWorkspaceChatActions } from "./workspaceChatActions";
+import { useChatDrafts } from "./useChatDrafts";
+import { useChatSessionDirectory } from "./useChatSessionDirectory";
+import { useChatSessionRecovery } from "./useChatSessionRecovery";
+import { getVideoContentReadRecord, getVideoContentReadScope, readVideoContent } from "./videoContentReads";
 
 export function useWorkspaceController() {
   const {host,api,useDataEffects,createContentActions}=useWorkspaceRuntime();
@@ -21,7 +25,10 @@ export function useWorkspaceController() {
   const {getVideoPreviewUrl}=api;
   const chatAbortControllerRef = useRef(null);
 
-  useDataEffects(state, dispatch);
+  useDataEffects({ ...state, chatRecoveryManaged: true }, dispatch);
+  const chatDrafts = useChatDrafts(host.storage, state.chatScopeKey);
+  const chatDirectory = useChatSessionDirectory(api, state, dispatch, chatDrafts.draft);
+  const chatRecovery = useChatSessionRecovery(api, state, dispatch);
 
   const activeSeries = findSeriesById(state.library, state.selectedSeriesId)
     ?? (state.selectedContextType === "playground" && state.selectedSeriesId === PLAYGROUND_SERIES_ID
@@ -34,6 +41,7 @@ export function useWorkspaceController() {
   const seriesMindmapLoading = state.seriesMindmapLoading;
   const seriesOverviewSummariesByVideoId = state.seriesOverviewSummariesByVideoId;
   const seriesOverviewLoading = state.seriesOverviewLoading;
+  const seriesOverviewStatusByVideoId = state.seriesOverviewStatusByVideoId;
   const generatingSeriesMindmap = state.generatingSeriesMindmap;
   const mindmapGenerationProgress = state.mindmapGenerationProgress;
 
@@ -76,6 +84,8 @@ export function useWorkspaceController() {
     dispatch,
     contentActions,
     chatAbortControllerRef,
+    chatDrafts,
+    refreshChatDirectory: chatDirectory.retry,
   });
   const settingsActions={
     onToggleSettingsPanel:()=>dispatch({type:'settings_panel_toggled'}),
@@ -111,13 +121,16 @@ export function useWorkspaceController() {
     dispatch({ type: "series_context_selected" });
   }
 
-  function onFocusNode(node) {
+  function onFocusNode(node, sourcePanelId = null) {
     const chapterId = findChapterForNode(state.summary?.chapters ?? [], node)?.id ?? null;
     dispatch({
       type: "node_selected",
       nodeId: node.id,
       chapterId,
     });
+
+    if (!Number.isFinite(node?.start_seconds) || !Number.isFinite(node?.end_seconds)
+      || node.start_seconds < 0 || node.end_seconds <= node.start_seconds) return;
 
     // 复用 citation 的定位通道：让已经打开的「AI 概括」卡片滚动到对应章节与转写段落。
     // 仅在视频作用域下发 —— 系列导图的节点时间分属各个视频，用当前视频的概括去匹配会跳错章节。
@@ -128,21 +141,52 @@ export function useWorkspaceController() {
           seconds: node.start_seconds,
           endSeconds: node.end_seconds,
           chapterId,
+          ...(sourcePanelId ? { sourcePanelId } : {}),
           requestId: `${Date.now()}-${node.id}`,
         },
       });
     }
 
-    onSeekToTime({
-      seconds: node.start_seconds,
-      endSeconds: node.end_seconds,
-      chapterTitle: node.title,
-    });
+    if (host.features?.mediaPreview !== false) {
+      onSeekToTime({
+        seconds: node.start_seconds,
+        endSeconds: node.end_seconds,
+        chapterTitle: node.title,
+      });
+    }
 
   }
 
   function onClearError() {
     dispatch({ type: "error_cleared" });
+  }
+
+  function onRetryMindmap() {
+    dispatch({ type: "mindmap_retry_requested" });
+  }
+
+  function onRetryVideoContent(parts) {
+    if (state.selectedContextType !== "video" || !state.selectedSeriesId || !state.selectedVideoId) return Promise.resolve();
+    return readVideoContent({ api, dispatch, ...getVideoContentReadScope(state, state.selectedSeriesId, state.selectedVideoId), parts });
+  }
+
+  function onRetryKnowledgeCards() {
+    dispatch({ type: "knowledge_cards_retry_requested" });
+  }
+
+  function onRetrySeriesMindmap() {
+    dispatch({ type: "series_mindmap_retry_requested" });
+  }
+
+  async function onRetrySeriesOverview(videoId) {
+    const seriesId = state.selectedSeriesId;
+    dispatch({ type: "series_overview_item_loading", seriesId, videoId });
+    try {
+      const summary = await api.loadVideoSummary(seriesId, videoId);
+      dispatch({ type: "series_overview_item_loaded", seriesId, videoId, summary, error: null });
+    } catch (error) {
+      dispatch({ type: "series_overview_item_loaded", seriesId, videoId, summary: null, error: error instanceof Error ? error.message : "读取视频概括失败" });
+    }
   }
 
   function onSeekToTime({ seconds, endSeconds = null, chapterTitle = "" } = {}) {
@@ -194,6 +238,7 @@ export function useWorkspaceController() {
     ui: state.ui,
     fasterWhisperModels: state.fasterWhisperModels,
     fasterWhisperModelsLoading: state.fasterWhisperModelsLoading,
+    fasterWhisperModelsError: state.fasterWhisperModelsError,
     ragModels: state.ragModels,
     ragModelsLoading: state.ragModelsLoading,
     ragModelsError: state.ragModelsError,
@@ -206,18 +251,29 @@ export function useWorkspaceController() {
     modelDownloadError: state.modelDownloadError,
     tools,
     summary,
+    videoContentRead: getVideoContentReadRecord(state, state.selectedSeriesId, state.selectedVideoId),
+    onRetryVideoContent,
     mindmap,
+    mindmapError: state.mindmapError,
+    onRetryMindmap,
     seriesMindmap,
+    seriesMindmapError: state.seriesMindmapError,
+    onRetrySeriesMindmap,
     seriesMindmapAvailable,
     seriesMindmapLoading,
     seriesOverviewSummariesByVideoId,
     seriesOverviewLoading,
+    seriesOverviewStatusByVideoId,
+    onRetrySeriesOverview,
     generatingSeriesMindmap,
     mindmapGenerationProgress,
     knowledgeCards: state.knowledgeCards,
     knowledgeCardsGenerating: state.knowledgeCardsGenerating,
     knowledgeCardsGenerationProgress: state.knowledgeCardsGenerationProgress,
     knowledgeCardsFeedback: state.knowledgeCardsFeedback,
+    knowledgeCardsError: state.knowledgeCardsError,
+    knowledgeCardsRecoveryPending: Boolean(state.knowledgeCardsTasksByKey?.[buildVideoKey(state.selectedSeriesId, state.selectedVideoId)]?.syncPaused),
+    onRetryKnowledgeCards,
     notes: state.notes,
     activeSeries,
     selectedVideo,
@@ -228,8 +284,16 @@ export function useWorkspaceController() {
     chatMessages: state.chatMessages,
     chatSessions: getChatSessionListForScope(state.chatSessionListsByScope, state.chatBaseScopeKey),
     activeChatSessionId: state.chatScopeKey,
-    chatPending: state.chatPending,
+    chatPending: state.chatPending || chatAbortControllerRef.current != null,
     chatRecoveryLoading: state.chatRecoveryLoading,
+    chatDraft: chatDrafts.draft,
+    chatDraftError: chatDrafts.error,
+    onChangeChatDraft: chatDrafts.setDraft,
+    chatDirectoryError: chatDirectory.error,
+    onRetryChatDirectory: chatDirectory.retry,
+    chatRecoveryError: chatRecovery.error,
+    onRetryChatRecovery: chatRecovery.retry,
+    chatRequestError: state.chatErrorByScope?.[state.chatScopeKey] ?? "",
     chatDrawerOpen: state.chatDrawerOpen,
     contextUsage: state.contextUsage,
     contextUsageLoading: state.contextUsageLoading,
@@ -240,7 +304,10 @@ export function useWorkspaceController() {
     notesLoading: state.notesLoading,
     aiSummary: state.aiSummary,
     aiSummaryLoading: state.aiSummaryLoading,
-    generatingAiSummary: state.generatingAiSummary,
+    generatingAiSummary: state.generatingAiSummary || Boolean(state.aiSummaryJobsByKey?.[buildVideoKey(state.selectedSeriesId, state.selectedVideoId)]?.jobId
+      && [undefined, "confirmed"].includes(state.aiSummaryJobsByKey[buildVideoKey(state.selectedSeriesId, state.selectedVideoId)].phase)),
+    aiSummaryNotice: state.aiSummaryNotice,
+    aiSummaryOperation: state.aiSummaryJobsByKey?.[buildVideoKey(state.selectedSeriesId, state.selectedVideoId)],
     savingNote: state.savingNote,
     selectedContextType: state.selectedContextType,
     onRefreshLibrary:library=>dispatch({type:"workspace_loaded",library}),
@@ -269,6 +336,9 @@ export function useWorkspaceController() {
     onClearKnowledgeCardsFeedback: contentActions.onClearKnowledgeCardsFeedback,
     onCreateNote: contentActions.onCreateNote,
     onGenerateAiSummary: contentActions.onGenerateAiSummary,
+    onGenerateImportedSummary: contentActions.onGenerateImportedSummary,
+    onResumeAiSummary: contentActions.onResumeAiSummary,
+    onForgetAiSummary: contentActions.onForgetAiSummary,
     onUpdateAiSummary: contentActions.onUpdateAiSummary,
     onUpdateNote: contentActions.onUpdateNote,
     onDeleteNote: contentActions.onDeleteNote,
@@ -321,6 +391,7 @@ export function useWorkspaceController() {
     onDeleteCurrentVideo: contentActions.onDeleteCurrentVideo,
     onRenameCurrentVideo: contentActions.onRenameCurrentVideo,
     onDeleteVideos: contentActions.onDeleteVideos,
+    onDownloadImportedVideo: contentActions.onDownloadImportedVideo,
     onDownloadVideo: contentActions.onDownloadVideo,
   };
   // Host actions override defaults. Keep the defaults separate so overrides can delegate to them.

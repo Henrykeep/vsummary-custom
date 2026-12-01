@@ -1,0 +1,141 @@
+.workspace-studio-surface .workspace-mosaic-action {
+  flex-shrink: 0;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  border-radius: 6px;
+}
+
+.workspace-studio-surface .workspace-mosaic-action:focus-visible,
+.workspace-mosaic .workspace-mosaic-tab-select:focus-visible,
+.workspace-mosaic .mosaic-tab-drag-button:focus-visible {
+  outline: 2px solid rgb(var(--workspace-accent-color)) !important;
+  outline-offset: -3px;
+}
+
+.workspace-mosaic .mosaic-tabs-container {
+  container-type: inline-size;
+  container-name: mosaic-tabs;
+}
+
+.workspace-mosaic .mosaic-tab-bar {
+  min-height: 40px;
+  flex-wrap: wrap;
+  gap: 0;
+  border-bottom: 1px solid rgb(var(--line));
+  background: var(--workspace-toolbar-bg);
+}
+
+.workspace-mosaic .mosaic-tab-bar-tabs {
+  min-height: 40px;
+  gap: 0;
+}
+
+.workspace-mosaic-tab {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-height: 40px;
+  border-right: 1px solid rgb(var(--line-soft));
+}
+
+.workspace-mosaic-tab.is-active {
+  background: rgb(var(--accent) / .06);
+  box-shadow: inset 0 -2px rgb(var(--accent));
+}
+
+.workspace-mosaic-tab.is-dragging {
+  opacity: .5;
+}
+
+.workspace-mosaic .workspace-mosaic-tab-select {
+  min-height: 40px;
+  min-width: 80px;
+  max-width: 190px;
+  padding: 8px 10px;
+  gap: 6px;
+  color: rgb(var(--subtle));
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.workspace-mosaic .workspace-mosaic-tab-select > svg {
+  flex-shrink: 0;
+}
+
+.workspace-mosaic .workspace-mosaic-tab-select > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-mosaic-tab.is-active .workspace-mosaic-tab-select {
+  color: rgb(var(--accent));
+}
+
+.workspace-mosaic-tab-controls {
+  display: flex;
+  align-items: center;
+}
+
+.workspace-mosaic .mosaic-tab-bar-controls {
+  margin-left: auto;
+  gap: 0;
+}
+
+.workspace-mosaic .mosaic-tab-drag-button {
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  color: rgb(var(--subtle));
+}
+
+.workspace-mosaic .mosaic-tab-drag-button::before {
+  content: "";
+  width: 12px;
+  height: 18px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 0 / 6px 6px;
+}
+
+.workspace-mosaic .workspace-mosaic-window .mosaic-window-toolbar {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 40px;
+}
+
+.workspace-desktop-pane-header {
+  min-height: 40px;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.workspace-pane-navigation {
+  min-height: 40px;
+  flex: 1 1 130px;
+}
+
+.workspace-pane-actions {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.workspace-mobile-study-panes {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(17rem, min(43%, calc(100cqw * 9 / 16 + 8rem))) minmax(16rem, 1fr);
+  overflow-y: auto;
+}
+
+.workspace-mobile-study-panes > :first-child {
+  border-bottom: 1px solid rgb(var(--line));
+}
+
+@container mosaic-tabs (max-width: 479px) {
+  .workspace-mosaic .mosaic-tab-bar-tabs {
+    flex-basis: 100%;
+    border-bottom: 1px solid rgb(var(--line-soft));
+  }
+}

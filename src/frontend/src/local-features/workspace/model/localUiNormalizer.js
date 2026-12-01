@@ -1,3 +1,5 @@
+import { clampVisualInputImages } from "./workspaceSettingLimits";
+
 const validLlmProviders = new Set([
   "ai21",
   "ai21_chat",
@@ -121,6 +123,21 @@ export function normalizeUiSettings(value) {
       typeof record.ragRerankEnabled === "boolean" ? record.ragRerankEnabled : true,
     webSearchEnabled:
       typeof record.webSearchEnabled === "boolean" ? record.webSearchEnabled : false,
+    webSearchEngine:
+      record.webSearchEngine === "litellm"
+        ? "native"
+        : record.webSearchEngine === "exa"
+        || record.webSearchEngine === "tavily"
+        || record.webSearchEngine === "bing"
+        || record.webSearchEngine === "native"
+        ? record.webSearchEngine
+        : "auto",
+    exaApiKey: typeof record.exaApiKey === "string" ? record.exaApiKey : "",
+    hasExaApiKey: typeof record.hasExaApiKey === "boolean" ? record.hasExaApiKey : false,
+    exaApiKeyMasked: typeof record.exaApiKeyMasked === "string" ? record.exaApiKeyMasked : "",
+    tavilyApiKey: typeof record.tavilyApiKey === "string" ? record.tavilyApiKey : "",
+    hasTavilyApiKey: typeof record.hasTavilyApiKey === "boolean" ? record.hasTavilyApiKey : false,
+    tavilyApiKeyMasked: typeof record.tavilyApiKeyMasked === "string" ? record.tavilyApiKeyMasked : "",
     llmProvider: validLlmProviders.has(record.llmProvider) ? record.llmProvider : "openai",
     openaiBaseUrl:
       typeof record.openaiBaseUrl === "string" && record.openaiBaseUrl.trim()
@@ -158,10 +175,7 @@ export function normalizeUiSettings(value) {
         : 1,
     chapterVisualMode:
       record.chapterVisualMode === "off" ? "off" : "screenshots",
-    maxVisualInputImages:
-      typeof record.maxVisualInputImages === "number" && Number.isInteger(record.maxVisualInputImages) && record.maxVisualInputImages > 0
-        ? record.maxVisualInputImages
-        : 10,
+    maxVisualInputImages: clampVisualInputImages(record.maxVisualInputImages),
     noteVisualMode: ["off", "screenshots"].includes(record.noteVisualMode) ? record.noteVisualMode : "off",
     aiSummaryMultimodalEnabled: typeof record.aiSummaryMultimodalEnabled === "boolean" ? record.aiSummaryMultimodalEnabled : false,
     mindmapVisualInput: ["none", "evidence", "frames"].includes(record.mindmapVisualInput) ? record.mindmapVisualInput : "none",

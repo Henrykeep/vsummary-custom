@@ -11,6 +11,10 @@ export default defineConfig({
       "@alpha03123/vsummary-workspace-ui/styles.css": path.resolve(__dirname, "packages/workspace-ui/src/styles.css"),
       "@alpha03123/vsummary-workspace-ui": path.resolve(__dirname, "packages/workspace-ui/src/index.jsx"),
       "@testing-library/react": path.resolve(__dirname, "node_modules/@testing-library/react"),
+      unified: path.resolve(__dirname, "node_modules/unified"),
+      "remark-parse": path.resolve(__dirname, "node_modules/remark-parse"),
+      "remark-gfm": path.resolve(__dirname, "node_modules/remark-gfm"),
+      "remark-math": path.resolve(__dirname, "node_modules/remark-math"),
       react: path.resolve(__dirname, "node_modules/react"),
       "react-dom": path.resolve(__dirname, "node_modules/react-dom"),
       "markmap-view": path.resolve(__dirname, "node_modules/markmap-view"),
@@ -70,6 +74,7 @@ export default defineConfig({
     alias: {
       "@workspace": path.resolve(__dirname, "packages/workspace-ui/src"),
       "@alpha03123/vsummary-workspace-ui": path.resolve(__dirname, "packages/workspace-ui/src/index.jsx"),
+      "framer-motion": path.resolve(__dirname, "node_modules/framer-motion"),
     },
     environment: "jsdom",
     globals: true,

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from backend.core.concurrency import RequestLimiter
 from filelock import FileLock
 from backend.video_summary.infrastructure.persistence.control_plane_repository import ControlPlaneConflictError
+from backend.video_summary.infrastructure.persistence.execution_context import current_execution_claim
 from pathlib import Path
 import httpx
 
@@ -20,6 +21,7 @@ from backend.core.chat_queue import SqlChatQueue
 from backend.video_summary.generation.errors import MediaSourceUnavailableError
 from backend.api.adapters.agent_runtime_provider import LazyAgentRuntimeProvider
 from backend.api.adapters.linked_video_downloader import ProviderLinkedVideoDownloader
+from backend.api.adapters.legacy_generation_progress import LegacyGenerationProgressAdapter
 from backend.api.di.workspace_services import WorkspaceServices
 from backend.api.workers.workspace_index_worker import _WorkspaceIndexInvalidator
 from backend.api.workers.host import reconcile_host_jobs
@@ -55,6 +57,23 @@ from backend.video_summary.infrastructure.persistence.sql_generation_adapters im
 from backend.video_summary.infrastructure.series_mindmap_workflow import ConfiguredSeriesMindmapWorkflow
 from backend.video_summary.infrastructure.llm.litellm_knowledge_card_generator import ConfiguredKnowledgeCardGenerator
 from backend.video_summary.infrastructure.llm.litellm_note_generator import ConfiguredNoteGenerator
+from backend.video_summary.infrastructure.llm.note_generation_progress import bind_note_generation_progress
+from backend.video_summary.infrastructure.llm.note_quality_progress import bind_note_quality_progress
+from backend.video_summary.infrastructure.llm.practice_generator import ConfiguredPracticeGenerator
+from backend.video_summary.infrastructure.persistence.practice_repository import SqlPracticeRepository
+from backend.video_summary.infrastructure.persistence.practice_issue_repository import SqlPracticeIssueRepository
+from backend.video_summary.practice.service import PracticeService
+from backend.video_summary.practice.issue_service import PracticeIssueService
+from backend.video_summary.practice.review_service import ReviewService
+from backend.video_summary.learning.service import LearningProgressService
+from backend.video_summary.learning.reader_preferences import ReaderPreferenceService
+from backend.video_summary.infrastructure.persistence.reader_preference_repository import SqlReaderPreferenceRepository
+from backend.video_summary.infrastructure.persistence.review_repository import SqlReviewRepository
+from backend.video_summary.infrastructure.persistence.learning_progress_repository import SqlLearningProgressRepository
+from backend.video_summary.search.service import WorkspaceSearchService
+from backend.video_summary.infrastructure.persistence.workspace_search_repository import SqlWorkspaceSearchRepository
+from backend.video_summary.reading.service import ReadingMarkService
+from backend.video_summary.infrastructure.persistence.reading_mark_repository import SqlReadingMarkRepository
 from backend.video_summary.infrastructure.mindmap_workflow import ConfiguredMindmapWorkflow
 from backend.video_summary.infrastructure.rag.rag_models import RagModelManager
 from backend.video_summary.infrastructure.config.settings_service import SettingsService, SettingsServicePort
@@ -153,6 +172,36 @@ class ApiContainer:
         return self.root_dir if self.state_dir is None else self.state_dir
 
 
+def _submit_auto_artifact_job(
+    job_repository,
+    *,
+    workspace_id: str,
+    claim,
+    series_id: str,
+    video_id: str,
+    artifact: str,
+):
+    operation = (
+        "generate_video_mindmap"
+        if artifact == "mindmap"
+        else "generate_video_knowledge_cards"
+    )
+    payload = {"series_id": series_id, "video_id": video_id}
+    if artifact == "mindmap":
+        payload["max_depth"] = None
+    return job_repository.submit(
+        workspace_id=claim.workspace_id if claim is not None else workspace_id,
+        resource_type="video",
+        resource_id=video_id,
+        operation=operation,
+        request_payload=payload,
+        active_key=f"video:{video_id}:{operation}",
+        idempotency_scope_id=None,
+        idempotency_key=None,
+        parent_job_id=claim.id if claim is not None else None,
+    )
+
+
 def build_host_container(
     root_dir: Path,
     *,
@@ -239,6 +288,15 @@ def build_workspace_services(
     """Build services and handlers bound to the provider-selected Workspace."""
     root_dir, config_path = container.root_dir, container.config_path
     settings = load_settings(config_path, root_dir)
+
+    def mindmap_visual_settings():
+        generation = load_effective_settings(config_path, root_dir).generation
+        return generation.mindmap_visual_input, generation.max_visual_input_images
+
+    def cards_visual_settings():
+        generation = load_effective_settings(config_path, root_dir).generation
+        return generation.cards_visual_input, generation.max_visual_input_images
+
     usage_store, job_repository = container.usage_store, container.job_repository
     rag_model_manager = container.rag_model_manager
     model_manager = container.faster_whisper_model_manager
@@ -283,8 +341,7 @@ def build_workspace_services(
         mindmap = await GenerateVideoMindmapFromLibrary(
             workspace,
             resolved_mindmap_generator,
-            visual_input=load_effective_settings(config_path, root_dir).generation.mindmap_visual_input,
-            max_visual_input_images=load_effective_settings(config_path, root_dir).generation.max_visual_input_images,
+            visual_settings_policy=mindmap_visual_settings,
             frame_pool_builder=build_or_load_visual_frame_pool,
             saved_visual_paths=workspace.get_saved_visual_paths,
         ).run(
@@ -351,8 +408,7 @@ def build_workspace_services(
             workspace,
             resolved_knowledge_card_generator,
             index_refresher,
-            visual_input=load_effective_settings(config_path, root_dir).generation.cards_visual_input,
-            max_visual_input_images=load_effective_settings(config_path, root_dir).generation.max_visual_input_images,
+            visual_settings_policy=cards_visual_settings,
             frame_pool_builder=build_or_load_visual_frame_pool,
             saved_visual_paths=workspace.get_saved_visual_paths,
         ).arun(str(claim.request_payload["series_id"]), claim.resource_id)
@@ -363,8 +419,21 @@ def build_workspace_services(
         template = claim.request_payload.get("template", "general")
         if not isinstance(template, str) or not template.strip():
             raise ValueError("template must be a non-empty string.")
-        summary = await ai_summary_use_case.arun(
-            str(claim.request_payload["series_id"]), claim.resource_id, template=template)
+        with (
+            bind_note_generation_progress(
+                lambda stage, detail, progress: reporter.update(stage, progress, detail)
+            ),
+            bind_note_quality_progress(
+                lambda stage, detail: reporter.update(stage, None, detail)
+            ),
+        ):
+            summary = await ai_summary_use_case.arun(
+                str(claim.request_payload["series_id"]), claim.resource_id, template=template)
+            reporter.update(
+                "ai_summary_completed",
+                100.0,
+                "AI 概括正文、引用和画面证据已完成。",
+            )
         if summary is None:
             raise LookupError("Video source does not exist; cannot generate an AI summary.")
 
@@ -380,22 +449,31 @@ def build_workspace_services(
     ai_summary_use_case = GenerateVideoAiSummary(
         workspace,
         resolved_note_generator,
-        index_refresher,
         max_visual_input_images=settings.generation.max_visual_input_images,
         multimodal_enabled=settings.generation.ai_summary_multimodal_enabled,
-        multimodal_policy=(lambda: load_effective_settings(config_path, root_dir).generation.ai_summary_multimodal_enabled) if container.preference_store is not None else None,
+        multimodal_policy=lambda: load_effective_settings(config_path, root_dir).generation.ai_summary_multimodal_enabled,
+        visual_input_limit_policy=lambda: load_effective_settings(config_path, root_dir).generation.max_visual_input_images,
         saved_visual_context=workspace.get_saved_visual_context,
         frame_pool_builder=build_or_load_visual_frame_pool,
         note_frame_materializer=materialize_ai_summary_frames,
     )
+
+    def _enqueue_auto_artifact(series_id: str, video_id: str, artifact: str):
+        return _submit_auto_artifact_job(
+            job_repository,
+            workspace_id=workspace.workspace_id,
+            claim=current_execution_claim(),
+            series_id=series_id,
+            video_id=video_id,
+            artifact=artifact,
+        )
 
     auto_artifacts = AutoGenerateVideoArtifacts(
         load_enabled_artifacts=lambda: load_effective_settings(config_path, root_dir).generation.auto_generate_artifacts,
         generate_mindmap=lambda series_id, video_id: GenerateVideoMindmapFromLibrary(
             workspace,
             resolved_mindmap_generator,
-            visual_input=load_effective_settings(config_path, root_dir).generation.mindmap_visual_input,
-            max_visual_input_images=load_effective_settings(config_path, root_dir).generation.max_visual_input_images,
+            visual_settings_policy=mindmap_visual_settings,
             frame_pool_builder=build_or_load_visual_frame_pool,
             saved_visual_paths=workspace.get_saved_visual_paths,
         ).run(series_id, video_id),
@@ -403,15 +481,15 @@ def build_workspace_services(
             workspace,
             resolved_knowledge_card_generator,
             index_refresher,
-            visual_input=load_effective_settings(config_path, root_dir).generation.cards_visual_input,
-            max_visual_input_images=load_effective_settings(config_path, root_dir).generation.max_visual_input_images,
+            visual_settings_policy=cards_visual_settings,
             frame_pool_builder=build_or_load_visual_frame_pool,
             saved_visual_paths=workspace.get_saved_visual_paths,
         ).arun(series_id, video_id),
+        enqueue_artifact=_enqueue_auto_artifact,
     )
     summary_generation_use_case = GenerateVideoSummaryFromLibrary(
         workspace,
-        resolved_generator,
+        LegacyGenerationProgressAdapter(resolved_generator),
         progress_tracker,
         video_generation_concurrency=settings.generation.video_generation_concurrency,
         series_memory_refresher=series_memory_refresher,
@@ -493,6 +571,7 @@ def build_workspace_services(
             video_id=claim.resource_id,
             processing_mode=processing_mode,
             transcript_enhancement_enabled=payload.get("transcript_enhancement_enabled"),
+            **({"ai_summary_template": payload["ai_summary_template"]} if "ai_summary_template" in payload else {}),
             progress_reporter=reporter,
             job_id=claim.id,
             worker_id=claim.worker_id,
@@ -541,6 +620,7 @@ def build_workspace_services(
                         "processing_mode": processing_mode,
                         "transcript_enhancement_enabled": payload.get("transcript_enhancement_enabled"),
                         "use_saved_manual_transcript": True,
+                        **({"ai_summary_template": payload["ai_summary_template"]} if "ai_summary_template" in payload else {}),
                     },
                     active_key=f"video:{video.id}:{child_operation}",
                     idempotency_scope_id=claim.id,
@@ -616,11 +696,37 @@ def build_workspace_services(
         reporter.update("index", 100.0, "工作区 RAG 索引已更新")
 
     operation_handlers["refresh_rag_index"] = run_rag_index_refresh_job
+    practice_repository = SqlPracticeRepository(workspace.session_factory, workspace_id=workspace.workspace_id, job_repository=job_repository)
+    practice_service = PracticeService(
+        practice_repository,
+        ConfiguredPracticeGenerator(root_dir, usage_recorder=usage_store),
+    )
+    review_service = ReviewService(SqlReviewRepository(workspace.session_factory,
+        workspace_id=workspace.workspace_id, practice_repository=practice_repository))
+    practice_issue_service = PracticeIssueService(SqlPracticeIssueRepository(workspace.session_factory,
+        workspace_id=workspace.workspace_id, practice_repository=practice_repository))
+    learning_progress_service = LearningProgressService(SqlLearningProgressRepository(workspace.session_factory,
+        workspace_id=workspace.workspace_id))
+    search_service = WorkspaceSearchService(SqlWorkspaceSearchRepository(workspace.session_factory,
+        workspace_id=workspace.workspace_id))
+    reading_mark_service = ReadingMarkService(SqlReadingMarkRepository(workspace.session_factory,
+        workspace_id=workspace.workspace_id))
+    reader_preference_service = ReaderPreferenceService(SqlReaderPreferenceRepository(workspace.session_factory,
+        workspace_id=workspace.workspace_id))
+    operation_handlers["generate_video_practice"] = practice_service.generate
+    operation_handlers["grade_video_practice"] = practice_service.grade
     workspace_services = WorkspaceServices(
         workspace_id=workspace.workspace_id,
         check_health=workspace.get_workspace,
         job_summary_generator=resolved_generator,
         job_operation_handlers=operation_handlers,
+        practice_service=practice_service,
+        review_service=review_service,
+        practice_issue_service=practice_issue_service,
+        learning_progress_service=learning_progress_service,
+        search_service=search_service,
+        reading_mark_service=reading_mark_service,
+        reader_preference_service=reader_preference_service,
         list_video_library=ListVideoLibrary(workspace),
         get_video_source=GetVideoSource(workspace),
         get_video_summary=GetVideoSummary(workspace),
@@ -632,8 +738,7 @@ def build_workspace_services(
             workspace,
             resolved_knowledge_card_generator,
             index_refresher,
-            visual_input=settings.generation.cards_visual_input,
-            max_visual_input_images=settings.generation.max_visual_input_images,
+            visual_settings_policy=cards_visual_settings,
             frame_pool_builder=build_or_load_visual_frame_pool,
             saved_visual_paths=workspace.get_saved_visual_paths,
         ),
@@ -642,7 +747,7 @@ def build_workspace_services(
         get_video_notes=GetVideoNotes(workspace),
         create_video_note=CreateVideoNote(workspace, index_refresher),
         update_video_note=UpdateVideoNote(workspace, index_refresher),
-        update_video_ai_summary=UpdateVideoAiSummary(workspace, index_refresher),
+        update_video_ai_summary=UpdateVideoAiSummary(workspace),
         update_video_summary=UpdateVideoSummary(workspace, series_memory_refresher),
         update_video_transcript=UpdateVideoTranscript(workspace, index_refresher),
         delete_video_note=DeleteVideoNote(workspace, index_refresher),
@@ -652,8 +757,7 @@ def build_workspace_services(
         generate_video_mindmap=GenerateVideoMindmapFromLibrary(
             workspace,
             resolved_mindmap_generator,
-            visual_input=settings.generation.mindmap_visual_input,
-            max_visual_input_images=settings.generation.max_visual_input_images,
+            visual_settings_policy=mindmap_visual_settings,
             frame_pool_builder=build_or_load_visual_frame_pool,
             saved_visual_paths=workspace.get_saved_visual_paths,
         ),
@@ -708,6 +812,7 @@ def build_api_container(
     quota_guard: QuotaGuard | None = None,
     usage_meter: UsageMeter | None = None,
     capabilities: CapabilitySet | None = None,
+    request_limiter: RequestLimiter | None = None,
 ) -> tuple[ApiContainer, WorkspaceServices]:
     """Local composition using the same host and Workspace factories as Cloud."""
     if not isinstance(workspace_override, SqlVideoWorkspace):
@@ -717,7 +822,8 @@ def build_api_container(
     workspace = workspace_override
     container = build_host_container(root_dir, session_factory=workspace.session_factory,
         workspace_services_provider=workspace_services_provider, context_provider=context_provider,
-        quota_guard=quota_guard, usage_meter=usage_meter, capabilities=capabilities)
+        quota_guard=quota_guard, usage_meter=usage_meter, capabilities=capabilities,
+        request_limiter=request_limiter)
     if faster_whisper_model_manager is not None:
         container = replace(container, faster_whisper_model_manager=faster_whisper_model_manager)
     if whisper_cpp_model_manager is not None:
@@ -731,6 +837,7 @@ def build_api_container(
 
     worker = SqlJobWorker(repository=container.job_repository,
         get_execution_services=execution_services,
+        request_limiter=container.request_limiter,
         options=WorkerOptions.local(concurrency=load_settings(container.config_path, root_dir).generation.video_generation_concurrency),
         maintenance=lambda: reconcile_host_jobs(container))
     def invalidate(_event):

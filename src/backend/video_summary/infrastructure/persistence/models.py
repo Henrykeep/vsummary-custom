@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -161,7 +162,7 @@ class TranscriptSegment(Base):
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     start_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     end_ms: Mapped[int] = mapped_column(Integer, nullable=False)
-    text: Mapped[str] = mapped_column(Text, nullable=False)
+    text: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql", "mariadb"), nullable=False)
 
 
 class Summary(TimestampedRow, Base):
@@ -170,7 +171,7 @@ class Summary(TimestampedRow, Base):
     video_id: Mapped[str] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), primary_key=True)
     content_version: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str] = mapped_column(String(1_024), nullable=False)
-    markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    markdown: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql", "mariadb"), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     content_format_version: Mapped[int] = mapped_column(Integer, nullable=False)
 
@@ -188,7 +189,7 @@ class SummaryChapter(Base):
     title: Mapped[str] = mapped_column(String(1_024), nullable=False)
     start_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    body: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql", "mariadb"), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
 
 
@@ -229,6 +230,40 @@ class LegacyMigrationRun(TimestampedRow, Base):
     verified_videos: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     removed_videos: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class Note(TimestampedRow, Base):
+    __tablename__ = "notes"
+    __table_args__ = (Index("ix_notes_video_updated", "video_id", "updated_at"),)
+
+    id: Mapped[str] = mapped_column(String(26), primary_key=True)
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(String(1_024), nullable=False)
+    content: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql", "mariadb"), nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AiSummary(TimestampedRow, Base):
+    __tablename__ = "ai_summaries"
+
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), primary_key=True)
+    title: Mapped[str] = mapped_column(String(1_024), nullable=False)
+    content: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql", "mariadb"), nullable=False)
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class AiSummaryVisualEvidence(Base):
+    __tablename__ = "ai_summary_visual_evidence"
+    __table_args__ = (UniqueConstraint("video_id", "ordinal", name="uq_ai_summary_evidence_ordinal"),)
+
+    id: Mapped[str] = mapped_column(String(26), primary_key=True)
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    timestamp_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql", "mariadb"), nullable=False)
 
 
 class KnowledgeCardSet(TimestampedRow, Base):
@@ -325,7 +360,7 @@ class IdempotencyKey(TimestampedRow, Base):
     key: Mapped[str] = mapped_column(String(255), nullable=False)
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="RESTRICT"), nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class JobEvent(Base):

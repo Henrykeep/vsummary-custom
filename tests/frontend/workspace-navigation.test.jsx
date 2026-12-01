@@ -1,16 +1,27 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { WorkspaceBackButton } from "@workspace/workspace/ui/shared/WorkspaceBackButton";
 import { WorkspaceToolGrid } from "@workspace/workspace/ui/shared/WorkspaceToolGrid";
 import { WorkspaceToolHeader } from "@workspace/workspace/ui/shared/WorkspaceToolHeader";
 import { WorkspaceSeriesOverviewView } from "@workspace/workspace/ui/views/WorkspaceSeriesOverviewView";
+import { describeToolState, getToolState, TOOL_TILES } from "@workspace/workspace/ui/workspaceToolMeta";
 
 function TestIcon() {
   return null;
 }
 
 describe("workspace tool navigation", () => {
+  it("derives video chat readiness from the same processed flag as the composer", () => {
+    expect(describeToolState("ai-chat", getToolState({}, "ai-chat", { processed: true })))
+      .toEqual({ label: "可提问", tone: "ready" });
+    expect(describeToolState("ai-chat", getToolState({}, "ai-chat", { processed: false })))
+      .toEqual({ label: "需先生成 AI 概括", tone: "blocked" });
+    expect(describeToolState("ai-chat", getToolState({}, "ai-chat", { processed: true, status: "source_missing" })))
+      .toEqual({ label: "需先链接媒体", tone: "blocked" });
+    expect(getToolState({}, "ai-chat")).toBeNull();
+  });
+
   it("renders the focused tool index and keeps blocked tools inert", () => {
     const onSelect = vi.fn();
 
@@ -67,6 +78,52 @@ describe("workspace tool navigation", () => {
     expect(blocked).toBeDisabled();
     fireEvent.click(blocked);
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("describes missing preview media instead of claiming a disabled preview is ready", () => {
+    expect(describeToolState("preview", { available: false, generated: false, status: "unavailable" }))
+      .toEqual({ label: "暂无可预览媒体", tone: "blocked" });
+    expect(describeToolState("preview", { available: false }))
+      .toEqual({ label: "暂无可预览媒体", tone: "blocked" });
+    expect(describeToolState("preview", { available: true, generated: true, status: "ready" }))
+      .toEqual({ label: "随时可查看", tone: "ready" });
+    expect(describeToolState("preview", null)).toEqual({ label: "读取中", tone: "loading" });
+    expect(describeToolState("preview", { status: "source_missing" }))
+      .toEqual({ label: "需先链接媒体", tone: "blocked" });
+  });
+
+  it("lists every tool in order with its own action and availability", () => {
+    const onSelect = vi.fn();
+    render(<WorkspaceToolGrid title="视频工具" onSelect={onSelect} items={[
+      { id: "overview", meta: TOOL_TILES.overview, status: { label: "已生成", tone: "ready" } },
+      { id: "ai-summary", meta: TOOL_TILES["ai-summary"], status: { label: "已生成", tone: "ready" } },
+      { id: "practice", meta: TOOL_TILES.practice, status: { label: "自主练习 · AI 反馈", tone: "ready" } },
+      { id: "mindmap", meta: TOOL_TILES.mindmap, disabled: true, status: { label: "需先生成 AI 概括", tone: "blocked" } },
+    ]} />);
+    const tools = within(screen.getByRole("list", { name: "学习工具" }));
+    expect(tools.getAllByRole("button").map((button) => button.getAttribute("data-workspace-tool")))
+      .toEqual(["overview", "ai-summary", "practice", "mindmap"]);
+    const practice = tools.getByRole("button", { name: "学习检验" });
+    expect(practice).toHaveAccessibleDescription("通过练习检验理解，对照课程补齐遗漏 自主练习 · AI 反馈");
+    fireEvent.click(practice);
+    fireEvent.click(tools.getByRole("button", { name: "逐字稿阅览" }));
+    const blocked = tools.getByRole("button", { name: "思维导图" });
+    expect(blocked).toBeDisabled();
+    expect(blocked).toHaveAccessibleDescription("梳理知识结构与章节关系 需先生成 AI 概括");
+    fireEvent.click(blocked);
+    expect(onSelect.mock.calls).toEqual([["practice"], ["overview"]]);
+    const ids = [...document.querySelectorAll(".workspace-tool-index [id]")].map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("keeps a small or custom tool collection in one readable index", () => {
+    render(<WorkspaceToolGrid title="课程工具" onSelect={vi.fn()} items={[
+      { id: "ai-summary", meta: TOOL_TILES["ai-summary"], status: { label: "已生成", tone: "ready" } },
+      { id: "mindmap", meta: TOOL_TILES.mindmap, status: { label: "读取中", tone: "loading" } },
+    ]} />);
+    expect(screen.getAllByRole("list")).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "更多学习工具" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "思维导图" })).toHaveAccessibleDescription("梳理知识结构与章节关系 读取中");
   });
 
   it("uses one accessible breadcrumb name while adapting the visible label", () => {

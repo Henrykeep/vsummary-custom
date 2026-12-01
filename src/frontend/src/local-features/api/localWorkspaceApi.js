@@ -59,7 +59,7 @@ async function loadAsrApiKey() {
   return typeof payload.asr_api_key === "string" ? payload.asr_api_key : "";
 }
 
-async function updateWorkspaceSettings(settings) {
+async function updateWorkspaceSettings(settings, { includeExaApiKey = false, includeTavilyApiKey = false } = {}) {
   const payload = await fetchJson("/api/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -77,6 +77,13 @@ async function updateWorkspaceSettings(settings) {
       rag_max_hits: settings.ragMaxHits,
       rag_rerank_enabled: settings.ragRerankEnabled,
       web_search_enabled: settings.webSearchEnabled,
+      web_search_engine: settings.webSearchEngine,
+      ...(includeExaApiKey
+        ? { exa_api_key: settings.exaApiKey && settings.exaApiKey.trim() ? settings.exaApiKey : null }
+        : {}),
+      ...(includeTavilyApiKey
+        ? { tavily_api_key: settings.tavilyApiKey && settings.tavilyApiKey.trim() ? settings.tavilyApiKey : null }
+        : {}),
       window_tokens: settings.windowTokens,
       answer_detail_level: settings.answerDetailLevel,
       reasoning_effort: settings.reasoningEffort,
@@ -191,7 +198,7 @@ async function importChaoxingCourse(courseKey) {
 const cancelChaoxingImport = (jobId) => fetchJson(`/api/linked/chaoxing/import/course/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
 
 function toWorkspaceSettings(payload) {
-  return { theme: payload.theme, showTakeaways: payload.show_takeaways, transcriptEnhancementEnabled: payload.transcript_enhancement_enabled, asrProvider: payload.asr_provider, asrModelQuality: payload.asr_model_quality, transcriptionMode: payload.transcription_mode, asrCloudModel: payload.asr_cloud_model, asrBaseUrl: payload.asr_base_url, hasAsrApiKey: payload.has_asr_api_key, asrApiKeyMasked: payload.asr_api_key_masked, asrApiKey: "", ragEmbeddingDevice: payload.rag_embedding_device, ragMaxHits: payload.rag_max_hits, ragRerankEnabled: payload.rag_rerank_enabled, webSearchEnabled: payload.web_search_enabled, windowTokens: payload.window_tokens, answerDetailLevel: payload.answer_detail_level, reasoningEffort: payload.reasoning_effort, talkCustomPrompt: payload.talk_custom_prompt, videoGenerationConcurrency: payload.video_generation_concurrency, chapterVisualMode: payload.chapter_visual_mode, maxVisualInputImages: payload.max_visual_input_images, noteVisualMode: payload.note_visual_mode, aiSummaryMultimodalEnabled: payload.ai_summary_multimodal_enabled === true, mindmapVisualInput: payload.mindmap_visual_input, cardsVisualInput: payload.cards_visual_input, noteMaxImages: payload.note_max_images, autoGenerateArtifacts: Array.isArray(payload.auto_generate_artifacts) ? payload.auto_generate_artifacts : [], chaoxingRequestDelaySeconds: payload.chaoxing_request_delay_seconds, chaoxingInitCourseDelaySeconds: payload.chaoxing_init_course_delay_seconds, runtimeCapabilities: payload.runtime_capabilities };
+  return { theme: payload.theme, showTakeaways: payload.show_takeaways, transcriptEnhancementEnabled: payload.transcript_enhancement_enabled, asrProvider: payload.asr_provider, asrModelQuality: payload.asr_model_quality, transcriptionMode: payload.transcription_mode, asrCloudModel: payload.asr_cloud_model, asrBaseUrl: payload.asr_base_url, hasAsrApiKey: payload.has_asr_api_key, asrApiKeyMasked: payload.asr_api_key_masked, asrApiKey: "", ragEmbeddingDevice: payload.rag_embedding_device, ragMaxHits: payload.rag_max_hits, ragRerankEnabled: payload.rag_rerank_enabled, webSearchEnabled: payload.web_search_enabled, webSearchEngine: payload.web_search_engine ?? "auto", hasExaApiKey: payload.has_exa_api_key === true, exaApiKeyMasked: payload.exa_api_key_masked ?? "", exaApiKey: "", hasTavilyApiKey: payload.has_tavily_api_key === true, tavilyApiKeyMasked: payload.tavily_api_key_masked ?? "", tavilyApiKey: "", windowTokens: payload.window_tokens, answerDetailLevel: payload.answer_detail_level, reasoningEffort: payload.reasoning_effort, talkCustomPrompt: payload.talk_custom_prompt, videoGenerationConcurrency: payload.video_generation_concurrency, chapterVisualMode: payload.chapter_visual_mode, maxVisualInputImages: payload.max_visual_input_images, noteVisualMode: payload.note_visual_mode, aiSummaryMultimodalEnabled: payload.ai_summary_multimodal_enabled === true, mindmapVisualInput: payload.mindmap_visual_input, cardsVisualInput: payload.cards_visual_input, noteMaxImages: payload.note_max_images, autoGenerateArtifacts: Array.isArray(payload.auto_generate_artifacts) ? payload.auto_generate_artifacts : [], chaoxingRequestDelaySeconds: payload.chaoxing_request_delay_seconds, chaoxingInitCourseDelaySeconds: payload.chaoxing_init_course_delay_seconds, runtimeCapabilities: payload.runtime_capabilities };
 }
 
 function toDurableModelJob(payload) {

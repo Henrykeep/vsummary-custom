@@ -58,6 +58,7 @@ class GenerateVideoAiSummary:
         note_frame_materializer: NoteFrameMaterializer | None = None,
         multimodal_policy: Callable[[], bool] | None = None,
         saved_visual_context=None,
+        visual_input_limit_policy: Callable[[], int] | None = None,
     ) -> None:
         self._workspace = workspace
         self._generator = generator
@@ -66,6 +67,7 @@ class GenerateVideoAiSummary:
         self._multimodal_enabled = multimodal_enabled
         self._multimodal_policy = multimodal_policy
         self._saved_visual_context = saved_visual_context
+        self._visual_input_limit_policy = visual_input_limit_policy
         self._frame_pool_builder = frame_pool_builder
         self._note_frame_materializer = note_frame_materializer
 
@@ -91,6 +93,7 @@ class GenerateVideoAiSummary:
 
     def _generation_requests(self, series_id: str, video_id: str, *, template: str):
         multimodal_enabled = self._multimodal_policy() if self._multimodal_policy is not None else self._multimodal_enabled
+        image_limit = self._visual_input_limit_policy() if self._visual_input_limit_policy is not None else self._max_visual_input_images
         source = self._workspace.get_video_source(series_id, video_id) if multimodal_enabled else None
         transcript = self._workspace.get_video_transcript(series_id, video_id)
         if transcript is None:
@@ -99,8 +102,8 @@ class GenerateVideoAiSummary:
         visual_context = VideoAiNoteVisualContextDTO(frames=[])
         if multimodal_enabled and source is None and self._saved_visual_context is not None:
             visual_context = self._saved_visual_context(series_id, video_id)
-        if source is not None and multimodal_enabled and self._max_visual_input_images is not None and self._frame_pool_builder is not None:
-            visual_context = _build_frame_pool_context(source, visual_context, self._max_visual_input_images, self._frame_pool_builder)
+        if source is not None and multimodal_enabled and image_limit is not None and self._frame_pool_builder is not None:
+            visual_context = _build_frame_pool_context(source, visual_context, image_limit, self._frame_pool_builder)
         generated = yield dict(transcript=transcript, summary=None, visual_context=visual_context, template=template)
         title, content = _split_note_title(generated.content, fallback=transcript.title)
         content = constrain_ai_note_image_markers(
@@ -127,10 +130,8 @@ class GenerateVideoAiSummary:
             title=title,
             content=content,
             citations=list(generated.citations),
+            visual_evidence=list(generated.visual_evidence),
         )
-        evidence_writer = getattr(self._workspace, "save_video_ai_summary_visual_evidence", None)
-        if result is not None and callable(evidence_writer):
-            evidence_writer(series_id, video_id, frames=list(generated.visual_evidence))
         if result is not None and self._index_refresher is not None:
             self._index_refresher.upsert_video(series_id, video_id)
         return result
@@ -162,6 +163,7 @@ def _build_frame_pool_context(source, existing: VideoAiNoteVisualContextDTO, max
             timestamp_seconds=timestamps[0] if timestamps else 0.0,
             image_filename=path.name,
             image_path=path,
+            evidence_timestamps=tuple(timestamps),
         )
         for path, timestamps in zip(pool.image_paths, pool.timestamps_by_image, strict=True)
     ]

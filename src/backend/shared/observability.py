@@ -42,6 +42,10 @@ class JsonLineFormatter(logging.Formatter):
             "stderr",
             "video_path",
             "timestamp_seconds",
+            "job_id",
+            "workspace_id",
+            "operation",
+            "error_type",
         ):
             value = getattr(record, name, None)
             if value is not None:

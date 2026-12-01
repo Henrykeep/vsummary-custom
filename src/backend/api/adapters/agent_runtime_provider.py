@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
+
 from dataclasses import replace
 from backend.core.preferences import preference_cache_key
 from backend.video_summary.infrastructure.config.user_preferences import load_effective_settings
 from pathlib import Path
 from threading import Lock
+from time import perf_counter
 
 from backend.agent import AgentContextBudgetService
 from backend.agent.memory.messages import MemoryMessageCompactor
@@ -18,7 +21,11 @@ from backend.agent_graph.query.video_answer_synthesizer import AnswerSynthesisPr
 from backend.agent_graph.runtime.service import AgentGraphService
 from backend.api.adapters.rag_retrieval_proxy import _RagModelAwareRetrievalService
 from backend.video_summary.agent_adapter import WorkspaceAgentContextLoader
+from backend.video_summary.infrastructure.llm.bing_rss_web_search import BingRssWebSearchGateway
+from backend.video_summary.infrastructure.llm.exa_web_search import ExaWebSearchGateway
+from backend.video_summary.infrastructure.llm.failover_web_search import FailoverWebSearchGateway
 from backend.video_summary.infrastructure.llm.litellm_web_search import LiteLLMNativeWebSearchGateway
+from backend.video_summary.infrastructure.llm.tavily_web_search import TavilyWebSearchGateway
 from backend.video_summary.infrastructure.rag.agent_memory import AgentWorkspaceIndexBuilder, BGEReranker, SeriesRetrievalService
 from backend.core.errors import UserVisibleError
 from backend.video_summary.infrastructure.rag.rag_models import RagModelManager, rag_index_embedding_required_message
@@ -28,6 +35,9 @@ from backend.video_summary.library.ports import VideoLibraryReader
 from backend.video_summary.tool_executor import RegistryAgentToolExecutor
 from backend.video_summary.tools.notes import execute_open_notes
 from backend.video_summary.tools.video import execute_video_seek
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 class LazyAgentRuntimeProvider:
@@ -64,6 +74,7 @@ class LazyAgentRuntimeProvider:
         with self._lock:
             signature = preference_cache_key()
             if self._cached_agent_graph_service is None or signature != self._preference_signature:
+                started_at = perf_counter()
                 self._preference_signature = signature
                 env_settings = load_env_settings(self._root_dir)
                 if env_settings.provider != "ollama" and not env_settings.api_key.strip():
@@ -138,6 +149,7 @@ class LazyAgentRuntimeProvider:
                     memory_compactor=memory_compactor,
                     answer_stream_gateway=planner_gateway,
                 )
+                LOGGER.info("Agent runtime initialized in %.3fs", perf_counter() - started_at)
             return self._cached_agent_graph_service
 
     def invalidate_agent_graph_service(self) -> None:
@@ -256,17 +268,116 @@ class LazyAgentRuntimeProvider:
         web_search_settings = settings.web_search
         if not web_search_settings.enabled:
             return None
+        timeout_seconds = max(1, int(web_search_settings.timeout_seconds))
+        api_stage_timeout = max(4, min(12, timeout_seconds // 2))
+        bing_stage_timeout = max(3, min(6, timeout_seconds // 5))
+        bing_gateway = BingRssWebSearchGateway()
+        native_gateway = self._build_native_web_search_gateway(
+            settings=web_search_settings,
+            env_settings=env_settings,
+        )
+        tavily_gateway = self._build_tavily_web_search_gateway(
+            settings=web_search_settings,
+            env_settings=env_settings,
+        )
+        exa_gateway = self._build_exa_web_search_gateway(
+            settings=web_search_settings,
+            env_settings=env_settings,
+        )
+
+        if web_search_settings.provider == "auto" and web_search_settings.mode == "auto":
+            chain = FailoverWebSearchGateway(
+                primary=bing_gateway,
+                fallback=native_gateway,
+                primary_timeout_seconds=bing_stage_timeout,
+            )
+            if tavily_gateway is not None:
+                chain = FailoverWebSearchGateway(
+                    primary=tavily_gateway,
+                    fallback=chain,
+                    primary_timeout_seconds=api_stage_timeout,
+                )
+            if exa_gateway is not None:
+                chain = FailoverWebSearchGateway(
+                    primary=exa_gateway,
+                    fallback=chain,
+                    primary_timeout_seconds=api_stage_timeout,
+                )
+            return chain
+        if web_search_settings.provider == "exa" and web_search_settings.mode == "api":
+            fallback = FailoverWebSearchGateway(
+                primary=bing_gateway,
+                fallback=native_gateway,
+                primary_timeout_seconds=bing_stage_timeout,
+            )
+            if tavily_gateway is not None:
+                fallback = FailoverWebSearchGateway(
+                    primary=tavily_gateway,
+                    fallback=fallback,
+                    primary_timeout_seconds=api_stage_timeout,
+                )
+            if exa_gateway is None:
+                LOGGER.warning("Exa selected but EXA_API_KEY is missing; falling back to other search providers.")
+                return fallback
+            return FailoverWebSearchGateway(
+                primary=exa_gateway,
+                fallback=fallback,
+                primary_timeout_seconds=api_stage_timeout,
+            )
+        if web_search_settings.provider == "tavily" and web_search_settings.mode == "api":
+            if tavily_gateway is None:
+                LOGGER.warning("Tavily selected but TAVILY_API_KEY is missing; falling back to Bing RSS and native search.")
+                return FailoverWebSearchGateway(
+                    primary=bing_gateway,
+                    fallback=native_gateway,
+                    primary_timeout_seconds=bing_stage_timeout,
+                )
+            return FailoverWebSearchGateway(
+                primary=tavily_gateway,
+                fallback=bing_gateway,
+                primary_timeout_seconds=api_stage_timeout,
+            )
+        if web_search_settings.provider == "bing" and web_search_settings.mode == "rss":
+            return bing_gateway
         if web_search_settings.provider == "litellm" and web_search_settings.mode == "native":
-            return LiteLLMNativeWebSearchGateway(
-                provider=env_settings.provider,
-                model=env_settings.model,
-                base_url=normalize_openai_base_url(env_settings.base_url),
-                api_key=env_settings.api_key,
-                search_context_size=web_search_settings.search_context_size,
+            return FailoverWebSearchGateway(
+                primary=native_gateway,
+                fallback=bing_gateway,
+                primary_timeout_seconds=min(8, api_stage_timeout),
             )
         raise RuntimeError(
             "Unsupported web_search provider/mode: "
             f"{web_search_settings.provider}/{web_search_settings.mode}"
+        )
+
+    def _build_native_web_search_gateway(self, *, settings, env_settings):
+        """构造模型原生搜索网关；供应商不支持时由调用链自动降级。"""
+        return LiteLLMNativeWebSearchGateway(
+            provider=env_settings.provider,
+            model=env_settings.model,
+            base_url=normalize_openai_base_url(env_settings.base_url),
+            api_key=env_settings.api_key,
+            search_context_size=settings.search_context_size,
+        )
+
+    def _build_tavily_web_search_gateway(self, *, settings, env_settings):
+        """构造 Tavily 网关；未配置 Key 时返回 ``None``。"""
+        api_key = str(getattr(env_settings, "tavily_api_key", "")).strip()
+        if not api_key:
+            return None
+        return TavilyWebSearchGateway(
+            api_key=api_key,
+            search_context_size=settings.search_context_size,
+        )
+
+    def _build_exa_web_search_gateway(self, *, settings, env_settings):
+        """构造 Exa 网关；未配置 Key 时返回 ``None``。"""
+        api_key = str(getattr(env_settings, "exa_api_key", "")).strip()
+        if not api_key:
+            return None
+        return ExaWebSearchGateway(
+            api_key=api_key,
+            search_context_size=settings.search_context_size,
         )
 
 

@@ -1,12 +1,14 @@
-import React from 'react';
-import {WorkspaceSettingsPanel} from './WorkspaceSettingsPanel';
-import {WorkspaceUsagePage} from '@alpha03123/vsummary-workspace-ui';
-import {WorkspaceImportModal} from './WorkspaceImportModal';
+import React, {lazy} from 'react';
+import {WorkspaceUsagePage, WorkspaceReaderPreferencesControls} from '@alpha03123/vsummary-workspace-ui';
+const WorkspaceSettingsPanel = lazy(() => import('./WorkspaceSettingsPanel').then(module => ({default: module.WorkspaceSettingsPanel})));
+const WorkspaceImportModal = lazy(() => import('./WorkspaceImportModal').then(module => ({default: module.WorkspaceImportModal})));
 export function LocalSettingsPanel({page}){const {shell:{state,ui},generation,actions}=page;return (<WorkspaceSettingsPanel
                   ui={ui}
                   initialTab={state.settingsPanelInitialTab}
+                  readerPreferencesPanel={<WorkspaceReaderPreferencesControls />}
                   fasterWhisperModels={generation.fasterWhisperModels}
                   fasterWhisperModelsLoading={generation.fasterWhisperModelsLoading}
+                  fasterWhisperModelsError={generation.fasterWhisperModelsError}
                   ragModels={generation.ragModels}
                   ragModelsLoading={generation.ragModelsLoading}
                   ragModelsError={generation.ragModelsError}
@@ -23,6 +25,7 @@ export function LocalSettingsPanel({page}){const {shell:{state,ui},generation,ac
                   onDiscoverProviderModels={actions.discoverProviderModels}
                   onSaveApiKey={actions.saveApiKey}
                   onSaveAsrSettings={actions.saveAsrSettings}
+                  onSaveWebSearchSettings={actions.saveWebSearchSettings}
                   onRevealAsrApiKey={actions.revealAsrApiKey}
                   onTestAsrConnection={actions.testAsrConnection}
                   onRevealOpenaiApiKey={actions.revealOpenaiApiKey}
@@ -55,11 +58,14 @@ export function LocalUsagePanel({page}){const {shell:{state,ui},generation,actio
                   onChangeRange={actions.changeProviderUsageRange}
                   onClose={actions.closeUsagePage}
                 />);}
-export function LocalImportPanel({page, request: importModalState, onClose}){const {shell:{state,ui},generation,actions}=page;return (<WorkspaceImportModal
+export function LocalImportPanel({page, request: importModalState, onClose, onOpenImportedContent}){const {shell:{state,ui},generation,actions}=page;return (<WorkspaceImportModal
           mode={importModalState.mode}
           targetSeriesId={importModalState.targetSeriesId ?? null}
           targetSeriesTitle={importModalState.targetSeriesTitle ?? ""}
           onClose={onClose}
+          onOpenImportedContent={onOpenImportedContent}
+          onDownloadImportedVideo={actions.downloadImportedVideo}
+          onGenerateImportedSummary={actions.generateImportedSummary}
           onResolveSeries={async (provider, url, selection) => actions.resolveLinkedSeries(provider, url, selection)}
           onResolveVideo={async (provider, url, targetSeriesId) => (
             targetSeriesId

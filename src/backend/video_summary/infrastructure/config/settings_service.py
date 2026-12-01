@@ -32,6 +32,7 @@ from backend.video_summary.infrastructure.config.settings import (
     VALID_ANSWER_DETAIL_LEVELS,
     VALID_LLM_PROVIDERS,
     VALID_REASONING_EFFORTS,
+    VALID_WEB_SEARCH_ENGINES,
     MAX_VISUAL_INPUT_IMAGES_LIMIT,
     WorkspaceUiSettings,
     apply_runtime_env_overrides,
@@ -54,6 +55,7 @@ from backend.video_summary.infrastructure.config.settings import (
     replace_downstream_visual_settings,
     replace_auto_generate_artifacts,
     replace_video_generation_concurrency,
+    replace_web_search_backend,
     replace_web_search_enabled,
     replace_workspace_ui_settings,
     save_env_settings,
@@ -112,6 +114,11 @@ class WorkspaceSettings:
         video_generation_concurrency: 单视频级并发上限。
         chapter_visual_mode: 章节画面策略。
         web_search_enabled: 是否启用 Web 搜索。
+        web_search_engine: Web 搜索来源（auto / tavily / bing / native）。
+        has_exa_api_key: 是否已配置 Exa API Key。
+        exa_api_key_masked: 脱敏后的 Exa API Key。
+        has_tavily_api_key: 是否已配置 Tavily API Key。
+        tavily_api_key_masked: 脱敏后的 Tavily API Key。
         chaoxing_request_delay_seconds: 超星导入普通请求最小间隔。
         chaoxing_init_course_delay_seconds: 超星课程初始化额外等待。
     """
@@ -143,6 +150,11 @@ class WorkspaceSettings:
     note_max_images: int
     auto_generate_artifacts: tuple[str, ...]
     web_search_enabled: bool
+    web_search_engine: str
+    has_exa_api_key: bool
+    exa_api_key_masked: str
+    has_tavily_api_key: bool
+    tavily_api_key_masked: str
     chaoxing_request_delay_seconds: float
     chaoxing_init_course_delay_seconds: float
 
@@ -174,6 +186,9 @@ class SettingsServicePort(Protocol):
         reasoning_effort: str,
         video_generation_concurrency: int,
         web_search_enabled: bool,
+        web_search_engine: str | None = None,
+        exa_api_key: str | None = None,
+        tavily_api_key: str | None = None,
         chapter_visual_mode: str = "screenshots",
         max_visual_input_images: int = 10,
         note_visual_mode: str = "off",
@@ -331,6 +346,11 @@ class SettingsService:
             note_max_images=settings.generation.note_max_images,
             auto_generate_artifacts=settings.generation.auto_generate_artifacts,
             web_search_enabled=settings.web_search.enabled,
+            web_search_engine=_web_search_engine(settings.web_search.provider, settings.web_search.mode),
+            has_exa_api_key=bool(env_settings.exa_api_key),
+            exa_api_key_masked=_mask_api_key(env_settings.exa_api_key),
+            has_tavily_api_key=bool(env_settings.tavily_api_key),
+            tavily_api_key_masked=_mask_api_key(env_settings.tavily_api_key),
             chaoxing_request_delay_seconds=settings.external_import.chaoxing.request_delay_seconds,
             chaoxing_init_course_delay_seconds=settings.external_import.chaoxing.init_course_delay_seconds,
         )
@@ -351,6 +371,9 @@ class SettingsService:
         reasoning_effort: str,
         video_generation_concurrency: int,
         web_search_enabled: bool,
+        web_search_engine: str | None = None,
+        exa_api_key: str | None = None,
+        tavily_api_key: str | None = None,
         chapter_visual_mode: str = "screenshots",
         max_visual_input_images: int = 10,
         note_visual_mode: str = "off",
@@ -455,6 +478,15 @@ class SettingsService:
             raise SettingsValidationError("chaoxing_request_delay_seconds 必须是大于等于 0 的数字。")
         if chaoxing_init_course_delay_seconds < 0:
             raise SettingsValidationError("chaoxing_init_course_delay_seconds 必须是大于等于 0 的数字。")
+        normalized_web_search_engine = (
+            web_search_engine.strip().lower()
+            if isinstance(web_search_engine, str) and web_search_engine.strip()
+            else None
+        )
+        if normalized_web_search_engine == "litellm":
+            normalized_web_search_engine = "native"
+        if normalized_web_search_engine is not None and normalized_web_search_engine not in VALID_WEB_SEARCH_ENGINES:
+            raise SettingsValidationError("web_search_engine 必须是 auto、exa、tavily、bing、native 或 litellm。")
         if (
             rag_rerank_enabled
             and self._rag_model_manager is not None
@@ -510,13 +542,23 @@ class SettingsService:
             )
             next_settings = replace_auto_generate_artifacts(next_settings, list(auto_generate_artifacts))
             next_settings = replace_web_search_enabled(next_settings, web_search_enabled)
+            resolved_web_search_engine = normalized_web_search_engine or _web_search_engine(
+                current_settings.web_search.provider,
+                current_settings.web_search.mode,
+            )
+            web_search_provider, web_search_mode = _web_search_backend(resolved_web_search_engine)
+            next_settings = replace_web_search_backend(
+                next_settings,
+                provider=web_search_provider,
+                mode=web_search_mode,
+            )
             next_settings = replace_chaoxing_import_settings(
                 next_settings,
                 request_delay_seconds=chaoxing_request_delay_seconds,
                 init_course_delay_seconds=chaoxing_init_course_delay_seconds,
             )
             save_settings(self._config_path, next_settings)
-            if asr_api_key is not None:
+            if asr_api_key is not None or exa_api_key is not None or tavily_api_key is not None:
                 env_settings = load_env_settings(self._root_dir)
                 save_env_settings(
                     self._root_dir,
@@ -526,7 +568,21 @@ class SettingsService:
                         model=env_settings.model,
                         api_key=env_settings.api_key,
                         hf_endpoint=env_settings.hf_endpoint,
-                        dashscope_api_key=asr_api_key.strip(),
+                        dashscope_api_key=(
+                            asr_api_key.strip()
+                            if asr_api_key is not None
+                            else env_settings.dashscope_api_key
+                        ),
+                        exa_api_key=(
+                            exa_api_key.strip()
+                            if exa_api_key is not None
+                            else env_settings.exa_api_key
+                        ),
+                        tavily_api_key=(
+                            tavily_api_key.strip()
+                            if tavily_api_key is not None
+                            else env_settings.tavily_api_key
+                        ),
                     ),
                 )
                 apply_runtime_env_overrides(self._root_dir)
@@ -564,6 +620,11 @@ class SettingsService:
             note_max_images=next_settings.generation.note_max_images,
             auto_generate_artifacts=next_settings.generation.auto_generate_artifacts,
             web_search_enabled=next_settings.web_search.enabled,
+            web_search_engine=resolved_web_search_engine,
+            has_exa_api_key=bool(env_settings.exa_api_key),
+            exa_api_key_masked=_mask_api_key(env_settings.exa_api_key),
+            has_tavily_api_key=bool(env_settings.tavily_api_key),
+            tavily_api_key_masked=_mask_api_key(env_settings.tavily_api_key),
             chaoxing_request_delay_seconds=next_settings.external_import.chaoxing.request_delay_seconds,
             chaoxing_init_course_delay_seconds=next_settings.external_import.chaoxing.init_course_delay_seconds,
         )
@@ -791,6 +852,8 @@ class SettingsService:
                 api_key=openai_api_key,
                 hf_endpoint=hf_endpoint,
                 dashscope_api_key=load_env_settings(self._root_dir).dashscope_api_key,
+                exa_api_key=load_env_settings(self._root_dir).exa_api_key,
+                tavily_api_key=load_env_settings(self._root_dir).tavily_api_key,
             ),
         )
         apply_runtime_env_overrides(self._root_dir)
@@ -898,6 +961,29 @@ def _mask_api_key(api_key: str) -> str:
     if len(normalized) <= 8:
         return "*" * len(normalized)
     return f"{normalized[:4]}{'*' * max(4, len(normalized) - 8)}{normalized[-4:]}"
+
+
+def _web_search_engine(provider: str, mode: str) -> str:
+    """把持久化的 provider/mode 映射为设置页的单一搜索来源枚举。"""
+    if provider == "exa" and mode == "api":
+        return "exa"
+    if provider == "tavily" and mode == "api":
+        return "tavily"
+    if provider == "bing" and mode == "rss":
+        return "bing"
+    if provider == "litellm" and mode == "native":
+        return "native"
+    return "auto"
+
+
+def _web_search_backend(engine: str) -> tuple[str, str]:
+    """把设置页的搜索来源枚举映射为持久化 provider/mode。"""
+    return {
+        "exa": ("exa", "api"),
+        "tavily": ("tavily", "api"),
+        "bing": ("bing", "rss"),
+        "native": ("litellm", "native"),
+    }.get(engine, ("auto", "auto"))
 
 
 def _is_model_timeout(error: Exception) -> bool:

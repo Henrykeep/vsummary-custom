@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
-from backend.api.adapters.job_status import normalize_job_progress
+from backend.api.adapters.job_status import JobProgressAccumulator, stage_progress_value
 from backend.api.dependencies import JobRepositoryDep, WorkspaceServicesDep, get_workspace_context
 from backend.video_summary.infrastructure.rag.rag_models import rag_index_embedding_required_message
 from backend.core.context import WorkspaceContext
@@ -46,37 +47,43 @@ _TERMINAL_STATUSES = {"succeeded", "failed", "cancelled"}
 
 @router.get("/api/jobs")
 def list_jobs(job_repository: JobRepositoryDep, context: WorkspaceContext = Depends(get_workspace_context),
-              status: str | None = None, operation: str | None = None, offset: int = 0, limit: int = 50):
+              status: str | None = None, operation: str | None = None, offset: int = 0, limit: int = 50,
+              scope: Literal["user", "workspace"] = "user", view: Literal["all", "active", "attention", "completed"] = "all"):
     try:
         result = job_repository.list_jobs(workspace_id=context.workspace_id, actor_id=context.actor_id,
-                                          status=status, operation=operation, offset=offset, limit=limit)
+                                          status=status, operation=operation, offset=offset, limit=limit,
+                                          user_tasks=scope == "user", view=view)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
-    return {"total": result["total"], "items": [job_snapshot_payload(item) for item in result["items"]]}
+    events = job_repository.latest_events([item.id for item in result["items"]], workspace_id=context.workspace_id, actor_id=context.actor_id)
+    return {"total": result["total"], "items": [{**job_snapshot_payload(item), "latest_event": events.get(item.id)} for item in result["items"]]}
 
 
 @router.get("/api/jobs/stats")
-def job_statistics(job_repository: JobRepositoryDep, context: WorkspaceContext = Depends(get_workspace_context)):
-    return {"by_status": job_repository.job_statistics(workspace_id=context.workspace_id, actor_id=context.actor_id)}
+def job_statistics(job_repository: JobRepositoryDep, context: WorkspaceContext = Depends(get_workspace_context),
+                   scope: Literal["user", "workspace"] = "user"):
+    return {"by_status": job_repository.job_statistics(workspace_id=context.workspace_id, actor_id=context.actor_id, user_tasks=scope == "user")}
 
 
 @router.get("/api/jobs/{job_id}")
 def get_job(job_id: str, job_repository: JobRepositoryDep, context: WorkspaceContext = Depends(get_workspace_context)) -> dict[str, object]:
-    snapshot = job_repository.get(job_id, workspace_id=context.workspace_id)
+    snapshot = job_repository.get(job_id, workspace_id=context.workspace_id, actor_id=context.actor_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="job not found")
     payload = job_snapshot_payload(snapshot)
+    payload["latest_event"] = job_repository.latest_events([job_id], workspace_id=context.workspace_id, actor_id=context.actor_id).get(job_id)
     if snapshot.operation == "generate_series_batch":
         children = job_repository.children(job_id, workspace_id=context.workspace_id)
         payload["children"] = [job_snapshot_payload(child) for child in children]
-        payload["dispatch_complete"] = snapshot.status == "succeeded"
+        payload["dispatch_complete"] = (snapshot.status in {"waiting_children", "succeeded"}
+            or job_repository.series_batch_dispatch_complete(job_id, workspace_id=context.workspace_id))
         payload["batch_complete"] = snapshot.status in _TERMINAL_STATUSES and all(child.status in _TERMINAL_STATUSES for child in children)
     return payload
 
 
 @router.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str, job_repository: JobRepositoryDep, context: WorkspaceContext = Depends(get_workspace_context)) -> dict[str, object]:
-    snapshot = job_repository.request_cancel(job_id, workspace_id=context.workspace_id)
+    snapshot = job_repository.request_cancel(job_id, workspace_id=context.workspace_id, actor_id=context.actor_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="job not found")
     return job_snapshot_payload(snapshot)
@@ -91,38 +98,43 @@ async def stream_job_events(
 ) -> StreamingResponse:
     if after_sequence < 0:
         raise HTTPException(status_code=400, detail="after_sequence cannot be negative")
-    if job_repository.get(job_id, workspace_id=context.workspace_id) is None:
+    if job_repository.get(job_id, workspace_id=context.workspace_id, actor_id=context.actor_id) is None:
         raise HTTPException(status_code=404, detail="job not found")
 
     async def event_stream():
         sequence = after_sequence
-        max_job_progress = 0.0
+        initial_snapshot = job_repository.get(job_id, workspace_id=context.workspace_id, actor_id=context.actor_id)
+        if initial_snapshot is None:
+            return
+        progress = JobProgressAccumulator(initial_snapshot.operation)
+        if after_sequence:
+            for previous_event in job_repository.events(job_id, after_sequence=0, workspace_id=context.workspace_id, actor_id=context.actor_id):
+                if previous_event.sequence > after_sequence:
+                    break
+                progress.advance(previous_event.stage, previous_event.progress, previous_event.detail)
         while True:
-            snapshot = job_repository.get(job_id, workspace_id=context.workspace_id)
+            snapshot = job_repository.get(job_id, workspace_id=context.workspace_id, actor_id=context.actor_id)
             if snapshot is None:
                 break
-            events = job_repository.events(job_id, after_sequence=sequence, workspace_id=context.workspace_id)
+            events = job_repository.events(job_id, after_sequence=sequence, workspace_id=context.workspace_id, actor_id=context.actor_id)
             for event in events:
                 sequence = event.sequence
                 # Replaying a completed job's history must still show the
                 # original progression; only its terminal event is 100%.
                 completed_event = snapshot.status == "succeeded" and event.status == "succeeded"
-                event_progress = normalize_job_progress(
-                    snapshot.operation,
+                job_progress = progress.advance(
                     event.stage,
                     event.progress,
                     event.detail,
                     terminal=completed_event,
                 )
-                max_job_progress = max(max_job_progress, event_progress)
-                job_progress = 100.0 if completed_event else min(max_job_progress, 99.0)
                 payload = {
                     "job_id": job_id,
                     "sequence": event.sequence,
                     "status": event.status,
                     "stage": event.stage,
                     "progress": event.progress,
-                    "stage_progress": event.progress,
+                    "stage_progress": stage_progress_value(event.stage, event.progress, event.detail),
                     "job_progress": job_progress,
                     "detail": event.detail,
                     "occurred_at": event.occurred_at.isoformat(),

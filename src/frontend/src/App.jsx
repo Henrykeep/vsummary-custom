@@ -3,7 +3,8 @@ import {MotionConfig} from 'framer-motion';
 import {WorkspaceProvider,WorkspaceApplication} from '@alpha03123/vsummary-workspace-ui';
 import {createLocalHost} from './local-features/workspace/localHost';
 
-const WorkspaceVideoScopeEmbed = lazy(() => import('./local-features/workspace/ui/WorkspaceVideoScopeEmbed'));
+const WorkspaceVideoScopeEmbed = lazy(() => import('./local-features/workspace/ui/WorkspaceVideoScopeEmbed')
+ .then(module => ({default:module.WorkspaceVideoScopeEmbed})));
 const MotionShowcase = lazy(() => import('./dev/MotionShowcase'));
 
 function LazyFallback() {

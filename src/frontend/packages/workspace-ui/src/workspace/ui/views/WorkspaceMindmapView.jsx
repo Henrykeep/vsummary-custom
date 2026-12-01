@@ -1,6 +1,5 @@
-import { useState, useRef } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, ChevronUp, LoaderCircle, Network, Download, RefreshCw } from "lucide-react";
+import { useId, useState, useRef } from "react";
+import { LoaderCircle, Network, Download, RefreshCw } from "lucide-react";
 
 import { MINDMAP_DEPTH_OPTIONS } from "../../model/mindmapDepthOptions";
 import { MindmapCanvas } from "../MindmapCanvas";
@@ -8,12 +7,15 @@ import { exportMindmapAsSVG } from "../mindmapSVGExport";
 import { WorkspaceProviderSelect } from "../shared/WorkspaceSettingsControls";
 import { WorkspaceStateBlock } from "../shared/WorkspaceStateBlock";
 import { WorkspaceGenerationStatus } from "../shared/WorkspaceGenerationStatus";
+import "./workspaceMindmapControls.css";
 
 export function WorkspaceMindmapView({
   tools,
   mindmap,
   selectedNode,
   mindmapLoading,
+  mindmapError = "",
+  onRetryMindmap,
   isGeneratingMindmapSelectedVideo,
   onFocusNode,
   onGenerateMindmap,
@@ -25,11 +27,41 @@ export function WorkspaceMindmapView({
   const hasMindmap = Boolean(mindmap);
 
   const [maxDepth, setMaxDepth] = useState(null);
-  const [controlsOpen, setControlsOpen] = useState(false);
+  const [depthChangedFor, setDepthChangedFor] = useState(null);
+  const depthHintId = useId();
   const markmapRef = useRef(null);
 
+  function changeGenerationDepth(value) {
+    const nextDepth = value === "auto" ? null : Number(value);
+    if (nextDepth !== maxDepth) setDepthChangedFor(mindmap);
+    setMaxDepth(nextDepth);
+  }
 
-  if (!tools?.mindmap.available) {
+  if (!hasMindmap && mindmapLoading) {
+    return (
+      <WorkspaceStateBlock
+        title="载入思维导图"
+        description="正在读取已生成的导图。"
+        loading
+      />
+    );
+  }
+
+  if (!hasMindmap && mindmapError) {
+    return (
+      <WorkspaceStateBlock
+        title="导图读取失败"
+        description={mindmapError}
+        actionLabel="重新读取导图"
+        actionIcon={<RefreshCw size={15} aria-hidden="true" />}
+        onAction={onRetryMindmap}
+      >
+        <p className="text-xs leading-relaxed text-faint">重新读取已有导图，不会启动新的 AI 生成。</p>
+      </WorkspaceStateBlock>
+    );
+  }
+
+  if (!hasMindmap && !tools?.mindmap?.available) {
     return (
       <WorkspaceStateBlock
         title="需要先生成 AI 概括"
@@ -38,19 +70,19 @@ export function WorkspaceMindmapView({
     );
   }
 
-  if (!tools.mindmap.generated) {
+  if (!hasMindmap && !tools?.mindmap?.generated) {
     return (
       <WorkspaceStateBlock
         title="导图未生成"
-        description="导图需要单独生成，会根据这个视频的 AI 概括来画。"
+        description="根据完整原文和章节要点梳理知识关系，画面内容按生成设置纳入。生成后可选中知识点阅读解释，并回到对应原文。"
       >
         <div className="flex flex-wrap items-center justify-center gap-3">
           <label className="inline-flex items-center gap-2 text-sm font-medium text-subtle">
-            层级
+            生成层级
             <WorkspaceProviderSelect
-              ariaLabel="导图层级"
+              ariaLabel="生成层级"
               value={maxDepth === null ? "auto" : String(maxDepth)}
-              onChange={(value) => setMaxDepth(value === "auto" ? null : Number(value))}
+              onChange={changeGenerationDepth}
               options={MINDMAP_DEPTH_OPTIONS}
               disabled={isGeneratingMindmapSelectedVideo}
               hideGroupLabels
@@ -87,67 +119,51 @@ export function WorkspaceMindmapView({
     );
   }
 
-  if (mindmapLoading) {
+  if (!hasMindmap) {
     return (
       <WorkspaceStateBlock
-        title="载入思维导图"
-        description="正在读取已生成的导图。"
-        loading
+        title="导图暂未读取到"
+        description="导图记录已存在，但当前没有读取到内容。先重新读取已有导图，不会重新生成。"
+        actionLabel="重新读取导图"
+        actionIcon={<RefreshCw size={15} aria-hidden="true" />}
+        onAction={onRetryMindmap}
       />
     );
   }
 
-  if (!hasMindmap) {
-    return null;
-  }
-
   const actionBar = (
-    <AnimatePresence initial={false} mode="wait">
-      {controlsOpen ? (
-    <motion.div key="controls" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.18, ease: "easeOut" }} className="workspace-elevated-panel absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-1 rounded-xl p-1.5 shadow-lg">
-      <div className="flex items-center gap-1">
-          <label className="inline-flex">
-            <span className="sr-only">导图层级</span>
-            <WorkspaceProviderSelect
-              ariaLabel="导图层级"
-              value={maxDepth === null ? "auto" : String(maxDepth)}
-              onChange={(value) => setMaxDepth(value === "auto" ? null : Number(value))}
-              options={MINDMAP_DEPTH_OPTIONS}
-              disabled={isGeneratingMindmapSelectedVideo}
-              hideGroupLabels
-              className="w-24"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => onGenerateMindmap(maxDepth)}
-            disabled={isGeneratingMindmapSelectedVideo}
-            className="workspace-mindmap-action inline-flex h-8 w-8 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-accent/10 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
-            title={isGeneratingMindmapSelectedVideo ? "正在重新生成思维导图" : "重新生成思维导图"}
-            aria-label={isGeneratingMindmapSelectedVideo ? "正在重新生成思维导图" : "重新生成思维导图"}
-          >
-            <RefreshCw size={14} strokeWidth={2} className={isGeneratingMindmapSelectedVideo ? "animate-spin" : ""} />
-          </button>
-          <button type="button" className="workspace-mindmap-action inline-flex h-8 w-8 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-accent/10 hover:text-accent" onClick={() => markmapRef.current && exportMindmapAsSVG(markmapRef.current, `mindmap-${videoId}.svg`)} title="导出 SVG" aria-label="导出 SVG">
-            <Download size={14} strokeWidth={2} />
-          </button>
-          <button type="button" onClick={() => setControlsOpen(false)} className="workspace-mindmap-action inline-flex h-8 w-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-accent/10 hover:text-accent" title="收起导图工具" aria-label="收起导图工具" aria-expanded="true">
-            <ChevronUp size={16} />
-          </button>
-      </div>
-    </motion.div>
-      ) : (
-    <motion.button key="toggle" type="button" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16, ease: "easeOut" }} onClick={() => setControlsOpen(true)} className="workspace-mindmap-toggle absolute left-1/2 top-1 z-10 inline-flex h-6 w-8 -translate-x-1/2 items-center justify-center rounded-md text-faint transition-colors hover:bg-accent/10 hover:text-accent" title="展开导图工具" aria-label="展开导图工具" aria-expanded="false">
-      <ChevronDown size={16} />
-    </motion.button>
-      )}
-    </AnimatePresence>
+    <div className="workspace-mindmap-controls" role="group" aria-label="导图工具">
+      <label className="workspace-mindmap-depth">
+        <span>生成层级</span>
+        <WorkspaceProviderSelect ariaLabel="生成层级" aria-describedby={depthHintId} value={maxDepth === null ? "auto" : String(maxDepth)} onChange={changeGenerationDepth} options={MINDMAP_DEPTH_OPTIONS} disabled={isGeneratingMindmapSelectedVideo} hideGroupLabels className="workspace-mindmap-depth-select" />
+      </label>
+      <button type="button" onClick={() => onGenerateMindmap(maxDepth)} disabled={isGeneratingMindmapSelectedVideo} className="workspace-mindmap-control-action" aria-label={isGeneratingMindmapSelectedVideo ? "正在重新生成思维导图" : "重新生成思维导图"}>
+        <RefreshCw size={14} strokeWidth={1.8} aria-hidden="true" className={isGeneratingMindmapSelectedVideo ? "animate-spin" : ""} /><span>{isGeneratingMindmapSelectedVideo ? "生成中" : "重新生成"}</span>
+      </button>
+      <button type="button" className="workspace-mindmap-control-action" onClick={() => markmapRef.current && exportMindmapAsSVG(markmapRef.current, `mindmap-${videoId}.svg`)} aria-label="导出 SVG">
+        <Download size={14} strokeWidth={1.8} aria-hidden="true" /><span>导出 SVG</span>
+      </button>
+      <span id={depthHintId} className={depthChangedFor === mindmap ? "workspace-mindmap-depth-hint" : "sr-only"} role={depthChangedFor === mindmap ? "status" : undefined}>重新生成时使用，不改变当前导图。</span>
+    </div>
   );
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="workspace-mindmap-view">
+      {mindmap.generationWarnings?.length ? <div role="status" className="mb-2 shrink-0 rounded-xl border border-warning-border bg-warning-subtle px-3 py-2 text-xs leading-relaxed text-body">
+        {mindmap.generationWarnings.map((warning) => <p key={warning}>{warning}</p>)}
+      </div> : null}
+      {mindmapLoading || mindmapError ? (
+        <div role={mindmapLoading ? "status" : "alert"} className="workspace-muted-panel mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs text-subtle">
+          {mindmapLoading ? <LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> : null}
+          <span className="min-w-0 flex-1 break-words">{mindmapLoading ? "正在重新读取导图，当前画布保持可用。" : mindmapError}</span>
+          {!mindmapLoading && typeof onRetryMindmap === "function" ? (
+            <button type="button" onClick={onRetryMindmap} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 font-medium text-body transition-colors hover:bg-soft">
+              <RefreshCw size={13} aria-hidden="true" />重新读取导图
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="relative min-h-0 flex-1 w-full overflow-hidden">
-        <MindmapCanvas root={mindmap} selectedNodeId={selectedNode?.id ?? null} onSelectNode={onFocusNode} markmapRef={markmapRef} theme={theme} />
-        {actionBar}
+        <MindmapCanvas root={mindmap} selectedNodeId={selectedNode?.id ?? null} onSelectNode={onFocusNode} markmapRef={markmapRef} theme={theme} controls={actionBar} />
       </div>
     </div>
   );

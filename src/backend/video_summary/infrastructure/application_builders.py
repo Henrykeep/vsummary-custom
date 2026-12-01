@@ -91,7 +91,13 @@ def build_video_summary_application(
     artifact_store = TemporaryGenerationArtifactStore()
     media_processor = FfmpegMediaProcessor()
     ai_summary_runner = ConcurrentAiSummaryRunner(
-        generator=LiteLLMNoteGenerator(runtime.gateway),
+        generator=LiteLLMNoteGenerator(
+            runtime.gateway,
+            context_window_tokens=settings.agent_context.window_tokens,
+            reserved_output_tokens=settings.agent_context.reserved_output_tokens,
+            review_enabled=False,
+            review_thin_notes=True,
+        ),
         max_input_images=settings.generation.max_visual_input_images,
         multimodal_enabled=settings.generation.ai_summary_multimodal_enabled,
         note_visual_mode=settings.generation.note_visual_mode,
@@ -149,6 +155,8 @@ def build_mindmap_application(
         generator=LiteLLMMindmapGenerator(
             gateway=gateway,
             output_encoding="flat",
+            context_window_tokens=settings.agent_context.window_tokens,
+            reserved_output_tokens=settings.agent_context.reserved_output_tokens,
         ),
         artifact_store=TemporaryGenerationArtifactStore(),
     )

@@ -40,6 +40,7 @@ class GenerateMindmap:
         visual_frame_paths: list[Path] | None = None,
         progress_reporter: ProgressReporter | None = None,
         max_depth: int | None = None,
+        generation_warnings: list[str] | None = None,
     ) -> dict[str, object]:
         """基于总结数据生成思维导图并落盘。
 
@@ -55,7 +56,7 @@ class GenerateMindmap:
             写入磁盘的思维导图节点/边字典（与生成端口返回值一致）。
         """
         if progress_reporter is not None:
-            progress_reporter.update("generate", 10.0, "正在生成思维导图")
+            progress_reporter.update("generate", None, "正在生成思维导图")
         arguments = {
             "title": title,
             "duration_seconds": duration_seconds,
@@ -68,8 +69,11 @@ class GenerateMindmap:
         if visual_frame_paths:
             arguments["visual_frame_paths"] = visual_frame_paths
         mindmap = await self._generator.generate(**arguments)
+        if generation_warnings:
+            mindmap = {**mindmap, "generation_warnings": list(generation_warnings)}
         if progress_reporter is not None:
-            progress_reporter.update("save", 80.0, "正在保存思维导图")
+            progress_reporter.update("generate", 100.0, "思维导图生成完成")
+            progress_reporter.update("save", None, "正在保存思维导图")
         await self._artifact_store.save_mindmap(mindmap=mindmap, output_dir=output_dir)
         if progress_reporter is not None:
             progress_reporter.completed("思维导图已生成")

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class SummaryChapterPayload(BaseModel):
@@ -25,8 +25,8 @@ class SummaryChapterPayload(BaseModel):
     title: str
     start_seconds: float = Field(default=0.0, allow_inf_nan=False)
     end_seconds: float = Field(default=0.0, allow_inf_nan=False)
-    summary: str = ""
-    key_points: list[str] = Field(default_factory=list)
+    summary: str = Field(default="", description="完整章节导读，保留原文的解释、过程、条件和示例；不能只有主题名或一句结论。")
+    key_points: list[str] = Field(default_factory=list, description="按知识密度覆盖独立要点，保留具体参数、操作顺序和验证结果；不固定条数，不补造事实。")
     image_timestamp_seconds: float | None = Field(default=None, allow_inf_nan=False)
 
     @model_validator(mode="after")
@@ -91,7 +91,7 @@ class VisualEvidencePayload(BaseModel):
 class MultimodalSummaryPayload(BaseModel):
     """多模态最终化调用的结构化响应。"""
 
-    summary: SummaryPayload
+    summary: SummaryPayload | None = None
     visual_evidence: VisualEvidencePayload
 
 
@@ -213,11 +213,52 @@ class TranscriptSegmentPayload(BaseModel):
     text: str
 
 
+class TranscriptTermCorrectionPayload(BaseModel):
+    """转写增强过程中对专业术语的校正记录。
+
+    Attributes:
+        original: 原始转写中出现的词或短语。
+        corrected: 结合上下文判断后的规范写法。
+        confidence: 判断置信度（high / medium / low）。
+        reason: 简短说明判断依据，便于排查误判。
+    """
+
+    original: str = ""
+    corrected: str = ""
+    confidence: str = "medium"
+    reason: str = ""
+
+
 class TranscriptEnhancementPayload(BaseModel):
     """转写增强结果的载荷模型。
 
     Attributes:
+        domain: 根据标题与本段上下文判断出的领域，判断不出时为空字符串。
         segments: 增强后的转写片段列表。
+        term_corrections: 已写入正文的高置信度术语校正。
+        uncertain_terms: 因证据不足而保留原文的候选术语。
     """
 
+    domain: str = ""
     segments: list[TranscriptSegmentPayload] = Field(default_factory=list)
+    term_corrections: list[TranscriptTermCorrectionPayload] = Field(default_factory=list)
+    uncertain_terms: list[TranscriptTermCorrectionPayload] = Field(default_factory=list)
+
+
+class TranscriptCorrectionEditPayload(BaseModel):
+    """A guarded replacement for one exact source segment, with no generated timing."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    segment_id: int = Field(ge=1)
+    original_text: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+
+
+class TranscriptEnhancementPatchPayload(BaseModel):
+    """Required acknowledgement plus sparse corrections; omission is never a no-op."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    reviewed_segments: int = Field(ge=0)
+    edits: list[TranscriptCorrectionEditPayload]

@@ -1,25 +1,65 @@
-import { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useEffect, useId, useRef, useState } from "react";
+import { motion, useReducedMotion } from "framer-motion";
 import { popScaleVariant, blurVariant } from "@alpha03123/vsummary-workspace-ui";
-import { Settings2, Cpu, Key, FileText, X, LoaderCircle, Download, Check, RefreshCw } from "lucide-react";
+import { Settings2, Cpu, Key, FileText, X, LoaderCircle, Download, Check, RefreshCw, HardDrive, BookOpen } from "lucide-react";
 import {
   WorkspaceProviderSelect,
-  WorkspaceAdvancedSettings,
   WorkspaceSegmentedControl,
   WorkspaceMultiSelect,
   WorkspaceSelect,
   WorkspaceSettingRow,
   WorkspaceTextInput,
   WorkspaceToggleSwitch,
+  WorkspaceDialog,
 } from "@alpha03123/vsummary-workspace-ui";
 import { MODEL_DOWNLOAD_FAILED_MESSAGE } from "../model/modelDownloadMessages";
+import { MAX_VISUAL_INPUT_IMAGES, clampVisualInputImages } from "../model/workspaceSettingLimits";
 import { WorkspaceLegacyMigrationPanel } from "./WorkspaceLegacyMigrationPanel";
+import { WorkspaceStoragePanel } from "./WorkspaceStoragePanel";
+import { ModelDownloadLocation, ModelDownloadState } from "./ModelDownloadProgress";
+import "./workspaceSettings.css";
+
+const SETTINGS_TABS = [
+  { id: "general", label: "常规与显示", shortLabel: "常规显示", description: "外观、阅读和交互偏好", icon: Settings2 },
+  { id: "reading", label: "阅读", description: "当前账号的正文字号、行间距与行宽", icon: BookOpen },
+  { id: "ai", label: "AI 总结能力", shortLabel: "AI 总结", description: "控制总结流程与本机模型", icon: Cpu },
+  { id: "rag", label: "对话管理", description: "回答偏好、检索与证据设置", icon: FileText },
+  { id: "keys", label: "模型供应商", shortLabel: "供应商", description: "连接模型服务，管理授权与能力", icon: Key },
+  { id: "network", label: "下载管理", description: "下载来源、本地模型与完整性校验", icon: Download },
+  { id: "storage", label: "存储与缓存", shortLabel: "存储缓存", description: "核对磁盘、数据目录与可安全清理的缓存", icon: HardDrive },
+  { id: "update", label: "应用更新", description: "应用版本、增量更新与旧数据迁移", icon: RefreshCw },
+];
+
+const WEB_SEARCH_ENGINE_OPTIONS = [
+  { id: "auto", label: "自动路由（推荐）" },
+  { id: "exa", label: "Exa" },
+  { id: "tavily", label: "Tavily" },
+  { id: "bing", label: "Bing RSS（免 Key）" },
+  { id: "native", label: "模型原生（需供应商支持）" },
+];
+
+function SettingHint({ summary, detail }) {
+  return <><span className="block">{summary}</span><span className="mt-1 block text-[11px] leading-relaxed text-faint">{detail}</span></>;
+}
+
+function SettingsSection({ title, description, children }) {
+  const identity = useId();
+  return <section className="workspace-settings-section" aria-labelledby={identity}>
+    <header className="workspace-settings-section-heading">
+      <h4 id={identity}>{title}</h4>
+      {description ? <p>{description}</p> : null}
+    </header>
+    <div className="workspace-settings-section-fields">{children}</div>
+  </section>;
+}
 
 export function WorkspaceSettingsPanel({
   ui,
   initialTab = "general",
+  readerPreferencesPanel = null,
   fasterWhisperModels,
   fasterWhisperModelsLoading,
+  fasterWhisperModelsError = "",
   ragModels = [],
   ragModelsLoading = false,
   ragModelsError = "",
@@ -37,6 +77,7 @@ export function WorkspaceSettingsPanel({
   onDiscoverProviderModels,
   onSaveApiKey,
   onSaveAsrSettings,
+  onSaveWebSearchSettings,
   onRevealAsrApiKey,
   onTestAsrConnection,
   onRevealOpenaiApiKey,
@@ -57,7 +98,12 @@ export function WorkspaceSettingsPanel({
   onResetSettings,
   onClose,
 }) {
-  const [activeTab, setActiveTab] = useState(initialTab);
+  const reduceMotion = useReducedMotion();
+  const [activeTab, setActiveTab] = useState(() => SETTINGS_TABS.some((tab) => tab.id === initialTab) ? initialTab : "general");
+  const contentRef = useRef(null);
+  const tabRefs = useRef({});
+  const panelIdentity = useId();
+  const activeCategory = SETTINGS_TABS.find((tab) => tab.id === activeTab);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [confirmDownloadModelId, setConfirmDownloadModelId] = useState(null);
   const [showApiKeyValue, setShowApiKeyValue] = useState(false);
@@ -90,6 +136,22 @@ export function WorkspaceSettingsPanel({
     ? (showAsrApiKeyValue ? draftAsrApiKey : asrApiKeyMasked || "待保存的新密钥")
     : asrApiKeyMasked;
   const asrApiKeyStatus = draftAsrApiKey || asrApiKeyMasked;
+  const draftTavilyApiKey = (ui.tavilyApiKey || "").trim();
+  const tavilyApiKeyMasked = ui.tavilyApiKeyMasked || "";
+  const draftExaApiKey = (ui.exaApiKey || "").trim();
+  const exaApiKeyMasked = ui.exaApiKeyMasked || "";
+  const webSearchEngine = ["auto", "exa", "tavily", "bing", "native"].includes(ui.webSearchEngine)
+    ? ui.webSearchEngine
+    : "auto";
+  const showExaSettings = webSearchEngine === "auto" || webSearchEngine === "exa";
+  const showTavilySettings = webSearchEngine === "auto" || webSearchEngine === "tavily";
+  const webSearchEngineDescription = {
+    auto: "默认顺序：Exa → Tavily → Bing RSS → 模型原生；任一通道不可用时自动切换，避免联网搜索瘫痪。",
+    exa: "优先使用 Exa；未配置 Key 或请求失败时自动回落 Tavily、Bing RSS 和模型原生。",
+    tavily: "优先使用 Tavily；未配置 Key 或请求失败时自动回落 Bing RSS 和模型原生。",
+    bing: "使用公开 Bing RSS，不需要 API Key；响应速度和稳定性略低于 Tavily。",
+    native: "使用模型供应商原生 web_search_options；不支持时会自动回落 Bing RSS。",
+  }[webSearchEngine];
   const runtimeCapabilities = ui.runtimeCapabilities;
   const fasterWhisperAvailable = runtimeCapabilities?.fasterWhisperAvailable !== false;
   const gpuEmbeddingAvailable = runtimeCapabilities?.gpuEmbeddingAvailable !== false;
@@ -118,6 +180,29 @@ export function WorkspaceSettingsPanel({
   const providerModelOptions = [...new Set([...detectedProviderModels, ui.openaiModel].filter(Boolean))]
     .map((model) => ({ id: model, label: model }));
   const isProviderModelSelectActive = providerModelDiscovery === "ready";
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+    tabRefs.current[activeTab]?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "auto" });
+  }, [activeTab]);
+
+  const selectCategory = (categoryId) => {
+    setConfirmDownloadModelId(null);
+    setActiveTab(categoryId);
+  };
+
+  const handleCategoryKeyDown = (event, categoryId) => {
+    const currentIndex = SETTINGS_TABS.findIndex((tab) => tab.id === categoryId);
+    let nextIndex;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (currentIndex + 1) % SETTINGS_TABS.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = (currentIndex - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = SETTINGS_TABS.length - 1;
+    else return;
+    event.preventDefault();
+    const nextCategory = SETTINGS_TABS[nextIndex];
+    selectCategory(nextCategory.id);
+    tabRefs.current[nextCategory.id]?.focus();
+  };
   const saveProviderSettingsOnEnter = (event) => {
     if (event.key !== "Enter" || typeof onSaveProviderSettings !== "function") {
       return;
@@ -209,90 +294,82 @@ export function WorkspaceSettingsPanel({
     }
   };
 
-  const tabs = [
-    { id: "general", label: "常规与显示", icon: Settings2 },
-    { id: "ai", label: "AI 总结能力", icon: Cpu },
-    { id: "rag", label: "对话管理", icon: FileText },
-    { id: "keys", label: "模型供应商", icon: Key },
-    { id: "network", label: "下载管理 ", icon: Download },
-    { id: "update", label: "应用更新", icon: RefreshCw },
-  ];
   return (
     <motion.section
-      variants={popScaleVariant}
-      initial="initial"
-      animate="animate"
-      exit="exit"
-      className="workspace-settings-shell pointer-events-auto flex h-[84vh] w-full max-w-4xl overflow-hidden rounded-[32px] border border-line/70 bg-surface shadow-[0_28px_90px_rgba(0,0,0,0.20)]"
+      variants={reduceMotion ? undefined : popScaleVariant}
+      initial={reduceMotion ? false : "initial"}
+      animate={reduceMotion ? { opacity: 1, scale: 1 } : "animate"}
+      exit={reduceMotion ? { opacity: 1 } : "exit"}
+      transition={reduceMotion ? { duration: 0 } : undefined}
+      className="workspace-settings-shell workspace-settings-local workspace-elevated-panel pointer-events-auto flex w-full max-w-4xl overflow-hidden rounded-xl border border-line bg-surface"
       aria-label="界面设置"
     >
       {/* Sidebar */}
-      <div className="workspace-settings-sidebar relative z-20 flex w-[232px] shrink-0 flex-col border-r border-line/70 bg-muted/55 p-5">
-        <div className="workspace-settings-brand mb-7 mt-1 px-2">
-          <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">VSUMMARY</p>
-          <h2 className="text-[26px] font-semibold tracking-[-0.03em] text-strong">设置</h2>
+      <div className="workspace-settings-sidebar relative z-20 flex w-[224px] shrink-0 flex-col border-r border-line/80 bg-canvas p-4">
+        <div className="workspace-settings-brand mb-5 mt-1 px-2.5">
+          <h2 style={{ fontFamily: "var(--font-editorial)" }} className="text-[21px] font-semibold tracking-[-0.02em] text-strong">设置</h2>
         </div>
-        <div className="workspace-settings-tabs flex flex-1 flex-col gap-1">
-          {tabs.map(tab => {
+        <nav className="workspace-settings-tabs flex flex-1 flex-col gap-0.5" aria-label="设置分类">
+          {SETTINGS_TABS.map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+                ref={(element) => { tabRefs.current[tab.id] = element; }}
+                type="button"
+                onClick={() => selectCategory(tab.id)}
+                onKeyDown={(event) => handleCategoryKeyDown(event, tab.id)}
                 aria-pressed={isActive}
-                className={`workspace-settings-tab flex items-center gap-3 rounded-[13px] px-3 py-2.5 text-[13px] font-medium transition-colors ${isActive
-                  ? "bg-accent/12 text-accent"
-                  : "text-subtle hover:bg-soft hover:text-strong"
+                aria-label={tab.label}
+                aria-current={isActive ? "page" : undefined}
+                aria-controls={`${panelIdentity}-content`}
+                tabIndex={isActive ? 0 : -1}
+                className={`workspace-settings-tab relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${isActive
+                  ? "bg-accent/10 text-accent"
+                  : "text-subtle hover:bg-soft/75 hover:text-strong"
                   }`}
               >
-                <Icon size={16} strokeWidth={isActive ? 2.3 : 1.9} />
-                {tab.label}
+                <Icon size={15} aria-hidden="true" strokeWidth={isActive ? 1.9 : 1.65} className={isActive ? "text-accent" : "text-faint"} />
+                <span className="workspace-settings-category-full">{tab.label}</span>
+                <span className="workspace-settings-category-short">{tab.shortLabel ?? tab.label}</span>
               </button>
             )
           })}
-        </div>
-
-        {/* Reset Settings */}
-        <div className="workspace-settings-reset mt-auto border-t border-line/70 pt-4">
-          <button
-            type="button"
-            className="workspace-settings-reset-button w-full rounded-[12px] px-3 py-2 text-left text-[13px] font-medium text-subtle transition-colors hover:bg-danger-subtle hover:text-danger"
-            onClick={() => setShowResetConfirm(true)}
-          >
-            恢复默认设置
-          </button>
-        </div>
+        </nav>
       </div>
 
       {/* Main Content Area */}
-      <div className="workspace-settings-content relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-canvas/35 scroll-smooth">
-        <div className="sticky top-0 z-30 flex justify-end bg-canvas/75 p-4 backdrop-blur-xl">
+      <div className="workspace-settings-main flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
+        <header className="workspace-settings-header flex shrink-0 items-start justify-between gap-4 border-b border-line/70 px-6 py-5 md:px-9">
+          <div className="min-w-0">
+            <h3 id={`${panelIdentity}-heading`} style={{ fontFamily: "var(--font-editorial)" }} className="text-[24px] font-semibold tracking-[-0.02em] text-strong">{activeCategory.label}</h3>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-subtle">{activeCategory.description}</p>
+          </div>
           <button
             type="button"
-            className="workspace-settings-close inline-flex h-9 w-9 items-center justify-center rounded-full bg-surface/80 text-subtle shadow-[0_1px_5px_rgba(0,0,0,0.08)] backdrop-blur-xl transition-colors hover:bg-surface hover:text-strong"
+            className="workspace-settings-close inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line/80 bg-surface/80 text-subtle transition-colors hover:bg-surface hover:text-strong"
             onClick={onClose}
             aria-label="关闭面板"
           >
             <X size={18} />
           </button>
-        </div>
+        </header>
 
-        <div className="max-w-3xl px-6 pb-16 md:px-9">
+        <div ref={contentRef} id={`${panelIdentity}-content`} data-workspace-settings-scroller role="region" aria-labelledby={`${panelIdentity}-heading`} className="workspace-settings-content flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+        <div className="workspace-settings-body max-w-3xl px-6 py-6 md:px-9">
           <motion.div
             key={activeTab}
-            variants={blurVariant}
-            initial="initial"
-            animate="animate"
+            variants={reduceMotion ? undefined : blurVariant}
+            initial={reduceMotion ? false : "initial"}
+            animate={reduceMotion ? { opacity: 1, filter: "none" } : "animate"}
+            transition={reduceMotion ? { duration: 0 } : undefined}
             className="flex flex-col gap-5"
           >
+            {activeTab === "reading" && (readerPreferencesPanel ?? <p className="text-sm text-subtle">当前连接暂不提供工作区阅读设置。</p>)}
+            {activeTab === "storage" && <WorkspaceStoragePanel showHeader={false} />}
             {activeTab === "general" && (
               <>
-                <div className="mb-2">
-                  <h3 className="text-[28px] font-semibold tracking-[-0.03em] text-strong">常规与显示</h3>
-                  <p className="mt-1.5 text-[13px] text-subtle">外观、阅读和交互偏好</p>
-                </div>
-
                 {/* Theme Setting */}
                 <WorkspaceSettingRow
                   title="深色模式"
@@ -311,9 +388,11 @@ export function WorkspaceSettingsPanel({
 
                 <WorkspaceSettingRow
                   title="显示关键收获"
-                  description="在概况内容顶部优先展示 AI 归纳的核心要点。"
+                  layout="inline"
+                  description="在章节后展示 AI 归纳的核心要点，可从原文页顶部直接跳转。"
                 >
                   <WorkspaceToggleSwitch
+                    ariaLabel="显示关键收获"
                     checked={ui.showTakeaways}
                     onChange={(value) => onChangeSetting("showTakeaways", value)}
                   />
@@ -324,11 +403,6 @@ export function WorkspaceSettingsPanel({
 
             {activeTab === "ai" && (
               <>
-                <div className="mb-2">
-                  <h3 className="text-[28px] font-semibold tracking-[-0.03em] text-strong">AI 总结能力</h3>
-                  <p className="mt-1.5 text-[13px] text-subtle">控制总结流程与本机模型</p>
-                </div>
-
                 <WorkspaceSettingRow
                   title="自动生成"
                   description="AI 整理逐字稿完成后自动生成导图或知识卡片。"
@@ -344,8 +418,10 @@ export function WorkspaceSettingsPanel({
                   />
                 </WorkspaceSettingRow>
 
+                <SettingsSection title="语音转写" description="选择识别方式、模型与字幕处理选项。">
                 <WorkspaceSettingRow
                   title="语音识别供应商"
+                  layout="stacked"
                   description={
                     !fasterWhisperAvailable && currentAsrProvider === "faster_whisper"
                       ? `${unavailableReason} 请改用 whisper.cpp 或阿里云百炼。`
@@ -357,6 +433,7 @@ export function WorkspaceSettingsPanel({
                   }
                 >
                   <WorkspaceSegmentedControl
+                    className="workspace-settings-asr-options"
                     value={currentAsrProvider}
                     options={[
                       {
@@ -369,6 +446,18 @@ export function WorkspaceSettingsPanel({
                       { id: "aliyun_bailian", label: "阿里云百炼" },
                     ]}
                     onChange={(nextValue) => onChangeSetting("asrProvider", nextValue)}
+                  />
+                </WorkspaceSettingRow>
+
+                <WorkspaceSettingRow
+                  title="AI 字幕预处理"
+                  layout="inline"
+                  description="识别完成后，结合视频标题与上下文校正专业术语、英文缩写和近音错词。会多消耗模型调用；判断不确定时保留原文，可随时关闭。"
+                >
+                  <WorkspaceToggleSwitch
+                    ariaLabel="AI 字幕预处理"
+                    checked={ui.transcriptEnhancementEnabled !== false}
+                    onChange={(value) => onChangeSetting("transcriptEnhancementEnabled", value)}
                   />
                 </WorkspaceSettingRow>
 
@@ -393,14 +482,22 @@ export function WorkspaceSettingsPanel({
 
                     <WorkspaceSettingRow
                       title="语音模型质量"
+                      layout="stacked"
                       description="选择本地识别模型规格，模型越大识别精度越高。"
                     >
                       <div className="w-full flex flex-col gap-3">
+                        {fasterWhisperModelsError ? (
+                          <p role="status" className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+                            {fasterWhisperModelsError}
+                          </p>
+                        ) : null}
                         {fasterWhisperModelsLoading && !fasterWhisperModels.length ? (
                           <div className="flex items-center gap-2 text-sm text-subtle">
                             <LoaderCircle size={16} className="animate-spin" />
                             正在读取模型状态...
                           </div>
+                        ) : !fasterWhisperModels.length && !fasterWhisperModelsError ? (
+                          <p className="workspace-settings-empty-state" role="status">当前没有可用的本地语音模型，请重新打开设置读取模型列表。</p>
                         ) : (
                           fasterWhisperModels.map((model) => {
                             const needsConfirm = confirmDownloadModelId === model.id;
@@ -408,34 +505,31 @@ export function WorkspaceSettingsPanel({
                             const modelDownload = modelDownloadsById?.[model.id] ?? null;
                             const isCancelling =
                               modelDownload?.status === "cancelling" ||
+                              model.status === "cancelling" ||
                               (downloadingModelId === model.id && modelDownloadStatus === "cancelling");
-                            const isDownloading =
+                            const isDownloading = !isCancelling && (
                               modelDownload?.status === "running" ||
-                              (downloadingModelId === model.id && modelDownloadStatus === "running");
-                            const downloadFailed =
+                              model.status === "running" ||
+                              (downloadingModelId === model.id && modelDownloadStatus === "running"));
+                            const downloadFailed = !model.downloaded && (
                               modelDownload?.status === "failed" ||
-                              (modelDownloadErrorModelId === model.id && Boolean(modelDownloadError));
+                              model.status === "failed" ||
+                              (modelDownloadErrorModelId === model.id && Boolean(modelDownloadError)));
                             const downloadProgress =
                               typeof modelDownload?.progress === "number"
                                 ? modelDownload.progress
-                                : modelDownloadProgress;
+                                : downloadingModelId === model.id
+                                  ? modelDownloadProgress
+                                  : model.progress;
+                            const downloadDetail = modelDownload?.detail ?? model.detail;
                             const isReady = model.downloaded === true;
-                            const statusText = model.downloaded
-                              ? "已下载到本地"
-                              : isCancelling
-                                ? "正在取消下载..."
-                                : downloadFailed
-                                  ? "下载失败"
-                                  : isCurrent
-                                    ? "当前默认模型，需先下载"
-                                    : "尚未下载";
                             return (
                               <div
                                 key={model.id}
-                                className={`rounded-2xl border p-4 transition-colors ${downloadFailed
+                                className={`rounded-xl border p-4 transition-colors ${downloadFailed
                                   ? "border-danger-border bg-danger-subtle/70"
                                   : isCurrent
-                                    ? "border-accent/30 bg-info-subtle dark:bg-info-subtle"
+                                    ? "border-accent/35 bg-accent/[0.05]"
                                     : "border-line"
                                   }`}
                               >
@@ -449,24 +543,21 @@ export function WorkspaceSettingsPanel({
                                         </span>
                                       ) : null}
                                     </div>
-                                    <p className="mt-1 text-xs text-subtle">
-                                      {isDownloading
-                                        ? `正在下载... ${typeof downloadProgress === "number" ? `${Math.round(downloadProgress)}%` : ""}`.trim()
-                                        : isCancelling
-                                          ? "正在取消下载..."
-                                          : statusText}
-                                    </p>
-                                    {isDownloading || isCancelling ? (
-                                      <div className="mt-3 w-full h-1.5 bg-softer/70 rounded-full overflow-hidden">
-                                        <div
-                                          className={`h-full transition-[width] duration-200 ease-out ${isCancelling ? "bg-warning" : "bg-accent"}`}
-                                          style={{ width: `${typeof downloadProgress === "number" ? downloadProgress : 8}%` }}
-                                        />
-                                      </div>
-                                    ) : null}
+                                    <ModelDownloadState
+                                      progress={downloadProgress}
+                                      downloading={isDownloading}
+                                      cancelling={isCancelling}
+                                      ready={isReady}
+                                      failed={downloadFailed}
+                                      readyText="本地模型已校验"
+                                      idleText={isCurrent ? "当前默认模型，需先下载" : "尚未下载"}
+                                      label={`${model.label} 下载进度`}
+                                    />
+                                    {downloadDetail ? <p className="mt-2 break-words text-xs leading-relaxed text-subtle">{downloadDetail}</p> : null}
+                                    <ModelDownloadLocation path={model.local_path} />
                                     {downloadFailed ? (
-                                      <p className="mt-3 rounded-xl border border-danger-border bg-surface/70 px-3 py-2 text-xs font-semibold text-danger dark:bg-danger-subtle">
-                                        {MODEL_DOWNLOAD_FAILED_MESSAGE}
+                                      <p role="alert" className="mt-3 rounded-xl border border-danger-border bg-surface/70 px-3 py-2 text-xs font-semibold text-danger dark:bg-danger-subtle">
+                                        {modelDownload?.error || model.error || (modelDownloadErrorModelId === model.id ? modelDownloadError : null) || MODEL_DOWNLOAD_FAILED_MESSAGE}
                                       </p>
                                     ) : null}
                                   </div>
@@ -538,6 +629,7 @@ export function WorkspaceSettingsPanel({
                 {currentAsrProvider === "aliyun_bailian" && (
                   <WorkspaceSettingRow
                     title="阿里云百炼 ASR"
+                    layout="stacked"
                     description="云端转写配置。API Key 只保存到本机 .env，不写入 settings.toml。"
                     contentClassName="2xl:flex-1"
                   >
@@ -546,6 +638,7 @@ export function WorkspaceSettingsPanel({
                         <label className="grid gap-1.5">
                           <span className="text-xs font-bold text-subtle">模型</span>
                           <WorkspaceSelect
+                            ariaLabel="阿里云百炼模型"
                             value={asrCloudModel}
                             options={[
                               { id: "paraformer-v2", label: "paraformer-v2" },
@@ -557,6 +650,7 @@ export function WorkspaceSettingsPanel({
                         <label className="grid gap-1.5">
                           <span className="text-xs font-bold text-subtle">API 地址</span>
                           <WorkspaceTextInput
+                            aria-label="阿里云百炼 API 地址"
                             value={asrBaseUrl}
                             onChange={(nextValue) => onChangeSetting("asrBaseUrl", nextValue)}
                             onBlur={() => onSaveAsrSettings?.()}
@@ -574,7 +668,8 @@ export function WorkspaceSettingsPanel({
                           <span className="text-xs font-bold text-subtle">API Key</span>
                           <div className="flex flex-col gap-2 sm:flex-row">
                             <WorkspaceTextInput
-                              value={asrApiKeyDisplayValue}
+                              aria-label="阿里云百炼 API Key"
+                              value={ui.asrApiKey || ""}
                               onChange={(nextValue) => onChangeSetting("asrApiKey", nextValue)}
                               onBlur={() => onSaveAsrSettings?.()}
                               onKeyDown={(event) => {
@@ -614,6 +709,7 @@ export function WorkspaceSettingsPanel({
                             </button>
                           </div>
                         </label>
+                        {asrApiKeyStatus ? <p className="break-all text-xs leading-relaxed text-subtle [overflow-wrap:anywhere]">当前状态：{asrApiKeyDisplayValue}</p> : null}
                         <div>
                           <button
                             type="button"
@@ -659,10 +755,12 @@ export function WorkspaceSettingsPanel({
                     </div>
                   </WorkspaceSettingRow>
                 )}
+                </SettingsSection>
 
+                <SettingsSection title="画面与配图" description="分别控制逐字稿、概括和学习资料的图像输入。">
                 <WorkspaceSettingRow
                   title="逐字稿配图"
-                  description="在逐字稿里给每章配一张画面"
+                  description={<SettingHint summary="每章配一张回看截图。" detail="不改变正文详略，也不让 AI 读图。" />}
                 >
                   <WorkspaceSegmentedControl
                     value={ui.chapterVisualMode}
@@ -676,7 +774,7 @@ export function WorkspaceSettingsPanel({
 
                 <WorkspaceSettingRow
                   title="AI 概括配图"
-                  description="在 AI 概括正文中自动插入视频画面"
+                  description={<SettingHint summary="在概括正文插入回看截图。" detail="与 AI 读图独立；更多配图不等于更多解释。" />}
                 >
                   <WorkspaceSegmentedControl
                     value={ui.noteVisualMode}
@@ -690,32 +788,37 @@ export function WorkspaceSettingsPanel({
 
                 <WorkspaceSettingRow
                   title="AI 概括多模态"
-                  description="开启后增强概括质量，需要多模态模型"
+                  layout="inline"
+                  description={<SettingHint summary="结合画面与完整原文理解课程。" detail="需视觉模型；抽样而非逐帧，小字可能无法识别。" />}
                 >
                   <WorkspaceToggleSwitch
+                    ariaLabel="AI 概括多模态"
                     checked={ui.aiSummaryMultimodalEnabled}
                     onChange={(value) => onChangeSetting("aiSummaryMultimodalEnabled", value)}
                   />
                 </WorkspaceSettingRow>
 
-                <WorkspaceAdvancedSettings>
                   {ui.aiSummaryMultimodalEnabled && (
                     <WorkspaceSettingRow
-                      title="AI 概括多模态质量"
-                      description="默认10,调大这个数字会增大TOKEN消耗"
+                      title="画面采样组数"
+                      description={<SettingHint summary={`1–${MAX_VISUAL_INPUT_IMAGES} 组，默认 10；每组最多 9 帧。`} detail="20 组最多 180 帧，重复画面会去重。采样越多越耗时、用量越高；不控制文字详略。" />}
                     >
                       <WorkspaceTextInput
                         value={String(ui.maxVisualInputImages)}
-                        onChange={(nextValue) => onChangeSetting("maxVisualInputImages", Number.parseInt(nextValue, 10) || 1)}
-                        placeholder="6"
+                        onChange={(nextValue) => onChangeSetting("maxVisualInputImages", clampVisualInputImages(nextValue))}
+                        placeholder="10"
                         className="w-full sm:w-[180px]"
                         type="number"
+                        min={1}
+                        max={MAX_VISUAL_INPUT_IMAGES}
+                        step={1}
+                        inputMode="numeric"
                       />
                     </WorkspaceSettingRow>
                   )}
                   <WorkspaceSettingRow
                     title="AI 概括配图上限"
-                    description="AI 概括最多自动插入多少张画面,默认10；你在笔记里手动插入的图片不受此限制。"
+                    description={<SettingHint summary="正文自动截图上限，默认 10。" detail="不强制插满；不影响 AI 读图或字数，手动插图不限。" />}
                   >
                     <WorkspaceTextInput
                       value={String(ui.noteMaxImages)}
@@ -726,7 +829,7 @@ export function WorkspaceSettingsPanel({
                   </WorkspaceSettingRow>
                   <WorkspaceSettingRow
                     title="思维导图多模态输入"
-                    description={"打开会略微提高多模态质量，'标准'依赖'ai概括多模态'但不消耗TOKEN，'精细'需要多模态模型且会消耗更多TOKEN" }
+                    description={<SettingHint summary="标准复用已有证据；精细重新读图。" detail="精细需视觉模型，通常更慢。生成均计用量，不控制文字详略。" />}
                   >
                     <WorkspaceSegmentedControl
                       value={ui.mindmapVisualInput}
@@ -736,7 +839,7 @@ export function WorkspaceSettingsPanel({
                   </WorkspaceSettingRow>
                   <WorkspaceSettingRow
                     title="知识卡片多模态输入"
-                    description={ "打开会略微提高多模态质量，'标准'依赖'ai概括多模态'但不消耗TOKEN，'精细'需要多模态模型且会消耗更多TOKEN"}
+                    description={<SettingHint summary="标准复用已有证据；精细重新读图。" detail="精细需视觉模型，以补充图表和代码。生成均计用量，不控制卡片字数。" />}
                   >
                     <WorkspaceSegmentedControl
                       value={ui.cardsVisualInput}
@@ -744,9 +847,11 @@ export function WorkspaceSettingsPanel({
                       onChange={(nextValue) => onChangeSetting("cardsVisualInput", nextValue)}
                     />
                   </WorkspaceSettingRow>
+                </SettingsSection>
+                <SettingsSection title="处理性能" description="根据设备与模型服务的并发能力设置。">
                   <WorkspaceSettingRow
                     title="视频并行处理数"
-                    description="控制全局最多同时处理多少个视频。"
+                    description={<SettingHint summary="同时处理的视频数，不影响内容详略。" detail="过高可能触发限流，反而降低单任务速度。" />}
                   >
                     <WorkspaceTextInput
                       value={String(ui.videoGenerationConcurrency)}
@@ -756,21 +861,17 @@ export function WorkspaceSettingsPanel({
                       type="number"
                     />
                   </WorkspaceSettingRow>
-                </WorkspaceAdvancedSettings>
+                </SettingsSection>
 
               </>
             )}
 
             {activeTab === "rag" && (
               <>
-                <div className="mb-2">
-                  <h3 className="text-[28px] font-semibold tracking-[-0.03em] text-strong">对话管理</h3>
-                  <p className="text-[13px] text-subtle mt-2">控制对话流程以及功能</p>
-                </div>
-
+                <SettingsSection title="回答偏好" description="设置对话长度、模型上下文和个人提示词。">
                 <WorkspaceSettingRow
                   title="回复长度"
-                  description="控制回答详略"
+                  description={<SettingHint summary="仅控制 AI 对话回答的详略。" detail="不影响概括、导读、思维导图或卡片；概括请在生成时选择写法。" />}
                 >
                   <WorkspaceSegmentedControl
                     value={ui.answerDetailLevel}
@@ -785,7 +886,7 @@ export function WorkspaceSettingsPanel({
 
                 <WorkspaceSettingRow
                   title="上下文大小"
-                  description="控制模型单次可用的上下文预算。"
+                  description={<SettingHint summary="模型单次的输入与输出容量。" detail="按供应商真实窗口填写；调大不会自动写得更细。" />}
                 >
                   <WorkspaceTextInput
                     value={String(ui.windowTokens)}
@@ -798,10 +899,12 @@ export function WorkspaceSettingsPanel({
 
                 <WorkspaceSettingRow
                   title="用户提示词"
+                  layout="stacked"
                   description="自定义修改对话输出偏好"
                   contentClassName="2xl:flex-1"
                 >
                   <textarea
+                    aria-label="用户提示词"
                     value={ui.talkCustomPrompt}
                     onChange={(event) => onChangeSetting("talkCustomPrompt", event.target.value)}
                     placeholder="如：回答时先给结论，再用表格对比关键概念。"
@@ -810,7 +913,8 @@ export function WorkspaceSettingsPanel({
                   />
                 </WorkspaceSettingRow>
 
-                <WorkspaceAdvancedSettings>
+                </SettingsSection>
+                <SettingsSection title="检索与证据" description="控制检索使用的硬件、重排序和引用数量。">
                   <WorkspaceSettingRow
                     title="检索硬件引擎"
                     description="选择向量检索的硬件计算引擎（CPU / GPU / 自动）。"
@@ -828,10 +932,12 @@ export function WorkspaceSettingsPanel({
 
                   <WorkspaceSettingRow
                     title="开启 RAG 重排序模型"
+                    layout="inline"
                     description={rerankerNeedsDownload ? "重排序模型尚未下载，下载前不能开启 reranking。" : "开启后将对检索到的资料进行二次精细筛选，提高回答准确度（响应时间略增）。"}
                   >
                     <div className="flex flex-col items-end gap-2">
                       <WorkspaceToggleSwitch
+                        ariaLabel="开启 RAG 重排序模型"
                         checked={effectiveRerankEnabled}
                         disabled={rerankerNeedsDownload}
                         onChange={(value) => onChangeSetting("ragRerankEnabled", value)}
@@ -850,16 +956,13 @@ export function WorkspaceSettingsPanel({
                   >
                     <WorkspaceTextInput value={String(ui.ragMaxHits)} onChange={(nextValue) => onChangeSetting("ragMaxHits", Number.parseInt(nextValue, 10) || 1)} placeholder="5" className="w-full sm:w-[180px]" type="number" />
                   </WorkspaceSettingRow>
-                </WorkspaceAdvancedSettings>
+                </SettingsSection>
               </>
             )}
 
             {activeTab === "keys" && (
               <>
-                <div className="mb-2">
-                  <h3 className="text-[28px] font-semibold tracking-[-0.03em] text-strong">模型供应商</h3>
-                </div>
-
+                <SettingsSection title="模型连接" description="配置模型服务地址、授权及连接测试。">
                 <WorkspaceSettingRow
                   title="模型协议"
                   description="选择模型服务商对接协议（第三方中转接口通常选择 openai）。"
@@ -959,6 +1062,7 @@ export function WorkspaceSettingsPanel({
                 {!isOllamaProvider ? (
                   <WorkspaceSettingRow
                     title="API Key"
+                    layout="stacked"
                     description="访问大语言模型服务所需的授权 API 密钥。"
                     contentClassName="2xl:w-full 2xl:flex-1 2xl:shrink"
                   >
@@ -999,6 +1103,7 @@ export function WorkspaceSettingsPanel({
                       </div>
                       {showApiKeyValue ? (
                         <textarea
+                          aria-label="API Key"
                           value={ui.openaiApiKey}
                           onChange={(event) => onChangeSetting("openaiApiKey", event.target.value)}
                           placeholder={hasApiKey ? "输入新 Key 以覆盖现有配置" : "sk-..."}
@@ -1007,6 +1112,7 @@ export function WorkspaceSettingsPanel({
                         />
                       ) : (
                         <WorkspaceTextInput
+                          aria-label="API Key"
                           type="password"
                           value={ui.openaiApiKey}
                           onChange={(nextValue) => onChangeSetting("openaiApiKey", nextValue)}
@@ -1075,16 +1181,106 @@ export function WorkspaceSettingsPanel({
                   </div>
                 </WorkspaceSettingRow>
 
+                </SettingsSection>
+                <SettingsSection title="联网搜索" description="配置搜索来源及其访问授权。">
                 <WorkspaceSettingRow
                   title="联网搜索"
-                  description="开启后，Agent 仅在本地内容缺失或你明确要求联网时才会使用联网搜索。需要当前模型或供应商支持联网搜索。"
+                  layout="inline"
+                  description="开启后，Agent 仅在本地内容缺失或你明确要求联网时才会使用联网搜索。自动路由不依赖单一模型供应商的搜索能力。"
                 >
                   <WorkspaceToggleSwitch
+                    ariaLabel="联网搜索"
                     checked={ui.webSearchEnabled}
                     onChange={(value) => onChangeSetting("webSearchEnabled", value)}
                   />
                 </WorkspaceSettingRow>
 
+                {ui.webSearchEnabled && (
+                  <WorkspaceSettingRow
+                    title="搜索来源"
+                    description={webSearchEngineDescription}
+                  >
+                    <WorkspaceSelect
+                      value={webSearchEngine}
+                      onChange={(nextValue) => onChangeSetting("webSearchEngine", nextValue)}
+                      options={WEB_SEARCH_ENGINE_OPTIONS}
+                      ariaLabel="搜索来源"
+                      className="w-full sm:w-[340px]"
+                    />
+                  </WorkspaceSettingRow>
+                )}
+
+                {ui.webSearchEnabled && showExaSettings && (
+                  <WorkspaceSettingRow
+                    title="Exa API Key"
+                    description="可选。填写后 Exa 作为首选搜索，并在失败时自动切换 Tavily、Bing RSS 与模型原生。"
+                  >
+                    <div className="w-full sm:w-[340px]">
+                      <WorkspaceTextInput
+                        value={ui.exaApiKey || ""}
+                        onChange={(nextValue) => onChangeSetting("exaApiKey", nextValue)}
+                        onBlur={() => onSaveWebSearchSettings?.()}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            onSaveWebSearchSettings?.();
+                          }
+                        }}
+                        type="password"
+                        placeholder={ui.hasExaApiKey ? `已保存 ${exaApiKeyMasked || "Exa Key"}` : "粘贴 Exa API Key"}
+                        ariaLabel="Exa API Key"
+                        className="w-full"
+                      />
+                      <p className={`mt-2 text-[11px] font-semibold ${draftExaApiKey || ui.hasExaApiKey ? "text-success" : "text-subtle"}`}>
+                        {draftExaApiKey
+                          ? "正在编辑新 Key，按 Enter 或移出输入框保存。"
+                          : ui.hasExaApiKey
+                            ? "已配置 Exa Key；留空保存不会覆盖现有密钥。"
+                            : "未配置 Exa Key，自动路由会从 Tavily 或 Bing RSS 开始。"}
+                      </p>
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-subtle">
+                        Exa Key 只存本机 .env，前端不会回显原文。
+                      </p>
+                    </div>
+                  </WorkspaceSettingRow>
+                )}
+
+                {ui.webSearchEnabled && showTavilySettings && (
+                  <WorkspaceSettingRow
+                    title="Tavily API Key"
+                    description="可选。填写后 Tavily 作为首选搜索；留空则自动使用 Bing RSS。密钥保存在本机 .env，不会写入配置文件。"
+                  >
+                    <div className="w-full sm:w-[340px]">
+                      <WorkspaceTextInput
+                        value={ui.tavilyApiKey || ""}
+                        onChange={(nextValue) => onChangeSetting("tavilyApiKey", nextValue)}
+                        onBlur={() => onSaveWebSearchSettings?.()}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            onSaveWebSearchSettings?.();
+                          }
+                        }}
+                        type="password"
+                        placeholder={ui.hasTavilyApiKey ? `已保存 ${tavilyApiKeyMasked || "Tavily Key"}` : "粘贴 tvly-... 开头的 API Key"}
+                        ariaLabel="Tavily API Key"
+                        className="w-full"
+                      />
+                      <p className={`mt-2 text-[11px] font-semibold ${draftTavilyApiKey || ui.hasTavilyApiKey ? "text-success" : "text-subtle"}`}>
+                        {draftTavilyApiKey
+                          ? "正在编辑新 Key，按 Enter 或移出输入框保存。"
+                          : ui.hasTavilyApiKey
+                            ? "已配置 Tavily Key；留空保存不会覆盖现有密钥。"
+                            : "未配置 Tavily Key，当前会自动使用 Bing RSS。"}
+                      </p>
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-subtle">
+                        在 tavily.com 注册后可获得免费额度；Key 只存本机，前端不会回显原文。
+                      </p>
+                    </div>
+                  </WorkspaceSettingRow>
+                )}
+
+                </SettingsSection>
                 <WorkspaceSettingRow
                   title="API 用量统计"
                   description="查看真实 token 用量、供应商与模型分布。"
@@ -1102,13 +1298,6 @@ export function WorkspaceSettingsPanel({
 
             {activeTab === "network" && (
               <>
-                <div className="mb-2">
-                  <h3 className="text-[28px] font-semibold tracking-[-0.03em] text-strong">下载管理</h3>
-                  <p className="text-[13px] text-subtle mt-2">
-                    管理内容下载
-                  </p>
-                </div>
-
                 <WorkspaceSettingRow
                   title="HuggingFace 镜像地址"
                   description="模型下载镜像地址。留空后保存将使用 HuggingFace 官方源。"
@@ -1125,7 +1314,8 @@ export function WorkspaceSettingsPanel({
 
                 <WorkspaceSettingRow
                   title="RAG 检索模型"
-                  description="Series 对话需要embdding模型，reranking模型强化检索能力(可选)"
+                  layout="stacked"
+                  description="系列对话需要嵌入模型；重排模型用于提高检索相关性，可在「对话管理」中启用。下载完成不等于已启用。"
                 >
                   <div className="w-full flex flex-col gap-3">
                     {ragModelsError ? (
@@ -1138,22 +1328,15 @@ export function WorkspaceSettingsPanel({
                         <LoaderCircle size={16} className="animate-spin" />
                         正在读取 RAG 模型状态...
                       </div>
+                    ) : !ragModels.length && !ragModelsError ? (
+                      <p className="workspace-settings-empty-state" role="status">当前没有可用的检索模型，请重新打开设置读取模型列表。</p>
                     ) : (
                       ragModels.map((model) => {
                         const isCancelling = model.status === "cancelling";
                         const isDownloading = !isCancelling && (
                           model.status === "running" || downloadingRagModelKey === model.key
                         );
-                        const downloadFailed = model.status === "failed" && Boolean(model.error);
-                        const statusText = model.downloaded
-                          ? "已下载到本地"
-                          : isCancelling
-                            ? "正在取消下载..."
-                            : isDownloading
-                            ? `正在下载 RAG 模型... ${typeof model.progress === "number" ? `${Math.round(model.progress)}%` : ""}`.trim()
-                            : downloadFailed
-                              ? "下载失败"
-                              : "尚未下载";
+                        const downloadFailed = !model.downloaded && model.status === "failed";
                         return (
                           <div
                             key={model.key}
@@ -1167,17 +1350,18 @@ export function WorkspaceSettingsPanel({
                             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                               <div className="min-w-0">
                                 <strong className="break-words text-sm font-bold text-strong">{model.label}</strong>
-                                <p className="mt-1 text-xs text-subtle">{statusText}</p>
-                                {isDownloading || isCancelling ? (
-                                  <div className="mt-3 w-full h-1.5 bg-softer/70 rounded-full overflow-hidden">
-                                    <div
-                                      className="h-full bg-accent transition-[width] duration-200 ease-out"
-                                      style={{ width: `${typeof model.progress === "number" ? model.progress : 8}%` }}
-                                    />
-                                  </div>
-                                ) : null}
+                                <ModelDownloadState
+                                  progress={model.progress}
+                                  downloading={isDownloading}
+                                  cancelling={isCancelling}
+                                  ready={model.downloaded === true}
+                                  failed={downloadFailed}
+                                  label={`${model.label} 下载进度`}
+                                />
+                                {model.detail ? <p className="mt-2 break-words text-xs leading-relaxed text-subtle">{model.detail}</p> : null}
+                                <ModelDownloadLocation path={model.local_path} />
                                 {downloadFailed ? (
-                                  <p className="mt-3 rounded-xl border border-danger-border bg-surface/70 px-3 py-2 text-xs font-semibold text-danger dark:bg-danger-subtle">
+                                  <p role="alert" className="mt-3 rounded-xl border border-danger-border bg-surface/70 px-3 py-2 text-xs font-semibold text-danger dark:bg-danger-subtle">
                                     {model.error || MODEL_DOWNLOAD_FAILED_MESSAGE}
                                   </p>
                                 ) : null}
@@ -1204,7 +1388,7 @@ export function WorkspaceSettingsPanel({
                                   disabled
                                   className="rounded-xl border border-line bg-surface px-3 py-2 text-xs font-bold text-subtle"
                                 >
-                                  使用中
+                                  已就绪
                                 </button>
                               ) : (
                                 <button
@@ -1229,10 +1413,6 @@ export function WorkspaceSettingsPanel({
 
             {activeTab === "update" && (
               <>
-                <div className="mb-2">
-                  <h3 className="text-[28px] font-semibold tracking-[-0.03em] text-strong">应用更新</h3>
-                  <p className="mt-2 text-[13px] text-subtle">安装版支持增量更新与事务回滚。</p>
-                </div>
                 <WorkspaceSettingRow title="当前版本" description={applicationUpdate.status === "available" ? "可通过增量更新" : applicationUpdate.detail}>
                   <span className={`inline-flex rounded-lg border px-3 py-2 text-sm font-bold ${applicationUpdate.status === "available" ? "border-accent/30 bg-accent/10 text-accent dark:border-accent/40 dark:bg-accent/15" : applicationUpdate.status === "completed" ? "border-success/30 bg-success/10 text-success" : "border-line bg-soft text-subtle"}`}>
                     {applicationUpdate.data?.currentVersion ?? "v.Source"}
@@ -1296,66 +1476,44 @@ export function WorkspaceSettingsPanel({
             )}
 
           </motion.div>
+          {activeTab !== "reading" ? <footer className="workspace-settings-reset flex items-center justify-between gap-4">
+            <p className="text-xs leading-relaxed text-faint">恢复工作区偏好，不改动模型供应商配置。</p>
+            <button
+              type="button"
+              className="workspace-settings-reset-button shrink-0 rounded-lg text-[13px] font-medium text-subtle transition-colors hover:bg-danger-subtle hover:text-danger"
+              onClick={() => setShowResetConfirm(true)}
+            >
+              恢复默认设置
+            </button>
+          </footer> : null}
+        </div>
         </div>
       </div>
 
-      {/* Reset Confirmation Overlay */}
-      <AnimatePresence>
-        {showResetConfirm && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="absolute inset-0 z-[100] bg-surface/60 backdrop-blur-sm flex items-center justify-center p-6"
-          >
-            <motion.div
-              initial={{ scale: 0.95, y: 10 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.95, y: 10 }}
-              className="bg-surface border border-line p-7 rounded-[1.5rem] shadow-[0_20px_40px_rgba(0,0,0,0.15)] max-w-[340px] w-full text-center"
-            >
-              <h3 className="text-xl font-bold text-strong mb-2">恢复默认设置？</h3>
-              <p className="text-[13px] leading-relaxed text-subtle mb-6">
-                此操作将恢复工作区默认设置，并立即覆盖真实的 <code className="bg-soft px-1 py-0.5 rounded text-body">settings.toml</code>。`.env` 中的模型供应商配置不会被改动。确定继续？
-              </p>
-              <div className="flex gap-3 justify-center w-full">
-                <button
-                  type="button"
-                  onClick={() => setShowResetConfirm(false)}
-                  className="flex-1 py-2.5 rounded-xl text-[13px] font-bold text-subtle bg-soft hover:bg-softer transition-colors"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onResetSettings();
-                    setShowResetConfirm(false);
-                  }}
-                  className="flex-1 py-2.5 rounded-xl text-[13px] font-bold btn-danger shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  确认恢复
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {showUpdateConfirm && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 z-[100] flex items-center justify-center bg-surface/60 p-6 backdrop-blur-sm">
-            <motion.div initial={{ scale: 0.95, y: 10 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95, y: 10 }} className="w-full max-w-[360px] rounded-[1.5rem] border border-line bg-surface p-7 text-center shadow-[0_20px_40px_rgba(0,0,0,0.15)]">
-              <h3 className="mb-2 text-xl font-bold text-strong">确认更新？</h3>
-              <p className="mb-6 text-[13px] leading-relaxed text-subtle">请确保没有正在处理的任务再更新。系统会先准备更新文件，完成后开始短倒计时并自动重启。</p>
-              <div className="flex w-full justify-center gap-3">
-                <button type="button" onClick={() => setShowUpdateConfirm(false)} className="flex-1 rounded-xl bg-soft py-2.5 text-[13px] font-bold text-subtle transition-colors hover:bg-softer">取消</button>
-                <button type="button" onClick={() => void confirmApplicationUpdate()} className="flex-1 rounded-xl bg-accent py-2.5 text-[13px] font-bold text-on-accent shadow-sm transition-colors hover:bg-accent/90">确认更新</button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <WorkspaceDialog
+        open={showResetConfirm}
+        title="恢复默认设置？"
+        description={<>此操作将恢复工作区默认设置，并立即覆盖真实的 <code className="rounded bg-soft px-1 py-0.5 text-body">settings.toml</code>。<code>.env</code> 中的模型供应商配置不会被改动。确定继续？</>}
+        className="workspace-settings-confirm border-line bg-surface"
+        showClose={false}
+        onClose={() => setShowResetConfirm(false)}
+        footer={<>
+          <button type="button" onClick={() => setShowResetConfirm(false)} className="min-h-11 flex-1 rounded-xl bg-soft px-4 py-2.5 text-[13px] font-medium text-subtle transition-colors hover:bg-softer">取消</button>
+          <button type="button" onClick={() => { onResetSettings(); setShowResetConfirm(false); }} className="btn-danger min-h-11 flex-1 rounded-xl px-4 py-2.5 text-[13px] font-semibold transition-colors">确认恢复</button>
+        </>}
+      />
+      <WorkspaceDialog
+        open={showUpdateConfirm}
+        title="确认更新？"
+        description="请确保没有正在处理的任务再更新。系统会先准备更新文件，完成后开始短倒计时并自动重启。"
+        className="workspace-settings-confirm border-line bg-surface"
+        showClose={false}
+        onClose={() => setShowUpdateConfirm(false)}
+        footer={<>
+          <button type="button" onClick={() => setShowUpdateConfirm(false)} className="min-h-11 flex-1 rounded-xl bg-soft px-4 py-2.5 text-[13px] font-medium text-subtle transition-colors hover:bg-softer">取消</button>
+          <button type="button" onClick={() => void confirmApplicationUpdate()} className="min-h-11 flex-1 rounded-xl bg-inverse px-4 py-2.5 text-[13px] font-semibold text-on-inverse transition-colors hover:bg-inverse/90">确认更新</button>
+        </>}
+      />
     </motion.section>
   );
 }

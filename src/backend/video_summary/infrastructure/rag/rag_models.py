@@ -8,10 +8,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha1, sha256
+import json
 import os
 from pathlib import Path
 import shutil
 from threading import Lock, Thread
+from time import monotonic
 from typing import Callable, Literal
 
 from backend.video_summary.generation.ports import ProgressReporter
@@ -32,6 +35,8 @@ _FASTEMBED_BASE_ALLOW_PATTERNS = (
     "preprocessor_config.json",
 )
 _HF_CACHE_DIR_PREFIX = "models--"
+_READINESS_CACHE_SECONDS = 60.0
+_READINESS_SMALL_FILE_BYTES = 64 * 1024
 
 
 RAG_MODEL_DOWNLOAD_MESSAGE = "正在下载 RAG 模型，请等待下载完成后再提问。"
@@ -94,6 +99,14 @@ class RagModelStatus:
     error: str | None
 
 
+@dataclass(frozen=True)
+class _ReadinessCheck:
+    signature: tuple
+    ready: bool
+    detail: str
+    validated_at: float
+
+
 RAG_MODEL_SPECS: dict[str, RagModelSpec] = {
     "embedding": RagModelSpec(
         key="embedding",
@@ -131,6 +144,8 @@ class RagModelManager:
         downloader: Callable[[RagModelSpec, ProgressReporter], None] | None = None,
         on_download_completed: Callable[[str], None] | None = None,
         model_downloader: HuggingFaceModelDownloader | None = None,
+        offline_validator: Callable[[Path, str], None] | None = None,
+        validation_clock: Callable[[], float] | None = None,
     ) -> None:
         """注入项目根目录、进度跟踪器与可选的自定义下载器 / 完成回调。
 
@@ -153,6 +168,10 @@ class RagModelManager:
         self._on_download_completed = on_download_completed
         self._lock = Lock()
         self._active_keys: set[str] = set()
+        self._offline_validator = offline_validator or _validate_offline_model
+        self._readiness_cache: dict[str, _ReadinessCheck] = {}
+        self._validation_clock = validation_clock or monotonic
+        self._validation_lock = Lock()
 
     def list_models(self) -> list[RagModelStatus]:
         """枚举所有 RAG 模型的状态快照（按 `RAG_MODEL_SPECS` 注册顺序）。"""
@@ -167,16 +186,22 @@ class RagModelManager:
         """读取指定模型的状态快照：合并磁盘检查与进度 tracker 的最新事件。"""
         spec = self._get_spec(key)
         snapshot = self._progress_tracker.get_snapshot(self._task_id(spec.key))
+        downloaded = self.is_downloaded(spec.key)
+        detail = snapshot.detail
+        if snapshot.status not in {"running", "cancelling"}:
+            cached = self._readiness_cache.get(spec.key)
+            detail = ("全部必需文件与离线分词器已校验；首次检索时初始化推理引擎。" if downloaded
+                      else cached.detail if cached is not None else "模型尚未下载。")
         return RagModelStatus(
             key=spec.key,
             label=spec.label,
             repo_id=spec.model_name,
             local_path=str(self.local_model_dir(spec.key)),
             purpose=spec.purpose,
-            downloaded=self.is_downloaded(spec.key),
+            downloaded=downloaded,
             status=snapshot.status,
             progress=snapshot.progress,
-            detail=snapshot.detail,
+            detail=detail,
             error=snapshot.error,
         )
 
@@ -193,7 +218,7 @@ class RagModelManager:
             下载触发后（或被去重后）的当前状态快照。
         """
         spec = self._get_spec(key)
-        if self.is_downloaded(spec.key):
+        if self.is_downloaded(spec.key, force_validate=True):
             return self.get_status(spec.key)
         with self._lock:
             if spec.key in self._active_keys:
@@ -214,12 +239,12 @@ class RagModelManager:
         索引失效通知，因此不创建线程也不写进程内进度 tracker。
         """
         spec = self._get_spec(key)
-        if self.is_downloaded(spec.key):
+        if self.is_downloaded(spec.key, force_validate=True):
             progress_reporter.update("download", 100.0, "模型已存在于项目目录")
             return
         self._cleanup_incomplete_model_cache(spec)
         self._downloader(spec, progress_reporter)
-        if not self.is_downloaded(spec.key):
+        if not self.is_downloaded(spec.key, force_validate=True):
             raise RuntimeError(f"RAG 模型下载后校验失败：{spec.label}")
         if self._on_download_completed is not None:
             self._on_download_completed(spec.key)
@@ -238,28 +263,69 @@ class RagModelManager:
         """所有 RAG 模型是否都已下载完成。"""
         return all(self.is_downloaded(key) for key in RAG_MODEL_SPECS)
 
-    def is_downloaded(self, key: str) -> bool:
-        """判断指定模型是否已在本地某个候选目录里具备 `model_file`。"""
-        spec = self._get_spec(key)
-        metadata = self._get_fastembed_metadata(spec)
-        model_file = _metadata_model_file(metadata)
-        return any(
-            _has_required_file(model_dir, model_file)
-            for model_dir in self._candidate_model_dirs(spec, metadata)
-        )
+    def is_downloaded(self, key: str, *, force_validate: bool = False) -> bool:
+        """离线校验同一快照；大文件完整校验结果最多缓存60秒。
 
-    def local_model_dir(self, key: str) -> Path:
-        """返回指定模型应使用的本地目录：优先挑已有 `model_file` 的候选目录。
-
-        若全部候选目录均无 `model_file`，回退到第一个候选目录（供 FastEmbed 写入）。
+        普通轮询只检查文件标识/时间/大小及小文件内容；大文件若所有stat
+        均未变化，下一次TTL到期查询或强制校验才重新读取，不承诺实时防篡改。
         """
         spec = self._get_spec(key)
         metadata = self._get_fastembed_metadata(spec)
-        model_file = _metadata_model_file(metadata)
+        with self._validation_lock:
+            failures = []
+            failed_check = None
+            for model_dir in self._candidate_model_dirs(spec, metadata):
+                try:
+                    snapshot_dir = _local_snapshot(model_dir)
+                except (OSError, UnicodeError):
+                    snapshot_dir = None
+                if snapshot_dir is None:
+                    failures.append("模型尚未下载，或当前版本快照不完整；点击下载可续传/修复。")
+                    continue
+                try:
+                    signature = ()
+                    required = _required_model_files(metadata, snapshot_dir)
+                    paths = [snapshot_dir / name for name in required]
+                    manifest_path = snapshot_dir / ".vsummary-manifest.json"
+                    if manifest_path.is_file():
+                        paths.append(manifest_path)
+                    signature = tuple(_readiness_file_signature(path) for path in paths)
+                    cached = self._readiness_cache.get(spec.key)
+                    if (not force_validate and cached is not None and cached.signature == signature
+                            and 0 <= self._validation_clock() - cached.validated_at < _READINESS_CACHE_SECONDS):
+                        if cached.ready:
+                            return True
+                        failures.append(cached.detail)
+                        failed_check = failed_check or cached
+                        continue
+                    _validate_model_files(snapshot_dir, required)
+                    _validate_manifest_hashes(snapshot_dir)
+                    self._offline_validator(snapshot_dir, _metadata_model_file(metadata))
+                    if signature != tuple(_readiness_file_signature(path) for path in paths):
+                        raise ValueError("模型文件在校验期间发生变化，请重新校验")
+                    self._readiness_cache[spec.key] = _ReadinessCheck(signature, True, "", self._validation_clock())
+                    return True
+                except (OSError, ValueError, RuntimeError, ImportError) as error:
+                    detail = f"模型尚未通过完整性检查：{error}；点击下载修复，仅补齐缺失或损坏文件。"
+                    failures.append(detail)
+                    if signature:
+                        failed_check = failed_check or _ReadinessCheck(signature, False, detail, self._validation_clock())
+            self._readiness_cache[spec.key] = failed_check or _ReadinessCheck(
+                (), False, failures[0] if failures else "模型尚未下载。", self._validation_clock(),
+            )
+            return False
+
+    def local_model_dir(self, key: str) -> Path:
+        """返回模型缓存位置，不在状态轮询中反复解析分词器 JSON。"""
+        spec = self._get_spec(key)
+        metadata = self._get_fastembed_metadata(spec)
         candidates = self._candidate_model_dirs(spec, metadata)
-        for model_dir in candidates:
-            if _has_required_file(model_dir, model_file):
-                return model_dir
+        cached = self._readiness_cache.get(spec.key)
+        if cached is not None and cached.ready and cached.signature:
+            first_file = Path(cached.signature[0][0])
+            for model_dir in candidates:
+                if first_file.is_relative_to(model_dir):
+                    return model_dir
         for model_dir in candidates:
             if model_dir.is_dir():
                 return model_dir
@@ -275,7 +341,7 @@ class RagModelManager:
         try:
             self._cleanup_incomplete_model_cache(spec)
             self._downloader(spec, reporter)
-            if not self.is_downloaded(spec.key):
+            if not self.is_downloaded(spec.key, force_validate=True):
                 raise RuntimeError(f"RAG 模型下载后校验失败：{spec.label}")
             reporter.completed(f"RAG 模型已下载：{spec.label}")
             if self._on_download_completed is not None:
@@ -301,23 +367,14 @@ class RagModelManager:
         return None
 
     def _cleanup_incomplete_model_cache(self, spec: RagModelSpec) -> None:
-        """删除目标模型的半成品缓存目录和对应 FastEmbed 锁目录。
+        """仅失效验证快照；保留半成品和文件锁，下载器逐文件校验并修复。"""
+        self.invalidate_readiness(spec.key)
 
-        **HF 缓存布局目录（`models--owner--name/`）例外，一律保留**：它由
-        `hf_hub_download` 自己管理，里面的 `blobs/*.incomplete` 正是下次续传的锚点。
-        删掉它等于把已下好的字节全部作废——这正是之前 ASR 链路"末段断线丢掉整个
-        进度"的同一个缺陷。半成品由 HF 自身的 blob 机制兜底：未写完的 blob 不会被
-        提交进 `snapshots/`，因此保留它不会让 `is_downloaded` 误判成已完成。
-        """
-        metadata = self._get_fastembed_metadata(spec)
-        model_file = _metadata_model_file(metadata)
-        candidates = self._candidate_model_dirs(spec, metadata)
-        for model_dir in candidates:
-            if _is_hf_cache_dir(model_dir):
-                continue
-            if model_dir.exists() and not _has_required_file(model_dir, model_file):
-                _remove_path(model_dir)
-        _remove_model_lock_entries(self._models_root / ".locks", candidates)
+    def invalidate_readiness(self, key: str) -> None:
+        """应用主动修改模型后立即失效；下次查询不复用此前的校验结果。"""
+        self._get_spec(key)
+        with self._validation_lock:
+            self._readiness_cache.pop(key, None)
 
     def _download_from_huggingface(self, spec: RagModelSpec, reporter: ProgressReporter) -> None:
         """默认下载实现：自己把 HF 缓存预热好，再让 fastembed 离线加载。
@@ -431,6 +488,139 @@ class RagModelManager:
     def _task_id(key: str) -> str:
         """生成进度 tracker 中的 task_id：`rag-model-download/<key>`。"""
         return f"rag-model-download/{key}"
+
+
+def _readiness_file_signature(path: Path) -> tuple:
+    metadata = path.stat()
+    content_digest = None
+    if metadata.st_size <= _READINESS_SMALL_FILE_BYTES:
+        with path.open("rb") as source:
+            content = source.read(_READINESS_SMALL_FILE_BYTES + 1)
+        content_digest = sha256(content).hexdigest()
+    return (str(path), metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns,
+            metadata.st_dev, metadata.st_ino, content_digest)
+
+
+def _local_snapshot(model_dir: Path) -> Path | None:
+    if not model_dir.is_dir():
+        return None
+    if not _is_hf_cache_dir(model_dir):
+        return model_dir
+    reference = model_dir / "refs" / "main"
+    if not reference.is_file():
+        return None
+    revision = reference.read_text(encoding="utf-8").strip()
+    import re
+    if re.fullmatch(r"[0-9a-fA-F]{40,64}", revision) is None:
+        return None
+    snapshot = model_dir / "snapshots" / revision
+    return snapshot if snapshot.is_dir() else None
+
+
+def _required_model_files(metadata: dict, snapshot: Path) -> tuple[str, ...]:
+    names = ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", _metadata_model_file(metadata)]
+    names.extend(str(item) for item in metadata.get("additional_files", []))
+    manifest = snapshot / ".vsummary-manifest.json"
+    if manifest.is_file():
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+        files = payload.get("files") if isinstance(payload, dict) else None
+        if not isinstance(files, list) or not files:
+            raise ValueError("文件清单无效")
+        for item in files:
+            if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+                raise ValueError("文件清单无效")
+            filename = item["path"]
+            if Path(filename).is_absolute() or ".." in Path(filename).parts or "\\" in filename or ":" in filename:
+                raise ValueError("文件清单路径无效")
+            path = snapshot / filename
+            if not path.is_file() or path.stat().st_size != item.get("size"):
+                raise ValueError(f"文件缺失或大小不符：{filename}")
+            names.append(filename)
+    return tuple(dict.fromkeys(names))
+
+
+def _validate_model_files(snapshot: Path, required: tuple[str, ...]) -> None:
+    for filename in required:
+        relative = Path(filename)
+        if relative.is_absolute() or ".." in relative.parts or "\\" in filename or ":" in filename:
+            raise ValueError("模型文件路径无效")
+        path = snapshot / relative
+        if not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"缺少必需文件：{filename}")
+        if path.suffix == ".json":
+            if path.stat().st_size > 64 * 1024 * 1024:
+                raise ValueError(f"配置文件异常过大：{filename}")
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError(f"配置文件结构无效：{filename}")
+
+
+def _validate_manifest_hashes(snapshot: Path) -> None:
+    manifest = snapshot / ".vsummary-manifest.json"
+    if not manifest.is_file():
+        return
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    for item in payload["files"]:
+        expected = item.get("digest")
+        if not isinstance(expected, str) or len(expected) not in {40, 64}:
+            raise ValueError("模型文件清单缺少有效校验值")
+        path = snapshot / item["path"]
+        digest = sha256() if len(expected) == 64 else sha1()
+        if len(expected) == 40:
+            digest.update(f"blob {path.stat().st_size}\0".encode("ascii"))
+        with path.open("rb") as source:
+            while block := source.read(1024 * 1024):
+                digest.update(block)
+        if digest.hexdigest() != expected:
+            raise ValueError(f"文件校验值不符：{item['path']}")
+
+
+def _validate_offline_model(snapshot: Path, model_file: str) -> None:
+    """验证 ONNX 外层完整结构与分词器；不创建推理会话或加载权重到内存。"""
+    _validate_onnx_container(snapshot / model_file)
+    from fastembed.common.preprocessor_utils import load_tokenizer
+    try:
+        tokenizer, _ = load_tokenizer(snapshot)
+        encoded = tokenizer.encode("模型离线检查")
+    except Exception as error:
+        raise ValueError("分词器无法离线加载或编码，请修复模型文件") from error
+    if not encoded.ids:
+        raise ValueError("分词器离线检查没有产生有效输入")
+
+
+def _validate_onnx_container(path: Path) -> None:
+    size = path.stat().st_size
+    seen_version = False
+    seen_graph = False
+    with path.open("rb") as source:
+        def varint() -> int:
+            value = 0
+            for shift in range(0, 70, 7):
+                byte = source.read(1)
+                if not byte:
+                    raise ValueError("ONNX 文件已截断")
+                value |= (byte[0] & 127) << shift
+                if byte[0] < 128:
+                    return value
+            raise ValueError("ONNX 字段编码无效")
+        while source.tell() < size:
+            tag = varint()
+            field, wire_type = tag >> 3, tag & 7
+            if field == 0:
+                raise ValueError("ONNX 字段编号无效")
+            if wire_type == 0:
+                value = varint()
+                seen_version = seen_version or (field == 1 and value > 0)
+            elif wire_type in {1, 2, 5}:
+                length = varint() if wire_type == 2 else (8 if wire_type == 1 else 4)
+                if source.tell() + length > size:
+                    raise ValueError("ONNX 文件已截断")
+                seen_graph = seen_graph or (field == 7 and wire_type == 2 and length > 0)
+                source.seek(length, 1)
+            else:
+                raise ValueError("ONNX 文件编码无效")
+    if not seen_version or not seen_graph:
+        raise ValueError("ONNX 缺少版本或模型图")
 
 
 def _has_required_file(model_dir: Path, file_name: str) -> bool:

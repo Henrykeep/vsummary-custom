@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
-  ArrowUpDown,
+  BookOpen,
+  RefreshCw,
   Check,
-  ChevronRight,
   Layers,
   Link2,
   ListChecks,
@@ -18,57 +18,16 @@ import {
 import { blurVariant, staggerContainer } from "../../lib/animations";
 import { isBilibiliInboxSeries, isPlaygroundSeries } from "../model/workspaceControllerConstants";
 import { useWorkspaceRuntime } from "../../runtime/WorkspaceProvider";
+import { useActiveVideoJobs } from "../model/useActiveVideoJobs";
+import { searchLibraryTitles } from "../model/libraryTitleSearch";
 import { WorkspaceCover, formatDuration } from "./shared/WorkspaceCover";
 import { WorkspaceSelectionBar } from "./shared/WorkspaceSelectionControls";
+import { getCourseDisplayTitle } from "./shared/courseDisplayTitle";
+import { formatTimestamp } from "../../shared/lib/time";
+import "./libraryHome.css";
 
 const QUEUED_JOB_STATUSES = new Set(["queued", "retrying"]);
-const RUNNING_JOB_STATUSES = new Set(["running", "cancelling"]);
 const SORTS = [{ id: "recent", label: "最近更新" }, { id: "title", label: "名称" }];
-
-/**
- * Video jobs that are queued or running. The list endpoint carries no progress, so the home page only
- * says "排队中" or "处理中"; when a job leaves the list the library is reloaded to pick up its result.
- */
-function useActiveVideoJobs(enabled, onJobFinished) {
-  const { api } = useWorkspaceRuntime();
-  const [jobs, setJobs] = useState([]);
-  const finishedRef = useRef(onJobFinished);
-  finishedRef.current = onJobFinished;
-  useEffect(() => {
-    if (!enabled || typeof api.loadJobs !== "function") {
-      setJobs([]);
-      return undefined;
-    }
-    let cancelled = false;
-    let timer = null;
-    let previous = new Set();
-    const tick = async () => {
-      let delay = 20000;
-      try {
-        if (typeof document === "undefined" || document.visibilityState !== "hidden") {
-          const result = await api.loadJobs({ limit: 50 });
-          if (cancelled) return;
-          const active = (result?.items ?? []).filter((job) => job.resource?.type === "video"
-            && (QUEUED_JOB_STATUSES.has(job.status) || RUNNING_JOB_STATUSES.has(job.status)));
-          const ids = new Set(active.map((job) => job.job_id));
-          if ([...previous].some((id) => !ids.has(id))) finishedRef.current?.();
-          previous = ids;
-          setJobs(active);
-          if (active.length) delay = 5000;
-        }
-      } catch {
-        delay = 30000;
-      }
-      if (!cancelled) timer = setTimeout(tick, delay);
-    };
-    tick();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [api, enabled]);
-  return jobs;
-}
 
 function videoStage(video, jobState) {
   if (jobState) return jobState;
@@ -86,6 +45,15 @@ function latestUpdate(series) {
 
 function coverOf(series) {
   return series.videos.find((video) => video.coverUrl)?.coverUrl ?? "";
+}
+
+function updateLabel(series) {
+  const value = latestUpdate(series);
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric", month: "long", day: "numeric",
+  }).format(date);
 }
 
 function describeSeries(series, jobStates) {
@@ -113,14 +81,14 @@ function LinkField({ url, onChange, onUpload, large = false }) {
         onChange={(event) => onChange(event.target.value)}
         placeholder={LINK_PLACEHOLDER}
         aria-label="视频链接"
-        className={`w-full rounded-[18px] border border-transparent bg-muted/85 pl-11 text-[16px] text-strong outline-none transition-colors placeholder:text-faint hover:bg-soft focus:border-accent/45 focus:bg-surface focus:ring-4 focus:ring-accent/10 sm:text-[15px] ${onUpload ? "pr-14" : "pr-4"} ${large ? "h-14" : "h-12"}`}
+        className={`w-full rounded-lg border border-line bg-surface pl-11 text-[16px] text-strong outline-none transition-colors placeholder:text-faint hover:border-line-strong focus:border-accent/45 focus:ring-2 focus:ring-accent/10 sm:text-[14px] ${onUpload ? "pr-14" : "pr-4"} ${large ? "h-12" : "h-11"}`}
       />
       {onUpload ? (
         <button
           type="button"
           onClick={onUpload}
           aria-label="上传本地视频或音频"
-          className="group/upload absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-faint transition-colors hover:bg-surface hover:text-strong"
+          className="group/upload absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-faint transition-colors hover:bg-muted hover:text-strong"
         >
           <Upload size={18} />
           <span role="tooltip" className="pointer-events-none absolute bottom-[calc(100%+8px)] right-0 whitespace-nowrap rounded-lg bg-inverse px-2.5 py-1 text-xs font-medium text-on-inverse opacity-0 transition-opacity group-hover/upload:opacity-100 group-focus-visible/upload:opacity-100">
@@ -143,9 +111,9 @@ function LinkBar({ onStart, onUpload }) {
     }
   };
   return (
-    <form onSubmit={submit} className="flex w-full gap-2 rounded-[24px] border border-line/70 bg-surface p-1.5 shadow-[0_0_0_0.5px_rgba(0,0,0,0.035),0_2px_10px_rgba(0,0,0,0.025)]">
+    <form onSubmit={submit} className="bookshelf-link-form">
       <LinkField url={url} onChange={setUrl} onUpload={onUpload} />
-      <button type="submit" disabled={!url.trim()} className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-[18px] bg-accent px-5 text-sm font-semibold text-on-accent shadow-none transition-colors hover:bg-accent/90 active:bg-accent/80 disabled:bg-softer disabled:text-ghost">
+      <button type="submit" disabled={!url.trim()} className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-semibold text-on-accent transition-colors hover:bg-accent/90 active:bg-accent/80 disabled:bg-softer disabled:text-ghost">
         添加 <ArrowRight size={15} />
       </button>
     </form>
@@ -158,11 +126,11 @@ function AddBar({ onAdd }) {
     <button
       type="button"
       onClick={onAdd}
-      className="group flex h-14 w-full items-center gap-3 rounded-[22px] border border-line/70 bg-surface pl-4 pr-1.5 text-left shadow-[0_0_0_0.5px_rgba(0,0,0,0.035),0_2px_10px_rgba(0,0,0,0.025)] transition-colors hover:border-accent/30 hover:bg-muted/35"
+      aria-label="添加系列：贴链接、选本地文件或导入课程"
+      className="bookshelf-import-button"
     >
-      <Plus size={17} className="shrink-0 text-faint transition-colors group-hover:text-accent" />
-      <span className="min-w-0 flex-1 truncate text-[16px] text-faint sm:text-[15px]">添加系列：贴链接、选本地文件或导入课程</span>
-      <span className="inline-flex h-10 shrink-0 items-center rounded-[16px] bg-accent px-4 text-sm font-semibold text-on-accent">添加</span>
+      <Plus size={17} aria-hidden="true" />
+      导入课程
     </button>
   );
 }
@@ -178,15 +146,12 @@ function StartFromLink({ onStart, onUpload, hint, extra }) {
     if (url.trim()) onStart(url.trim());
   };
   return (
-    <motion.section variants={blurVariant} className="mx-auto flex w-full max-w-3xl flex-col items-center pt-[14dvh] text-center">
-      <span className="mb-6 flex h-16 w-16 items-center justify-center rounded-[22px] bg-accent/10 text-accent">
-        <Layers size={28} strokeWidth={1.8} />
-      </span>
-      <h2 className="max-w-2xl text-[32px] font-semibold leading-[1.12] tracking-[-0.035em] text-strong md:text-[44px]">把视频变成能检索、能提问的笔记</h2>
-      <p className="mt-4 max-w-xl text-[15px] leading-6 text-subtle md:text-base">粘贴一个链接，或导入本地视频。字幕、概括、导图与原话检索会整理在一起。</p>
-      <form onSubmit={submit} className="mt-8 flex w-full flex-col gap-2 sm:flex-row">
+    <motion.section variants={blurVariant} className="bookshelf-empty">
+      <h2>添加第一门课程</h2>
+      <p className="bookshelf-empty-description">粘贴视频或合集链接，预览并选择要导入的课节。</p>
+      <form onSubmit={submit} className="mt-7 flex w-full flex-col gap-2.5 sm:flex-row">
         <LinkField url={url} onChange={setUrl} onUpload={onUpload} large />
-        <button type="submit" disabled={!url.trim()} className="inline-flex h-14 items-center justify-center gap-1.5 rounded-[18px] bg-accent px-6 text-sm font-semibold text-on-accent shadow-none transition-colors hover:bg-accent/90 active:bg-accent/80 disabled:bg-softer disabled:text-ghost">
+        <button type="submit" disabled={!url.trim()} className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl bg-inverse px-6 text-sm font-semibold text-on-inverse transition-colors hover:opacity-90 disabled:bg-softer disabled:text-ghost">
           开始 <ArrowRight size={15} />
         </button>
       </form>
@@ -198,292 +163,164 @@ function StartFromLink({ onStart, onUpload, hint, extra }) {
 
 function StartWithoutLink({ onAdd }) {
   return (
-    <motion.section variants={blurVariant} className="mx-auto flex w-full max-w-3xl flex-col items-center pt-[14dvh] text-center">
-      <span className="mb-6 flex h-16 w-16 items-center justify-center rounded-[22px] bg-accent/10 text-accent">
-        <Layers size={28} strokeWidth={1.8} />
-      </span>
-      <h2 className="max-w-2xl text-[32px] font-semibold leading-[1.12] tracking-[-0.035em] text-strong md:text-[44px]">把视频变成能检索、能提问的笔记</h2>
-      <p className="mt-4 max-w-xl text-[15px] leading-6 text-subtle md:text-base">导入一个合集、几个本地文件或一门课程，处理后就能看概括、查原话、向内容提问。</p>
-      <div className="mt-8 w-full"><AddBar onAdd={onAdd} /></div>
+    <motion.section variants={blurVariant} className="bookshelf-empty">
+      <h2>添加第一门课程</h2>
+      <p className="bookshelf-empty-description">选择本地视频、音频，或粘贴课程链接。</p>
+      <div className="mt-7"><AddBar onAdd={onAdd} /></div>
     </motion.section>
   );
 }
 
-function RunningStrip({ jobs, videoIndex }) {
-  const items = jobs.map((job) => ({ job, entry: videoIndex.get(job.resource.id) })).filter((item) => item.entry);
-  if (!items.length) return null;
+function RunningStrip({ jobs, videoIndex, syncing, notice }) {
+  const [expanded, setExpanded] = useState(false);
+  const items = jobs.map((job) => ({ job, entry: videoIndex.get(job.resource.id) }));
+  if (!items.length && !syncing && !notice) return null;
   return (
-    <motion.section variants={blurVariant} className="flex flex-col gap-2 rounded-[22px] border border-line/70 bg-surface p-2.5 sm:flex-row sm:items-center" aria-label="正在处理">
-      <span className="flex shrink-0 items-center gap-2 px-2 text-sm font-semibold text-strong">
-        <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-60" /><span className="relative inline-flex h-2 w-2 rounded-full bg-accent" /></span>
-        处理中 {items.length}
+    <motion.section variants={blurVariant} className="flex flex-col gap-2 border-l-2 border-accent/40 py-1 pl-3" aria-label="正在处理">
+      <span className="flex flex-wrap shrink-0 items-center gap-2 text-xs font-semibold text-strong">
+        活动任务 {items.length}{syncing ? <span className="text-xs font-normal text-faint">正在同步全部分页…</span> : null}
       </span>
-      <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto">
-        {items.slice(0, 4).map(({ job, entry }) => {
+      <div className="grid min-w-0 gap-x-5 gap-y-1 sm:grid-cols-2">
+        {(expanded ? items : items.slice(0, 4)).map(({ job, entry }) => {
           const queued = QUEUED_JOB_STATUSES.has(job.status);
           return (
-            <div key={job.job_id} className="flex min-w-[240px] flex-1 items-center gap-3 rounded-[16px] bg-muted/75 px-2.5 py-2">
-              <div className="h-9 w-16 shrink-0 overflow-hidden rounded-[10px]"><WorkspaceCover url={entry.video.coverUrl} seed={entry.video.id} iconSize={14} /></div>
+            <div key={job.job_id} className="flex min-w-0 items-center gap-3 py-1.5">
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-body">{entry.video.title}</p>
-                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-accent/15">
-                  <div className={`h-full rounded-full bg-accent ${queued ? "w-1/12 opacity-40" : "workspace-progress-indeterminate w-1/3"}`} />
-                </div>
+                <p className="truncate text-xs text-body">{entry?.video.title ?? `视频 ${job.resource.id}`}</p>
               </div>
-              <span className="shrink-0 pr-1 text-xs font-medium text-faint">{queued ? "排队中" : "处理中"}</span>
+              <span className="shrink-0 pr-1 text-xs font-medium text-faint">{job.verificationPending ? "待核验" : job.status === "cancelling" ? "正在取消" : queued ? "排队中" : "处理中"}</span>
             </div>
           );
         })}
       </div>
+      {items.length > 4 ? <button type="button" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded} className="self-start py-1 text-xs text-accent">{expanded ? "收起任务" : `显示其余 ${items.length - 4} 项任务`}</button> : null}
+      {notice ? <p role="status" className="text-xs leading-relaxed text-warning">{notice}</p> : null}
     </motion.section>
   );
 }
 
-function StageBadge({ stage }) {
-  if (stage === "running" || stage === "queued") {
-    return <span className="absolute left-2.5 top-2.5 rounded-full bg-accent px-2.5 py-1 text-[11px] font-semibold text-on-accent">{STAGE_LABELS[stage]}</span>;
-  }
-  if (stage === "linked" || stage === "missing") {
-    return <span className="absolute left-2.5 top-2.5 rounded-full bg-surface/80 px-2.5 py-1 text-[11px] font-semibold text-strong shadow-[0_1px_6px_rgba(0,0,0,0.12)] backdrop-blur-xl">{STAGE_LABELS[stage]}</span>;
-  }
-  return null;
-}
-
-function ProgressLine({ processed, total }) {
-  return (
-    <span className="inline-flex h-1 w-12 overflow-hidden rounded-full bg-softer align-middle">
-      <span className="h-full rounded-full bg-accent" style={{ width: `${total ? (processed / total) * 100 : 0}%` }} />
-    </span>
-  );
-}
-
-function SelectMark({ selected }) {
-  return (
-    <span className={`absolute right-2.5 top-2.5 z-10 flex h-6 w-6 items-center justify-center rounded-full border-2 shadow-sm transition-colors ${selected ? "border-accent bg-accent text-on-accent" : "border-white bg-black/20 text-transparent backdrop-blur"}`}>
-      <Check size={14} strokeWidth={3} />
-    </span>
-  );
-}
-
-function CardShell({ onClick, label, selectable = false, selected = false, cover, title, meta }) {
-  return (
-    <motion.button
-      type="button"
-      variants={blurVariant}
-      onClick={onClick}
-      aria-label={label}
-      aria-pressed={selectable ? selected : undefined}
-      className="group relative flex min-w-0 flex-col rounded-[24px] border border-line/60 bg-surface p-2.5 text-left shadow-[0_0_0_0.5px_rgba(0,0,0,0.025),0_2px_12px_rgba(0,0,0,0.035)] outline-none transition-[background-color,box-shadow,transform] duration-200 hover:bg-muted/30 hover:shadow-[0_0_0_0.5px_rgba(0,0,0,0.04),0_8px_26px_rgba(0,0,0,0.075)] active:scale-[0.992] focus-visible:ring-4 focus-visible:ring-accent/20"
-    >
-      <div className="relative w-full">
-        <div className={`relative aspect-video w-full overflow-hidden rounded-[18px] bg-soft transition-all duration-300 ${selected ? "ring-2 ring-accent ring-offset-2 ring-offset-surface" : ""}`}>
-          {cover}
-          {selectable ? <SelectMark selected={selected} /> : null}
-        </div>
-      </div>
-      <div className="px-1.5 pb-1.5 pt-3">
-        <strong className="line-clamp-2 text-[15px] font-semibold leading-snug tracking-[-0.01em] text-strong">{title}</strong>
-        <span className="mt-1.5 flex min-h-4 items-center gap-2 text-xs text-faint">{meta}</span>
-      </div>
-    </motion.button>
-  );
-}
-
-function CornerTag({ children }) {
-  return <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-[8px] bg-black/55 px-2 py-1 text-[11px] font-semibold tabular-nums text-white backdrop-blur-md">{children}</span>;
-}
-
-function describeSeriesPresentation(series, jobStates) {
+function SeriesCard({ series, jobStates, selecting, selected, onOpen, onToggle, onSelectVideo }) {
   const counts = describeSeries(series, jobStates);
   const single = series.videos.length === 1 ? series.videos[0] : null;
-  const stage = single ? videoStage(single, jobStates.get(single.id)) : counts.active ? "running" : null;
-  return { counts, single, stage, coverUrl: coverOf(series) };
+  const stage = single ? videoStage(single, jobStates.get(single.id)) : null;
+  const displayTitle = getCourseDisplayTitle(series);
+  const updatedAt = updateLabel(series);
+  return <motion.article variants={blurVariant} aria-label={displayTitle.title} className={`collection-card ${single ? "is-single-course" : ""} ${selected ? "is-selected" : ""}`}>
+    <div className="collection-book" aria-hidden="true"><WorkspaceCover url={coverOf(series)} seed={series.id} /></div>
+    <div className="collection-card-copy">
+        {displayTitle.source ? <span className="collection-book-source">{displayTitle.source}</span> : null}
+        <h3 className="collection-book-title" title={displayTitle.fullTitle}>{displayTitle.title}</h3>
+        {displayTitle.subtitle ? <p className="collection-book-subtitle">{displayTitle.subtitle}</p> : null}
+      <div className="collection-card-meta">
+      <span>{single ? STAGE_LABELS[stage] : counts.total ? `已生成 ${counts.processed} / ${counts.total}` : "还没有视频"}</span>
+      <span>{counts.total} 节内容</span>
+      {single && formatDuration(single.durationSeconds) ? <span>{formatDuration(single.durationSeconds)}</span> : null}
+      {counts.active ? <span className="collection-card-active">{counts.active} 个处理中</span> : null}
+      {updatedAt ? <span className="collection-card-updated">更新于 {updatedAt}</span> : null}
+      </div>
+    </div>
+    {!selecting && !single && series.videos.length > 0 ? <ol className="collection-card-chapters" aria-label={`${displayTitle.title} 的课节`}>
+      {series.videos.slice(0, 2).map((video) => <li key={video.id}>
+        <button type="button" onClick={() => onSelectVideo ? onSelectVideo(series.id, video.id) : onOpen(series.id)} aria-label={`打开章节 ${video.title}`}>
+          <span className="collection-chapter-title">{video.title}</span>
+          {formatDuration(video.durationSeconds) ? <span className="collection-chapter-duration">{formatDuration(video.durationSeconds)}</span> : null}
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+      </li>)}
+    </ol> : null}
+    <div className="collection-card-actions">
+      {!selecting && single ? <button type="button" onClick={() => onSelectVideo ? onSelectVideo(series.id, single.id) : onOpen(series.id)} aria-label={`进入课节 ${single.title}`} className="collection-open-lesson">开始学习<ArrowRight size={14} aria-hidden="true" /></button> : null}
+      {selecting ? <button type="button" onClick={() => onToggle(series.id)} aria-label={`选择 ${series.title}`} aria-pressed={selected}
+        className="collection-select-course"><Check size={14} aria-hidden="true" />{selected ? "已选择" : "选择课程"}</button>
+        : <button type="button" onClick={() => onOpen(series.id)} aria-label={`打开 ${series.title}`} className="collection-open-course">{single ? "课程概览" : "打开课程"}<ArrowRight size={14} aria-hidden="true" /></button>}
+    </div>
+  </motion.article>;
 }
 
-function SeriesCard({ series, jobStates, selecting, selected, onOpen, onToggle }) {
-  const { counts, single, stage, coverUrl } = describeSeriesPresentation(series, jobStates);
-  const cover = (
-    <>
-      <WorkspaceCover url={coverUrl} seed={series.id} imageClassName="transition-transform duration-500 group-hover:scale-[1.04]" />
-      {single && (stage === "linked" || stage === "missing") ? <span className="absolute inset-0 bg-white/35 dark:bg-black/35" /> : null}
-      {stage ? <StageBadge stage={stage} /> : null}
-      {single ? (formatDuration(single.durationSeconds) ? <CornerTag>{formatDuration(single.durationSeconds)}</CornerTag> : null)
-        : <CornerTag><Layers size={12} /> {counts.total} 个视频</CornerTag>}
-    </>
-  );
-  let meta;
-  if (single) {
-    meta = <span>{STAGE_LABELS[stage]}</span>;
-  } else if (counts.total === 0) {
-    meta = <span>还没有视频</span>;
-  } else {
-    meta = <>
-      <span>已生成 {counts.processed} / {counts.total}</span>
-      <ProgressLine processed={counts.processed} total={counts.total} />
-      {counts.active ? <span className="font-medium text-accent">{counts.active} 个处理中</span> : null}
-    </>;
+function ResumeLearning({ resume, loading, error, onResume, onRetry }) {
+  if (!resume && !loading && !error) return null;
+  if (!resume) return <section className="bookshelf-resume-status" aria-label="继续学习">
+    <p role={error ? "alert" : "status"}>{error || "正在找回上次学习位置…"}</p>
+    {error ? <button type="button" onClick={onRetry} disabled={loading} className="workspace-learning-small-action"><RefreshCw size={13} aria-hidden="true" />重新读取</button> : null}
+  </section>;
+  const location = resume.last_tool === "preview" ? `上次看到 ${formatTimestamp(resume.position_seconds ?? 0)}`
+    : resume.reading?.[resume.last_tool]?.anchor_label ? `上次读到 ${resume.reading[resume.last_tool].anchor_label}` : "";
+  return <section className="bookshelf-resume" aria-label="继续学习">
+    <div className="bookshelf-resume-copy"><span className="bookshelf-resume-eyebrow"><BookOpen size={14} aria-hidden="true" />上次学习</span>
+      <strong title={resume.video_title}>{resume.video_title}</strong>{location ? <p>{location}</p> : null}
+      {error ? <p role="alert" className="text-warning">{error}</p> : null}
+    </div>
+    <button type="button" onClick={() => onResume?.(resume)} className="bookshelf-resume-action">继续学习<ArrowRight size={14} aria-hidden="true" /></button>
+  </section>;
+}
+
+function BasketCard({ series, label, jobStates, onOpen }) {
+  const counts = describeSeries(series, jobStates);
+  return <button type="button" onClick={() => onOpen(series.id)} aria-label={`打开${label}`} className="collection-basket">
+    <span className="collection-basket-icon" aria-hidden="true"><Layers size={16} /></span>
+    <span className="collection-basket-copy"><strong>{label}</strong><small>{counts.total} 个视频 · 已生成 {counts.processed} / {counts.total}
+      {counts.active ? ` · ${counts.active} 个处理中` : ""}</small></span>
+    <ArrowRight size={15} className="collection-basket-arrow" aria-hidden="true" />
+  </button>;
+}
+
+function LibrarySearchResults({ results, query, jobStates, onSelectSeries, onSelectVideo, selecting, selectedIds, onToggle }) {
+  if (!results.length) {
+    return <p role="status" className="px-3 py-8 text-center text-sm text-faint">没有找到「{query.trim()}」相关的系列或视频。</p>;
   }
-  return (
-    <CardShell
-      onClick={() => (selecting ? onToggle(series.id) : onOpen(series.id))}
-      label={selecting ? `选择 ${series.title}` : `打开 ${series.title}`}
-      selectable={selecting}
-      selected={selected}
-      cover={cover}
-      title={series.title}
-      meta={meta}
-    />
-  );
-}
-
-/**
- * Phones use a grouped list rather than a one-card-per-screen gallery. The
- * reference here is Apple Notes / Granola: title and status stay primary, while
- * the cover becomes a small visual anchor on the trailing edge. This keeps more
- * series visible without losing progress or the active-work signal.
- */
-function SeriesMobileRow({ series, jobStates, selecting, selected, onOpen, onToggle }) {
-  const { counts, single, stage, coverUrl } = describeSeriesPresentation(series, jobStates);
-  return (
-    <button
-      type="button"
-      onClick={() => (selecting ? onToggle(series.id) : onOpen(series.id))}
-      aria-label={selecting ? `选择 ${series.title}` : `打开 ${series.title}`}
-      aria-pressed={selecting ? selected : undefined}
-      className={`group flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40 ${
-        selected ? "bg-accent/8" : "active:bg-muted/70"
-      }`}
-    >
-      <span className="min-w-0 flex-1">
-        <strong className="line-clamp-2 text-[15px] font-semibold leading-snug tracking-[-0.01em] text-strong">
-          {series.title}
-        </strong>
-        <span className="mt-1.5 flex min-h-4 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-faint">
-          {single ? (
-            <span>{STAGE_LABELS[stage]}</span>
-          ) : (
-            <>
-              <span>已生成 {counts.processed} / {counts.total}</span>
-              <ProgressLine processed={counts.processed} total={counts.total} />
-            </>
-          )}
-          {counts.active ? <span className="font-medium text-accent">{counts.active} 个处理中</span> : null}
-        </span>
-      </span>
-      <div className="relative h-[52px] w-[88px] shrink-0 overflow-hidden rounded-[12px] bg-soft">
-        <WorkspaceCover
-          url={coverUrl}
-          seed={series.id}
-          imageClassName="transition-transform duration-500 group-hover:scale-[1.04]"
-        />
-        {single && (stage === "linked" || stage === "missing") ? <span className="absolute inset-0 bg-white/35 dark:bg-black/35" /> : null}
-        {stage ? <StageBadge stage={stage} /> : null}
-        {single
-          ? formatDuration(single.durationSeconds)
-            ? <CornerTag>{formatDuration(single.durationSeconds)}</CornerTag>
-            : null
-          : <CornerTag><Layers size={11} /> {counts.total}</CornerTag>}
-      </div>
-      {selecting ? (
-        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${selected ? "border-accent bg-accent text-on-accent" : "border-line-strong text-transparent"}`}>
-          <Check size={14} strokeWidth={3} />
-        </span>
-      ) : (
-        <ChevronRight size={17} className="shrink-0 text-ghost transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-      )}
-    </button>
-  );
-}
-
-/** B站导入 and Playground hold unrelated videos, so their cover is a mosaic rather than one image. */
-function BasketCard({ series, label, accentClassName, jobStates, onOpen }) {
-  const counts = describeSeries(series, jobStates);
-  const recent = [...series.videos].sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)).slice(0, 4);
-  const cover = (
-    <>
-      <div className={`grid h-full w-full gap-0.5 bg-surface ${recent.length >= 4 ? "grid-cols-2 grid-rows-2" : recent.length >= 2 ? "grid-cols-2" : ""}`}>
-        {recent.map((video) => (
-          <div key={video.id} className="min-h-0 overflow-hidden"><WorkspaceCover url={video.coverUrl} seed={video.id} iconSize={18} imageClassName="transition-transform duration-500 group-hover:scale-[1.04]" /></div>
-        ))}
-      </div>
-      <span className={`absolute left-2.5 top-2.5 rounded-full px-2.5 py-0.5 text-xs font-semibold text-white shadow-sm ${accentClassName}`}>{label}</span>
-      <CornerTag>{counts.total} 个视频</CornerTag>
-    </>
-  );
-  return (
-    <CardShell
-      onClick={() => onOpen(series.id)}
-      label={`打开${label}`}
-      cover={cover}
-      title={label}
-      meta={<>
-        <span>已生成 {counts.processed} / {counts.total}</span>
-        <ProgressLine processed={counts.processed} total={counts.total} />
-        {counts.active ? <span className="font-medium text-accent">{counts.active} 个处理中</span> : null}
-      </>}
-    />
-  );
-}
-
-function BasketMobileRow({ series, label, accentClassName, jobStates, onOpen }) {
-  const counts = describeSeries(series, jobStates);
-  const recent = [...series.videos].sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)).slice(0, 4);
-  return (
-    <button
-      type="button"
-      onClick={() => onOpen(series.id)}
-      aria-label={`打开${label}`}
-      className="group flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors active:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
-    >
-      <span className="min-w-0 flex-1">
-        <strong className="block truncate text-[15px] font-semibold text-strong">{label}</strong>
-        <span className="mt-1.5 flex items-center gap-2 text-xs text-faint">
-          <span>已生成 {counts.processed} / {counts.total}</span>
-          <ProgressLine processed={counts.processed} total={counts.total} />
-        </span>
-      </span>
-      <div className="relative h-[52px] w-[88px] shrink-0 overflow-hidden rounded-[12px] bg-soft">
-        <div className={`grid h-full w-full gap-0.5 bg-surface ${recent.length >= 4 ? "grid-cols-2 grid-rows-2" : recent.length >= 2 ? "grid-cols-2" : ""}`}>
-          {recent.map((video) => (
-            <div key={video.id} className="min-h-0 overflow-hidden">
-              <WorkspaceCover url={video.coverUrl} seed={video.id} iconSize={14} />
-            </div>
-          ))}
-        </div>
-        <span className={`absolute left-1.5 top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-white ${accentClassName}`} aria-hidden="true" />
-      </div>
-      <ChevronRight size={17} className="shrink-0 text-ghost transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-    </button>
-  );
+  const matchedVideoCount = results.reduce((total, result) => total + result.videos.length, 0);
+  return <div className="min-w-0">
+    <p role="status" className="mb-4 text-xs text-subtle">找到 {results.length} 个来源 · {matchedVideoCount} 个匹配视频</p>
+    <ul aria-label="标题搜索结果" className="divide-y divide-line-soft">
+      {results.map(({ series, label, videos }) => {
+        const special = isBilibiliInboxSeries(series) || isPlaygroundSeries(series);
+        const displayTitle = special ? { title: label } : getCourseDisplayTitle(series);
+        return <li key={series.id} className="min-w-0 py-5 first:pt-0 last:pb-0">
+          <div className="flex min-w-0 items-center gap-3">
+            <button type="button" onClick={() => onSelectSeries?.(series.id)} aria-label={`打开 ${label}`} title={series.title}
+              className="group flex min-w-0 flex-1 items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25">
+              <span className="min-w-0">
+                <span className="block text-xs text-faint">{special ? "视频收纳" : displayTitle.source || "课程系列"}</span>
+                <strong className="mt-1 block break-words text-base font-medium text-strong">{displayTitle.title}</strong>
+                {displayTitle.subtitle ? <span className="mt-1 block text-xs leading-relaxed text-subtle">{displayTitle.subtitle}</span> : null}
+              </span>
+              <ArrowRight size={15} aria-hidden="true" className="shrink-0 text-faint group-hover:text-accent" />
+            </button>
+            {selecting && !special ? <button type="button" onClick={() => onToggle(series.id)} aria-label={`选择 ${series.title}`} aria-pressed={selectedIds.includes(series.id)}
+              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 ${selectedIds.includes(series.id) ? "border-accent/30 bg-accent/10 text-accent" : "border-line text-faint hover:bg-sunken"}`}>
+              <Check size={16} aria-hidden="true" />
+            </button> : null}
+          </div>
+          {videos.length ? <ol aria-label={`${label} 的匹配视频`} className="mt-2 space-y-1">
+            {videos.map(({ video, ordinal }) => <li key={video.id}>
+              <button type="button" onClick={() => onSelectVideo ? onSelectVideo(series.id, video.id) : onSelectSeries?.(series.id)} aria-label={`打开视频 ${video.title} · ${label}`}
+                className="group flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25">
+                <span className="w-7 shrink-0 text-xs tabular-nums text-faint">{String(ordinal).padStart(2, "0")}</span>
+                <span className="min-w-0 flex-1">
+                  <strong className="block break-words text-sm font-medium text-body group-hover:text-strong">{video.title}</strong>
+                  <span className="mt-1 block text-xs leading-relaxed text-faint">所属{special ? "收纳区" : "课程"}：{displayTitle.title}</span>
+                  <span className="mt-1 flex flex-wrap gap-2 text-xs text-subtle"><span>{STAGE_LABELS[videoStage(video, jobStates.get(video.id))]}</span>{formatDuration(video.durationSeconds) ? <span>{formatDuration(video.durationSeconds)}</span> : null}</span>
+                </span>
+                <ArrowRight size={14} aria-hidden="true" className="shrink-0 text-faint group-hover:text-accent" />
+              </button>
+            </li>)}
+          </ol> : <p className="mt-1 px-3 text-xs text-faint">系列名称匹配 · {series.videos.length} 个视频</p>}
+        </li>;
+      })}
+    </ul>
+  </div>;
 }
 
 /** Kept in the first slot before the browser extension has added anything, so users know it exists. */
 function InboxPlaceholderCard({ comingSoon }) {
   return (
-    <motion.div variants={blurVariant} className="hidden min-w-0 flex-col sm:flex">
-      <div className="relative flex aspect-video w-full flex-col items-center justify-center gap-2.5 rounded-2xl border-[1.5px] border-dashed border-line-strong bg-muted/70 px-6 text-center">
-        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#fb7299] text-sm font-black text-white shadow-sm">B</span>
-        <p className="text-sm leading-relaxed text-faint">在 B站看视频时，用浏览器扩展<br />一键加到这里</p>
-        {comingSoon ? <span className="absolute left-2.5 top-2.5 rounded-full border border-line bg-surface px-2.5 py-0.5 text-xs font-medium text-faint">即将支持</span> : null}
-      </div>
-      <strong className="mt-3 text-[15px] font-semibold text-strong">B站导入</strong>
-      <span className="mt-1 text-xs text-faint">浏览器扩展加入的视频会放在这里</span>
-    </motion.div>
-  );
-}
-
-function InboxPlaceholderMobileRow({ comingSoon }) {
-  return (
-    <div className="flex items-center gap-3 px-3.5 py-3">
-      <span className="min-w-0 flex-1">
-        <strong className="block text-[15px] font-semibold text-strong">B站导入</strong>
-        <span className="mt-1 block text-xs leading-relaxed text-faint">浏览器扩展加入的视频会放在这里</span>
+    <motion.div variants={blurVariant} className="collection-basket collection-basket--placeholder">
+      <span className="collection-basket-icon" aria-hidden="true"><Layers size={16} /></span>
+      <span className="collection-basket-copy">
+        <strong>B站导入{comingSoon ? <span className="ml-2 text-xs font-normal text-faint">即将支持</span> : null}</strong>
+        <small>浏览器扩展加入的视频会放在这里</small>
       </span>
-      <div className="relative flex h-[52px] w-[88px] shrink-0 items-center justify-center rounded-[12px] border border-dashed border-line-strong bg-muted/70">
-        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#fb7299] text-xs font-black text-white shadow-sm">B</span>
-        {comingSoon ? <span className="absolute left-1.5 top-1.5 rounded-full border border-line bg-surface px-1.5 py-0.5 text-[9px] font-medium text-faint">即将支持</span> : null}
-      </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -520,12 +357,19 @@ function SelectionBar({ selectedCount, totalCount, onSelectAll, onClear, onDelet
 export function WorkspaceLibraryHomePane({
   library,
   onSelectSeries,
+  onSelectVideo,
   onAddSeries,
   onRefreshLibrary,
   onRequestBulkDelete,
   linkStart = null,
   showPlayground = true,
   inboxComingSoon = false,
+  learningResume = null,
+  learningResumeLoading = false,
+  learningResumeError = "",
+  onResumeLearning,
+  onRetryLearningResume,
+  learningTools = null,
 }) {
   const allSeries = library?.series ?? [];
   const inbox = allSeries.find(isBilibiliInboxSeries) ?? null;
@@ -534,7 +378,8 @@ export function WorkspaceLibraryHomePane({
   const totalVideos = allSeries.reduce((count, item) => count + item.videos.length, 0);
   const empty = totalVideos === 0 && regularSeries.length === 0;
 
-  const jobs = useActiveVideoJobs(!empty, onRefreshLibrary);
+  const { api } = useWorkspaceRuntime();
+  const { jobs, syncing: jobsSyncing, notice: jobsNotice } = useActiveVideoJobs(api, !empty, onRefreshLibrary);
   const jobStates = useMemo(() => new Map(jobs.map((job) => [job.resource.id, QUEUED_JOB_STATUSES.has(job.status) ? "queued" : "running"])), [jobs]);
   const videoIndex = useMemo(() => {
     const index = new Map();
@@ -547,15 +392,17 @@ export function WorkspaceLibraryHomePane({
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const normalizedQuery = query.trim().toLowerCase();
+  const searchResults = useMemo(() => searchLibraryTitles(allSeries, normalizedQuery).sort((first, second) => sort === "title"
+    ? first.label.localeCompare(second.label, "zh-CN")
+    : latestUpdate(second.series) > latestUpdate(first.series) ? 1 : latestUpdate(second.series) < latestUpdate(first.series) ? -1 : 0), [allSeries, normalizedQuery, sort]);
   const visibleSeries = useMemo(() => {
     const matches = normalizedQuery
-      ? regularSeries.filter((series) => [series.title, ...series.videos.map((video) => video.title)]
-        .some((value) => value?.toLowerCase().includes(normalizedQuery)))
+      ? searchResults.filter(({ series }) => !isBilibiliInboxSeries(series) && !isPlaygroundSeries(series)).map(({ series }) => series)
       : regularSeries;
     return [...matches].sort(sort === "title"
       ? (a, b) => a.title.localeCompare(b.title, "zh-CN")
       : (a, b) => (latestUpdate(b) > latestUpdate(a) ? 1 : latestUpdate(b) < latestUpdate(a) ? -1 : 0));
-  }, [regularSeries, normalizedQuery, sort]);
+  }, [regularSeries, normalizedQuery, sort, searchResults]);
   const seriesIdsKey = regularSeries.map((series) => series.id).join("\u0000");
   useEffect(() => {
     const available = new Set(regularSeries.map((series) => series.id));
@@ -601,115 +448,87 @@ export function WorkspaceLibraryHomePane({
   const showInboxPlaceholder = !showInboxCard && !normalizedQuery && !selecting;
 
   return (
-    <div className="relative z-10 h-full min-w-0 flex-1" {...dropHandlers}>
+    <div className="workspace-library-home bookshelf relative z-10 h-full min-w-0 flex-1" {...dropHandlers}>
     <motion.section
       key="library-home:pane"
       variants={blurVariant}
       initial={false}
       animate="animate"
       exit="exit"
-      className="h-full w-full overflow-y-auto"
+      className="bookshelf-scroll h-full w-full overflow-y-auto"
     >
-      <motion.div variants={staggerContainer} initial={false} animate="animate" className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 pb-20 pt-6 sm:px-5 md:gap-6 md:px-10 md:pt-10">
+      <motion.div variants={staggerContainer} initial={false} animate="animate" className={`bookshelf-content${learningTools ? " has-library-tools" : ""}`}>
+        <header className="bookshelf-header">
+          <div className="bookshelf-header-copy">
+            <h1>课程库</h1>
+            {!empty ? <p>{regularSeries.length} 个系列 · {totalVideos} 个视频</p> : null}
+          </div>
+          {!empty ? <div className="bookshelf-header-action">
+            {linkStart ? <LinkBar onStart={linkStart.onStart} onUpload={linkStart.onUpload} /> : <AddBar onAdd={onAddSeries} />}
+          </div> : null}
+        </header>
+        {learningTools ? <aside className="bookshelf-navigation" aria-label="课程库导航">
+          <h2>学习工具</h2>
+          {learningTools}
+        </aside> : null}
+        <div className="bookshelf-body">
         {empty ? (
           linkStart
             ? <StartFromLink onStart={linkStart.onStart} onUpload={linkStart.onUpload} hint={linkStart.hint} extra={linkStart.extra} />
             : <StartWithoutLink onAdd={onAddSeries} />
         ) : (
           <>
-            <motion.header variants={blurVariant} className="flex flex-col gap-4">
-              <div>
-                <h2 className="text-[32px] font-semibold leading-[1.08] tracking-[-0.035em] text-strong md:text-[40px]">我的系列</h2>
-                <p className="mt-2 text-[15px] text-subtle">{regularSeries.length} 个系列 · {totalVideos} 个视频</p>
+            <ResumeLearning resume={learningResume} loading={learningResumeLoading} error={learningResumeError}
+              onResume={onResumeLearning} onRetry={onRetryLearningResume} />
+            <RunningStrip jobs={jobs} videoIndex={videoIndex} syncing={jobsSyncing} notice={jobsNotice} />
+
+            <section className="bookshelf-shelf" aria-label="课程书架">
+            <div className="bookshelf-shelf-header">
+              <div className="bookshelf-shelf-heading">
+                <h2>{normalizedQuery ? "搜索结果" : selecting ? "管理课程" : "我的课程"}</h2>
               </div>
-              <div className="flex w-full items-center gap-2">
-                <div className="relative min-w-0 flex-1 sm:max-w-md">
-                  <Search size={15} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-faint" />
+              <div className="bookshelf-toolbar">
+                <div className="bookshelf-search">
+                  <Search size={15} aria-hidden="true" />
                   <input
                     type="search"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape" && query) {
+                        event.preventDefault();
+                        setQuery("");
+                      }
+                    }}
                     placeholder="搜索系列或视频"
                     aria-label="搜索系列或视频"
-                    className="workspace-search-input h-11 w-full rounded-[16px] border border-transparent bg-muted/85 pl-10 pr-3 text-[16px] text-body outline-none transition-colors placeholder:text-faint hover:bg-soft focus:border-accent/40 focus:bg-surface focus:ring-4 focus:ring-accent/10 sm:h-10 sm:text-sm"
+                    className="bookshelf-search-input"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSort((current) => current === "recent" ? "title" : "recent")}
-                  aria-label={`排序方式：${SORTS.find((option) => option.id === sort)?.label}。点击切换`}
-                  title={`排序方式：${SORTS.find((option) => option.id === sort)?.label}`}
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] border border-line/70 bg-surface text-subtle transition-colors hover:bg-muted hover:text-strong sm:hidden"
-                >
-                  <ArrowUpDown size={17} />
-                </button>
-                {onRequestBulkDelete && regularSeries.length ? (
-                  <button
-                    type="button"
-                    onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
-                    aria-label={selecting ? "完成批量管理" : "批量管理"}
-                    aria-pressed={selecting}
-                    className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] border transition-colors sm:hidden ${
-                      selecting
-                        ? "border-accent/30 bg-accent/10 text-accent"
-                        : "border-line/70 bg-surface text-subtle hover:bg-muted hover:text-strong"
-                    }`}
-                  >
-                    {selecting ? <Check size={17} strokeWidth={2.4} /> : <ListChecks size={17} />}
-                  </button>
-                ) : null}
-                <div className="workspace-home-sort-group hidden h-10 shrink-0 items-center rounded-[16px] bg-soft p-1 sm:flex" role="group" aria-label="排序">
+                <select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="排序方式" className="bookshelf-mobile-sort">
+                  {SORTS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                </select>
+                <div className="bookshelf-sort" role="group" aria-label="排序">
                   {SORTS.map((option) => (
                     <button key={option.id} type="button" onClick={() => setSort(option.id)} aria-pressed={sort === option.id}
-                      className={`workspace-home-sort-option h-8 rounded-[12px] px-3.5 text-xs font-semibold transition-colors ${sort === option.id ? "bg-surface text-strong shadow-[0_1px_4px_rgba(0,0,0,0.10)]" : "text-subtle hover:text-strong"}`}>
+                      className={sort === option.id ? "is-active" : ""}>
                       {option.label}
                     </button>
                   ))}
                 </div>
                 {onRequestBulkDelete && regularSeries.length ? (
                   <button type="button" onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
-                    className={`workspace-bulk-toggle hidden h-10 shrink-0 items-center justify-center gap-1.5 rounded-[16px] border px-3.5 text-xs font-semibold transition-colors sm:inline-flex ${selecting ? "border-accent/30 bg-accent/10 text-accent" : "border-line/70 bg-surface text-subtle hover:border-line-strong hover:text-strong"}`}>
-                    {selecting ? <><X size={13} /> 完成</> : "批量管理"}
+                    aria-label={selecting ? "完成批量管理" : "批量管理"} aria-pressed={selecting}
+                    className={`bookshelf-manage ${selecting ? "is-active" : ""}`}>
+                    {selecting ? <><X size={15} aria-hidden="true" /> 完成</> : <><ListChecks size={16} aria-hidden="true" /><span>管理</span></>}
                   </button>
                 ) : null}
               </div>
-            </motion.header>
-
-            <motion.div variants={blurVariant}>
-              {linkStart ? <LinkBar onStart={linkStart.onStart} onUpload={linkStart.onUpload} /> : <AddBar onAdd={onAddSeries} />}
-            </motion.div>
-
-            <RunningStrip jobs={jobs} videoIndex={videoIndex} />
-
-            <div className="overflow-hidden rounded-[22px] border border-line/70 bg-surface shadow-[0_0_0_0.5px_rgba(0,0,0,0.025)] sm:hidden" aria-label="系列列表">
-              <div className="divide-y divide-line/60">
-                {showInboxCard && !selecting ? (
-                  <BasketMobileRow series={inbox} label="B站导入" accentClassName="bg-[#fb7299]" jobStates={jobStates} onOpen={onSelectSeries} />
-                ) : showInboxPlaceholder ? <InboxPlaceholderMobileRow comingSoon={inboxComingSoon} /> : null}
-                {showPlaygroundCard && !selecting ? (
-                  <BasketMobileRow series={playground} label="单个视频" accentClassName="bg-inverse" jobStates={jobStates} onOpen={onSelectSeries} />
-                ) : null}
-                {visibleSeries.map((series) => (
-                  <SeriesMobileRow
-                    key={series.id}
-                    series={series}
-                    jobStates={jobStates}
-                    selecting={selecting}
-                    selected={selectedIds.includes(series.id)}
-                    onOpen={onSelectSeries}
-                    onToggle={toggleSelected}
-                  />
-                ))}
-              </div>
             </div>
-
-            <motion.div variants={staggerContainer} initial="initial" animate="animate" className="hidden grid-cols-2 gap-4 sm:grid lg:grid-cols-3 xl:grid-cols-4" aria-label="系列列表">
-              {showInboxCard && !selecting ? (
-                <BasketCard series={inbox} label="B站导入" accentClassName="bg-[#fb7299]" jobStates={jobStates} onOpen={onSelectSeries} />
-              ) : showInboxPlaceholder ? <InboxPlaceholderCard comingSoon={inboxComingSoon} /> : null}
-              {showPlaygroundCard && !selecting ? (
-                <BasketCard series={playground} label="单个视频" accentClassName="bg-inverse" jobStates={jobStates} onOpen={onSelectSeries} />
-              ) : null}
+            {selecting ? <p className="bookshelf-selection-hint">选择要管理的课程。删除前仍会请你确认。</p> : null}
+            {normalizedQuery ? <LibrarySearchResults results={searchResults} query={query} jobStates={jobStates}
+              onSelectSeries={onSelectSeries} onSelectVideo={onSelectVideo} selecting={selecting} selectedIds={selectedIds} onToggle={toggleSelected} /> : <>
+            <motion.div variants={staggerContainer} initial={false} animate="animate" className="bookshelf-grid" aria-label="系列列表">
               {visibleSeries.map((series) => (
                 <SeriesCard
                   key={series.id}
@@ -718,13 +537,18 @@ export function WorkspaceLibraryHomePane({
                   selecting={selecting}
                   selected={selectedIds.includes(series.id)}
                   onOpen={onSelectSeries}
+                  onSelectVideo={onSelectVideo}
                   onToggle={toggleSelected}
                 />
               ))}
             </motion.div>
-            {normalizedQuery && !visibleSeries.length ? (
-              <p className="rounded-2xl border border-dashed border-line px-6 py-10 text-center text-sm text-faint">没有找到「{query.trim()}」相关的系列或视频。</p>
-            ) : null}
+            </>}
+            {!normalizedQuery && !selecting && (showInboxCard || showPlaygroundCard || showInboxPlaceholder) ? <div className="collection-baskets" aria-label="视频收纳">
+              {showInboxCard ? <BasketCard series={inbox} label="B站导入" jobStates={jobStates} onOpen={onSelectSeries} /> : null}
+              {showPlaygroundCard ? <BasketCard series={playground} label="单个视频" jobStates={jobStates} onOpen={onSelectSeries} /> : null}
+              {showInboxPlaceholder ? <InboxPlaceholderCard comingSoon={inboxComingSoon} /> : null}
+            </div> : null}
+            </section>
 
             {selecting ? (
               <SelectionBar
@@ -737,6 +561,7 @@ export function WorkspaceLibraryHomePane({
             ) : null}
           </>
         )}
+        </div>
       </motion.div>
     </motion.section>
     {/* Outside the scrolling section so it covers the visible page however far it is scrolled. */}
@@ -748,7 +573,7 @@ export function WorkspaceLibraryHomePane({
           exit={{ opacity: 0 }}
           className="pointer-events-none absolute inset-0 z-30 flex p-3"
         >
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-accent/60 bg-surface/85 text-center backdrop-blur-sm">
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-accent/60 bg-surface/95 text-center">
             <Upload size={26} className="text-accent" />
             <p className="text-base font-semibold text-accent">松手开始上传</p>
             <p className="text-sm text-accent/80">视频或音频文件，可以一次放多个</p>

@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { vi } from "vitest";
+import { beforeEach, vi } from "vitest";
+
+beforeEach(() => {
+  window.history.replaceState(null, "", "/");
+});
 
 HTMLCanvasElement.prototype.getContext = vi.fn(function getContext(type) {
   if (type !== "2d") {

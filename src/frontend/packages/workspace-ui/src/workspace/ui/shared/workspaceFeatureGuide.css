@@ -1,0 +1,121 @@
+.workspace-feature-guide {
+  border: 1px solid rgb(var(--line) / 0.75);
+  border-radius: 12px;
+  padding: 10px 14px;
+  color: rgb(var(--body));
+  background: rgb(var(--surface));
+}
+
+.workspace-feature-guide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workspace-feature-guide-header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.workspace-feature-guide-toggle,
+.workspace-feature-guide-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.6;
+  transition: background-color 140ms ease;
+}
+
+.workspace-feature-guide-toggle {
+  flex-shrink: 0;
+  padding: 4px 7px;
+  color: rgb(var(--subtle));
+}
+
+.workspace-feature-guide-toggle:hover {
+  color: rgb(var(--strong));
+  background: rgb(var(--soft));
+}
+
+.workspace-feature-guide-description {
+  margin: 4px 0 12px;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.workspace-feature-guide-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px 20px;
+  list-style: none;
+  margin: 10px 0 12px;
+  padding: 0;
+}
+
+.workspace-feature-guide-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.workspace-feature-guide-number {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 23px;
+  height: 23px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: rgb(var(--soft));
+  color: rgb(var(--subtle));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-feature-guide-steps p {
+  margin: 2px 0 0;
+  color: rgb(var(--subtle));
+  font-size: 12px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.workspace-feature-guide-steps .workspace-feature-guide-step-title {
+  margin-top: 0;
+  color: rgb(var(--body));
+  font-weight: 500;
+}
+
+.workspace-feature-guide-action {
+  margin: 0 0 2px;
+  padding: 7px 11px;
+  background: rgb(var(--strong));
+  color: rgb(var(--surface));
+  text-align: left;
+}
+
+.workspace-feature-guide-action:hover:not(:disabled) { opacity: 0.9; }
+.workspace-feature-guide-action:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.workspace-feature-guide button:focus-visible {
+  outline: 2px solid rgb(var(--workspace-accent-color) / 0.75);
+  outline-offset: 3px;
+}
+
+@media (max-width: 639px) {
+  .workspace-feature-guide-steps { grid-template-columns: 1fr; gap: 12px; }
+  .workspace-feature-guide-toggle,
+  .workspace-feature-guide-action { min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-feature-guide button { transition: none; }
+}

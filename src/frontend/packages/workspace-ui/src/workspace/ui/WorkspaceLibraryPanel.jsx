@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   CircleDashed,
-  FolderKanban,
   Link2,
   ExternalLink,
   Trash2,
@@ -24,53 +23,85 @@ import {
   Download,
   ChevronDown,
   Check,
+  ListOrdered,
+  Plus,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { createPortal } from "react-dom";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { buildVideoKey } from "../model/workspaceControllerUtils";
 import { isBilibiliInboxSeries, isPlaygroundSeries } from "../model/workspaceControllerConstants";
-import { useOutsidePointerUp } from "../../shared/lib/useOutsidePointerUp";
 import { WorkspaceOverflowMenu } from "./shared/WorkspaceOverflowMenu";
 import { WorkspaceSelectionBar } from "./shared/WorkspaceSelectionControls";
-import { WorkspaceCover, formatDuration } from "./shared/WorkspaceCover";
-import { AI_SUMMARY_TEMPLATES, getAiSummaryTemplate } from "../model/aiSummaryTemplates";
+import { formatDuration } from "./shared/WorkspaceCover";
+import { getCourseDisplayTitle } from "./shared/courseDisplayTitle";
+import { AI_SUMMARY_TEMPLATES, DEFAULT_AI_SUMMARY_TEMPLATE, getAiSummaryTemplate } from "../model/aiSummaryTemplates";
+import "./workspaceLibraryPanel.css";
+import "./workspaceTemplateMenu.css";
 
-const slideTransition = { type: "spring", stiffness: 350, damping: 25, mass: 0.8 };
-
+function lessonDisplayTitle(title, ordinal) {
+  const numbered = String(title ?? "").match(/^\s*(\d{1,3})(?:[.．、)]|）)\s*(?=[^\d\s])/);
+  return numbered && Number(numbered[1]) === ordinal ? title.slice(numbered[0].length) : title;
+}
 
 function AiSummaryTemplateMenu({ value, onChange, disabled = false }) {
   const [open, setOpen] = useState(false);
+  const descriptionId = useId();
   const selectedTemplate = getAiSummaryTemplate(value);
+  const [previewId, setPreviewId] = useState(selectedTemplate.id);
+  const previewTemplate = getAiSummaryTemplate(previewId);
+
+  function changeOpen(nextOpen) {
+    setOpen(nextOpen);
+    if (nextOpen) setPreviewId(selectedTemplate.id);
+  }
 
   return (
     <WorkspaceOverflowMenu
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={changeOpen}
       disabled={disabled}
-      label={`选择 AI 概括风格（当前：${selectedTemplate.label}）`}
+      label={`选择 AI 概括模式（当前：${selectedTemplate.label}）`}
       placement="top"
-      menuClassName="min-w-[150px]"
-      triggerClassName="inline-flex min-h-[42px] shrink-0 items-center gap-1 border-l border-current/20 px-2.5 transition-colors hover:bg-black/5 active:bg-black/10 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-soft dark:active:bg-softer"
+      menuClassName="workspace-template-menu"
+      triggerClassName="workspace-course-template-trigger inline-flex min-h-9 shrink-0 items-center gap-1 border-l border-line/70 px-2.5 transition-colors hover:bg-muted/70 active:bg-soft disabled:cursor-not-allowed disabled:opacity-50"
       triggerContent={
         <ChevronDown
-          size={16}
-          strokeWidth={2.5}
+          size={15}
+          strokeWidth={1.7}
           className={`transition-transform duration-200 ${open ? "rotate-180" : ""}`}
         />
       }
     >
+      <div className="workspace-template-menu-options" onPointerLeave={(event) => {
+        const focusedOption = event.currentTarget.contains(document.activeElement) ? document.activeElement?.dataset?.templateId : null;
+        setPreviewId(focusedOption || selectedTemplate.id);
+      }}>
       {AI_SUMMARY_TEMPLATES.map((template) => {
         const selected = template.id === selectedTemplate.id;
         return (
           <button
             key={template.id}
             type="button"
+            role="menuitemradio"
+            aria-checked={selected}
+            aria-describedby={descriptionId}
+            data-template-id={template.id}
+            onFocus={() => setPreviewId(template.id)}
+            onPointerEnter={() => setPreviewId(template.id)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              event.stopPropagation();
+              const options = Array.from(event.currentTarget.parentElement.querySelectorAll('[role="menuitemradio"]'));
+              const index = options.indexOf(event.currentTarget);
+              options[(index + (event.key === "ArrowRight" ? 1 : -1) + options.length) % options.length]?.focus();
+            }}
             onClick={() => {
               onChange?.(template.id);
               setOpen(false);
             }}
-            className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-colors ${selected
+            className={`workspace-template-menu-option ${selected
               ? "bg-accent/10 text-accent font-bold"
               : "text-body hover:bg-muted"
               }`}
@@ -80,6 +111,12 @@ function AiSummaryTemplateMenu({ value, onChange, disabled = false }) {
           </button>
         );
       })}
+      </div>
+      <div id={descriptionId} className="workspace-template-menu-description">
+        <p className="text-[11px] font-medium text-body">{previewTemplate.label}<span className="ml-2 font-normal text-faint">{previewTemplate.id === selectedTemplate.id ? "当前模式" : "模式说明"}</span></p>
+        <p className="mt-1 text-[11px] leading-relaxed text-subtle">{previewTemplate.description}</p>
+      </div>
+      <p className="workspace-template-menu-notice">点击生成才调用 AI，已有内容不变。</p>
     </WorkspaceOverflowMenu>
   );
 }
@@ -128,7 +165,7 @@ function VideoIndexBadge({ state, rebuilding, onRebuild }) {
   if (!labels[state]) return null;
   return (
     <span className="inline-flex items-center gap-1">
-      <span className="inline-flex items-center gap-1 rounded-md border border-warning-border bg-warning-subtle px-2 py-0.5 text-xs font-bold text-warning">
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-warning">
         <AlertTriangle size={12} />
         {labels[state]}
       </span>
@@ -142,11 +179,15 @@ function VideoIndexBadge({ state, rebuilding, onRebuild }) {
   );
 }
 
-function VideoBadge({ video }) {
+function VideoBadge({ video, activity }) {
+  if (activity) {
+    const activeLabel = activity === "cancelling" ? "正在取消" : activity === "queued" || activity === "retrying" ? "排队中" : "处理中";
+    return <span className="workspace-course-status text-accent"><LoaderCircle size={10} className="animate-spin" />{activeLabel}</span>;
+  }
   if (video.status === "source_missing") {
     return (
       <span
-        className="inline-flex items-center gap-1 rounded-md border border-warning-border bg-warning-subtle px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-warning"
+        className="inline-flex items-center gap-1 text-[11px] font-medium text-warning"
         title="原始媒体文件当前不可访问，请重新链接媒体。"
       >
         <Link2 size={12} />
@@ -156,7 +197,7 @@ function VideoBadge({ video }) {
   }
   if (!video.processed && (video.isLinked || video.status === "linked")) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-warning-border bg-warning-subtle px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-warning">
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-warning">
         <Link2 size={11} />
         仅链接
       </span>
@@ -164,8 +205,8 @@ function VideoBadge({ video }) {
   }
   if (video.status === "downloading") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-info-border bg-info-subtle px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-info">
-        <ArrowDown size={11} className="animate-bounce" />
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-accent">
+        <ArrowDown size={11} />
         下载中
       </span>
     );
@@ -173,7 +214,7 @@ function VideoBadge({ video }) {
   if (video.status === "untranscribable") {
     return (
       <span
-        className="inline-flex items-center gap-1 rounded-md border border-warning-border bg-warning-subtle px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-warning"
+        className="inline-flex items-center gap-1 text-[11px] font-medium text-warning"
         title="没有可供转写使用的信息"
       >
         <AlertTriangle size={12} />
@@ -187,22 +228,23 @@ function VideoBadge({ video }) {
         role="img"
         aria-label="已生成概括"
         title="已生成概括"
-        className="inline-flex h-5 items-center text-success"
+        className="inline-flex items-center gap-1 text-[11px] font-normal text-faint"
       >
-        <CheckCircle2 size={14} />
+        <CheckCircle2 size={11} />
+        已生成
       </span>
     );
   }
   if (video.hasTranscript) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-accent">
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-subtle">
         <Captions size={12} />
         已有字幕
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-soft text-subtle border border-transparent">
+    <span className="inline-flex items-center gap-1 text-[11px] font-normal text-faint">
       <CircleDashed size={12} />
       未处理
     </span>
@@ -281,11 +323,33 @@ export function getVideoMediaIdentifier(video) {
   return video.sourceId || video.sourceName;
 }
 
+function generatedCountLabel(videos, mode) {
+  const count = videos.filter((video) => mode === "transcript" ? video.hasTranscript : video.processed).length;
+  return `${count} / ${videos.length} ${mode === "transcript" ? "已有字幕" : "已生成"}`;
+}
+
+function VideoActions({ selectedVideo, sourceViewLabel, onRename, onDelete, deleteDisabled, processingMode, onChangeProcessingMode }) {
+  return <div className="workspace-course-video-actions">
+    <div className="workspace-course-footer-label"><span title={selectedVideo.title}>当前课节</span>
+      {onChangeProcessingMode ? <select aria-label="当前视频处理模式" value={processingMode} onChange={event => onChangeProcessingMode(event.target.value)}>
+        <option value="summary">概括模式</option><option value="transcript">字幕模式</option>
+      </select> : null}
+    </div>
+    <div className="workspace-course-actions-row" role="group" aria-label="当前视频操作">
+      <button type="button" onClick={onRename} aria-label="重命名视频"><Pencil size={13} aria-hidden="true" />重命名</button>
+      {selectedVideo.sourceUrl && selectedVideo.provider !== "chaoxing" ? <a href={selectedVideo.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={sourceViewLabel} title={sourceViewLabel}><ExternalLink size={13} aria-hidden="true" />原视频</a> : null}
+      <button type="button" onClick={onDelete} disabled={deleteDisabled} aria-label="删除当前视频" className="is-danger"><Trash2 size={13} aria-hidden="true" />删除</button>
+    </div>
+  </div>;
+}
+
 function PanelFooter({
   allowSourceRegeneration = true,
   summaryStyleInFooter = true,
   selectedContextType,
   selectedVideo,
+  aiSummaryTemplate: controlledAiSummaryTemplate,
+  onAiSummaryTemplateChange,
   isGeneratingSelectedVideo,
   isGeneratingSeries,
   seriesGenerationQueue,
@@ -318,19 +382,14 @@ function PanelFooter({
   const sourceViewLabel = getSourceViewLabel(selectedVideo?.provider);
   const hasSelectedVideoDownloadError =
     activeSeries?.id && selectedVideo?.id && downloadErrorKey === buildVideoKey(activeSeries.id, selectedVideo.id);
-  const [footerOverflowOpen, setFooterOverflowOpen] = useState(false);
-  const [aiSummaryTemplate, setAiSummaryTemplate] = useState("general");
+  const [localAiSummaryTemplate, setLocalAiSummaryTemplate] = useState(DEFAULT_AI_SUMMARY_TEMPLATE);
+  const aiSummaryTemplate = controlledAiSummaryTemplate ?? localAiSummaryTemplate;
+  const setAiSummaryTemplate = onAiSummaryTemplateChange ?? setLocalAiSummaryTemplate;
 
   if (selectedContextType === "playground" || (isPlayground && !selectedVideo)) {
     return (
-      <div className="workspace-toolbar-surface p-4 pr-6 border-t border-line/80 flex-shrink-0">
-        <div className="mb-1">
-
-          <h3 className="text-sm font-bold text-body">Playground Workspace</h3>
-        </div>
-        <p className="text-xs leading-relaxed text-subtle">
-          添加或选择一个视频
-        </p>
+      <div className="workspace-course-footer">
+        <p className="text-xs leading-relaxed text-subtle">添加或选择一个视频，开始阅读。</p>
       </div>
     );
   }
@@ -363,18 +422,12 @@ function PanelFooter({
     const seriesComplete = seriesVideos.length > 0 && seriesVideos.every((video) =>
       processingMode === "transcript" ? video.hasTranscript : video.processed);
     return (
-      <div className="workspace-toolbar-surface p-4 pr-6 border-t border-line/80 flex-shrink-0">
-        <div className="mb-1">
-          <h3 className="text-sm font-bold text-body">当前范围：整个系列</h3>
-        </div>
-        <p className="text-xs leading-relaxed text-subtle">
-          {embeddingNeedsDownload
-            ? "检索模型还没下载，下载后才能针对整个系列提问。"
-            : `在对话栏里可以直接问「${activeSeries?.title}」整个系列的内容。`}
-        </p>
-        <div className="mt-3">
+      <div className="workspace-course-footer">
+        <div className="workspace-course-footer-label"><span>整个课程</span><span>{generatedCountLabel(seriesVideos, processingMode)}</span></div>
+        {embeddingNeedsDownload ? <p className="mt-1 text-xs leading-relaxed text-warning">检索模型还没下载，下载后才能针对整个系列提问。</p> : null}
+        <div className="mt-2">
           {queueIsActive || queueHasResult ? (
-            <div className={`mb-3 rounded-2xl px-3 py-2 text-xs text-subtle ${queueHasResult ? "border border-danger-border/60 bg-danger-subtle/70" : "border border-accent/20 bg-accent/8"}`}>
+            <div className={`mb-3 rounded-md px-3 py-2 text-xs text-subtle ${queueHasResult ? "border border-danger-border/60 bg-danger-subtle/70" : "border border-accent/20 bg-accent/[0.08]"}`}>
               <div className={`flex items-center justify-between gap-2 font-semibold ${queueHasResult ? "text-danger" : "text-accent"}`}>
                 <span>{queueIsActive
                   ? (seriesGenerationQueue.status === "cancelling" ? "正在取消全部处理" : processingMode === "transcript" ? "正在获取全部字幕" : "正在处理全部视频")
@@ -388,7 +441,7 @@ function PanelFooter({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="mb-2 w-full inline-flex items-center justify-center gap-2 rounded-2xl border border-warning-border/80 bg-warning-subtle/80 px-4 py-2.5 text-sm font-semibold text-warning transition-colors hover:bg-warning/15"
+              className="mb-2 w-full inline-flex items-center justify-center gap-2 rounded-md border border-warning-border/80 bg-warning-subtle/80 px-4 py-2.5 text-sm font-semibold text-warning transition-colors hover:bg-warning/15"
             >
               <ArrowDown size={16} strokeWidth={2.5} />
               下载 RAG 向量模型
@@ -399,11 +452,11 @@ function PanelFooter({
               type="button"
               onClick={isGeneratingSeries ? onCancelGeneration : onGenerateSeries}
               disabled={isGeneratingSeries ? !onCancelGeneration : seriesComplete}
-              className={`min-w-0 flex-1 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${isGeneratingSeries
+              className={`min-w-0 flex-1 inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors ${isGeneratingSeries
                 ? "btn-danger-ghost border border-danger-border text-danger"
                 : seriesComplete
                   ? "cursor-default border border-line text-faint"
-                  : "border border-accent/40 bg-accent/8 text-accent hover:bg-accent/14 hover:border-accent/60"
+                  : "border border-accent/40 bg-accent/[0.08] text-accent hover:bg-accent/[0.14] hover:border-accent/60"
                 }`}
             >
               {isGeneratingSeries ? (
@@ -429,21 +482,18 @@ function PanelFooter({
 
   if (!selectedVideo) {
     return (
-      <div className="workspace-toolbar-surface p-4 pr-6 border-t border-line/80 flex justify-center items-center h-[98px]">
-        <p className="text-xs text-faint font-medium">可选择整个系列，或点某个视频进入视频工具</p>
+      <div className="workspace-course-footer">
+        <p className="text-xs leading-relaxed text-faint">选择一节课程，开始阅读与练习。</p>
       </div>
     );
   }
 
   if (selectedVideo.status === "downloading") {
-    const hasDownloadProgress = typeof downloadProgress === "number" && Number.isFinite(downloadProgress) && downloadProgress > 0;
+    const hasDownloadProgress = selectedVideoIsDownloading && typeof downloadProgress === "number" && Number.isFinite(downloadProgress) && downloadProgress > 0;
     const pct = hasDownloadProgress ? Math.max(0, Math.min(100, downloadProgress)) : null;
     return (
-      <div className="workspace-toolbar-surface p-4 pr-6 border-t border-line/80 flex-shrink-0">
-        <div className="mb-3">
-          <p className="text-xs font-bold text-subtle tracking-wider uppercase mb-1 drop-shadow-sm">下载中</p>
-          <h3 className="text-sm font-bold text-body truncate">{selectedVideo.title}</h3>
-        </div>
+      <div className="workspace-course-footer">
+        <div className="workspace-course-footer-label"><span title={selectedVideo.title}>当前课节</span><span className="shrink-0 text-accent">下载中</span></div>
         <div className="relative w-full overflow-hidden rounded-full bg-softer h-2.5 mb-1.5">
           {hasDownloadProgress ? (
             <div
@@ -460,7 +510,7 @@ function PanelFooter({
         <button
           type="button"
           onClick={() => onDownloadVideo?.(selectedVideo)}
-          className="btn-danger-ghost mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold"
+          className="btn-danger-ghost mt-3 inline-flex w-full items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold"
         >
           <X size={15} />
           取消下载
@@ -469,62 +519,17 @@ function PanelFooter({
     );
   }
 
-  if (!selectedVideo.processed && (selectedVideo.isLinked || selectedVideo.status === "linked")) {
+  if (selectedVideo.status !== "source_missing" && !selectedVideo.processed && (selectedVideo.isLinked || selectedVideo.status === "linked")) {
     return (
-      <div className="workspace-toolbar-surface p-4 pr-6 border-t border-line/80 flex-shrink-0">
-        <div className="mb-2">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-bold text-subtle tracking-wider uppercase drop-shadow-sm">当前视频</p>
-            <div className="flex shrink-0 items-center gap-1">
-            <button type="button" onClick={onRequestRenameCurrentVideo} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-faint transition-colors hover:bg-soft hover:text-accent" title="重命名视频" aria-label="重命名视频"><Pencil size={14} /></button>
-            <WorkspaceOverflowMenu
-              open={footerOverflowOpen}
-              onOpenChange={setFooterOverflowOpen}
-              placement="top"
-              menuClassName="min-w-[160px]"
-            >
-                  {onChangeProcessingMode && <ProcessingModeMenuItem
-                    mode={processingMode === "transcript" ? "summary" : "transcript"}
-                    label={processingMode === "transcript" ? "概括模式" : "字幕模式"}
-                    onSelect={() => {
-                      onChangeProcessingMode?.(processingMode === "transcript" ? "summary" : "transcript");
-                      setFooterOverflowOpen(false);
-                    }}
-                  />}
-                  {selectedVideo.sourceUrl && selectedVideo.provider !== "chaoxing" ? (
-                    <a
-                      href={selectedVideo.sourceUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => setFooterOverflowOpen(false)}
-                      className="flex w-full items-center gap-2 px-4 py-2.5 text-xs font-medium text-body hover:bg-muted"
-                      title={sourceViewLabel}
-                    >
-                      <ExternalLink size={14} />
-                      {sourceViewLabel}
-                    </a>
-                  ) : null}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFooterOverflowOpen(false);
-                      onRequestDeleteCurrentVideo?.();
-                    }}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-xs font-medium text-danger hover:bg-danger-subtle"
-                  >
-                    <Trash2 size={14} />
-                    删除当前视频
-                  </button>
-            </WorkspaceOverflowMenu>
-            </div>
-          </div>
-          <h3 className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-body" title={selectedVideo.title}>{selectedVideo.title}</h3>
-        </div>
+      <div className="workspace-course-footer">
+        <VideoActions selectedVideo={selectedVideo} sourceViewLabel={sourceViewLabel} onRename={onRequestRenameCurrentVideo}
+          onDelete={onRequestDeleteCurrentVideo} deleteDisabled={isGeneratingSeries || isGeneratingSelectedVideo || selectedVideoIsDownloading}
+          processingMode={processingMode} onChangeProcessingMode={onChangeProcessingMode} />
         <button
           type="button"
-          className={`w-full inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold transition-colors ${selectedVideoIsDownloading || isGeneratingSelectedVideo
+          className={`w-full inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold transition-colors ${selectedVideoIsDownloading || isGeneratingSelectedVideo
               ? "btn-danger-ghost border border-danger-border text-danger"
-              : "border border-accent/40 bg-accent/8 text-accent hover:bg-accent/14 hover:border-accent/60"
+              : "border border-accent/40 bg-accent/[0.08] text-accent hover:bg-accent/[0.14] hover:border-accent/60"
             }`}
           onClick={isGeneratingSelectedVideo
             ? onCancelGeneration
@@ -568,93 +573,49 @@ function PanelFooter({
   const generationControlClass = videoGenerationButton.tone === "danger"
     ? "btn-danger-ghost border border-danger-border text-danger"
     : videoGenerationButton.tone === "busy"
-      ? "motion-busy-button bg-softer text-subtle"
-      : "border border-accent/40 bg-accent/8 text-accent";
+      ? "motion-busy-button border border-line bg-softer text-subtle"
+      : selectedVideo.processed
+        ? "border border-line/85 bg-surface text-body shadow-[inset_0_1px_0_rgb(255_255_255/0.85),0_1px_2px_rgb(24_23_21/0.05)] dark:shadow-[inset_0_1px_0_rgb(255_250_242/0.07),0_2px_6px_rgb(0_0_0/0.3)]"
+        : "border border-transparent bg-inverse text-on-inverse shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_2px_8px_-2px_rgb(20_19_17/0.25)]";
 
   return (
-    <div className="workspace-toolbar-surface p-4 pr-6 border-t border-line/80 flex-shrink-0">
-      <div className="mb-2">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-bold text-subtle tracking-wider uppercase drop-shadow-sm">当前视频</p>
-          <div className="flex shrink-0 items-center gap-1">
-            <button type="button" onClick={onRequestRenameCurrentVideo} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-faint transition-colors hover:bg-soft hover:text-accent" title="重命名视频" aria-label="重命名视频"><Pencil size={14} /></button>
-            <WorkspaceOverflowMenu
-              open={footerOverflowOpen}
-              onOpenChange={setFooterOverflowOpen}
-              placement="bottom"
-              menuClassName="min-w-[160px]"
-            >
-              {onChangeProcessingMode && <ProcessingModeMenuItem
-                mode={processingMode === "transcript" ? "summary" : "transcript"}
-                label={processingMode === "transcript" ? "概括模式" : "字幕模式"}
-                onSelect={() => {
-                  onChangeProcessingMode?.(processingMode === "transcript" ? "summary" : "transcript");
-                  setFooterOverflowOpen(false);
-                }}
-              />}
-              {selectedVideo.sourceUrl && selectedVideo.provider !== "chaoxing" ? (
-                <a
-                  href={selectedVideo.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => setFooterOverflowOpen(false)}
-                  className="flex w-full items-center gap-2 px-4 py-2.5 text-xs font-medium text-body hover:bg-muted"
-                  title={sourceViewLabel}
-                >
-                  <ExternalLink size={14} />
-                  {sourceViewLabel}
-                </a>
-              ) : null}
-              <button
-                type="button"
-                disabled={deleteButton.disabled}
-                onClick={() => {
-                  setFooterOverflowOpen(false);
-                  onRequestDeleteCurrentVideo?.();
-                }}
-                className="flex w-full items-center gap-2 px-4 py-2.5 text-xs font-medium text-danger hover:bg-danger-subtle disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Trash2 size={14} />
-                {deleteButton.disabled ? deleteButton.label : "删除当前视频"}
-              </button>
-            </WorkspaceOverflowMenu>
-          </div>
-        </div>
-        <h3 className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-body" title={selectedVideo.title}>{selectedVideo.title}</h3>
-      </div>
+    <div className="workspace-course-footer">
+      <VideoActions selectedVideo={selectedVideo} sourceViewLabel={sourceViewLabel} onRename={onRequestRenameCurrentVideo}
+        onDelete={onRequestDeleteCurrentVideo} deleteDisabled={deleteButton.disabled}
+        processingMode={processingMode} onChangeProcessingMode={onChangeProcessingMode} />
       {modelNeedsDownload ? (
-        <div className="mb-3 rounded-2xl border border-warning-border/80 bg-warning-subtle/80 px-4 py-3 text-xs leading-6 text-warning">
+        <div className="mb-3 rounded-md border border-warning-border/80 bg-warning-subtle/80 px-4 py-3 text-xs leading-6 text-warning">
           当前语音模型 `{currentAsrModel.label}` 尚未下载，请先到设置中下载后再生成 AI 概括。
         </div>
       ) : null}
-      <div className={`flex w-full overflow-hidden rounded-2xl ${generationControlClass}`}>
+      <div className={`flex w-full overflow-hidden rounded-[10px] ${generationControlClass}`}>
         <button
           type="button"
-          className={`min-w-0 flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold transition-colors ${videoGenerationButton.tone === "primary" ? "hover:bg-accent/14 active:scale-[0.98]" : "disabled:cursor-not-allowed"}`}
+          className={`min-w-0 flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2 text-sm font-medium transition-colors ${videoGenerationButton.tone === "primary" ? (selectedVideo.processed ? "hover:bg-muted/70 hover:text-strong" : "hover:opacity-90") : "disabled:cursor-not-allowed"}`}
           onClick={
             videoGenerationButton.tone === "danger"
               ? onCancelGeneration
-              : modelNeedsDownload
-                ? onOpenSettings
-                : selectedVideo.status === "source_missing"
-                  ? onRelinkVideo
+              : selectedVideo.status === "source_missing"
+                ? onRelinkVideo
+                : modelNeedsDownload
+                  ? onOpenSettings
                   : () => onGenerateVideo?.(aiSummaryTemplate)
           }
           disabled={videoGenerationButton.disabled || (isGeneratingSelectedVideo && !onCancelGeneration)}
         >
           {videoGenerationButton.tone === "danger" || videoGenerationButton.tone === "busy" ? (
             <>
-              <LoaderCircle size={16} strokeWidth={2.5} className="animate-spin" />
+              <LoaderCircle size={15} strokeWidth={1.7} className="animate-spin" />
               {isGeneratingSelectedVideo && !onCancelGeneration ? "正在处理" : videoGenerationButton.label}
             </>
-          ) : modelNeedsDownload ? (
+          ) : modelNeedsDownload && selectedVideo.status !== "source_missing" ? (
             <>
-              <ArrowDown size={16} strokeWidth={2.5} />
+              <ArrowDown size={15} strokeWidth={1.7} />
               {videoGenerationButton.label}
             </>
           ) : (
             <>
-              {selectedVideo.status === "source_missing" ? <Link2 size={16} strokeWidth={2.5} /> : <Sparkles size={16} strokeWidth={2.5} />}
+              {selectedVideo.status === "source_missing" ? <Link2 size={15} strokeWidth={1.7} /> : <Sparkles size={15} strokeWidth={1.65} />}
               {videoGenerationButton.label}
             </>
           )}
@@ -667,12 +628,8 @@ function PanelFooter({
           />
         ) : null}
       </div>
-      {processingMode === "transcript" || showAiSummaryTemplateMenu ? (
-        <p className="mt-1.5 text-xs text-faint">
-          {processingMode === "transcript"
-            ? "仅获取字幕"
-            : `将直接生成风格为“${getAiSummaryTemplate(aiSummaryTemplate).label}”的概括`}
-        </p>
+      {processingMode === "transcript" ? (
+        <p className="mt-1.5 text-[10px] leading-relaxed text-faint">仅获取字幕</p>
       ) : null}
     </div>
   );
@@ -684,6 +641,9 @@ export function WorkspaceLibraryPanel({
   indexSnapshot = null,
   selectedContextType,
   selectedVideo,
+  summary = null,
+  aiSummaryTemplate,
+  onAiSummaryTemplateChange,
   isGeneratingSelectedVideo,
   isGeneratingSeries,
   seriesGenerationQueue,
@@ -695,6 +655,7 @@ export function WorkspaceLibraryPanel({
   onSelectVideo,
   onGenerateVideo,
   onProcessLinkedVideo,
+  onRelinkVideo,
   onGenerateSeries,
   onCancelGeneration,
   onDownloadVideo,
@@ -737,7 +698,6 @@ export function WorkspaceLibraryPanel({
   const [filterText, setFilterText] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedVideoIds, setSelectedVideoIds] = useState([]);
-  const [overflowOpen, setOverflowOpen] = useState(false);
   const [seriesExportOpen, setSeriesExportOpen] = useState(false);
   const [seriesExportScope, setSeriesExportScope] = useState("all");
   useEffect(() => {
@@ -780,123 +740,95 @@ export function WorkspaceLibraryPanel({
     isGeneratingSelectedVideo: false,
   });
 
+  const videoOrdinals = new Map(videos.map((video, index) => [video.id, index + 1]));
+  const activeQueue = seriesGenerationQueue?.seriesId === activeSeries?.id && ["running", "cancelling"].includes(seriesGenerationQueue.status) ? seriesGenerationQueue : null;
+  const activityFor = (video) => {
+    const queuedJob = activeQueue?.activeJobs?.find((job) => (job.videoId ?? job.video_id) === video.id);
+    if (queuedJob) {
+      if (["succeeded", "failed", "cancelled", "completed"].includes(queuedJob.status)) return null;
+      return activeQueue.status === "cancelling" ? "cancelling" : queuedJob.status ?? "running";
+    }
+    if (activeQueue?.activeVideos?.some((item) => item.id === video.id) || activeQueue?.currentVideoId === video.id) return activeQueue.status;
+    return isGeneratingSelectedVideo && selectedVideo?.id === video.id ? "running" : null;
+  };
+
   return (
-    <section className="flex flex-col h-full w-full bg-transparent relative">
+    <section className="workspace-library-panel workspace-course-directory" aria-label="课程目录">
 
       {/* Sidebar Header */}
-      <div className="flex-shrink-0 border-b border-line/70 px-4 pb-4 pt-4">
-        <div className="mb-3 flex items-center justify-between gap-2 pr-10 md:pr-0">
+      <div className="workspace-course-header">
+        <div className="workspace-course-back-row">
           <button
             type="button"
-            className="workspace-library-home-link -ml-2 inline-flex h-10 items-center gap-1 rounded-full px-2.5 text-[13px] font-semibold text-subtle transition-colors hover:bg-soft hover:text-strong"
+            className="workspace-library-home-link workspace-course-back"
             onClick={onEnterLibraryHome}
+            aria-label="首页"
           >
-            <ChevronLeft size={18} strokeWidth={2.2} />
-            首页
+            <ChevronLeft size={14} strokeWidth={1.7} />
+            课程库
           </button>
-          <span className="truncate text-xs font-medium text-faint">
-            {isPlayground ? "单个视频" : isBilibiliInbox ? "B站导入" : isLinkedSeries ? "链接系列" : "本地文件夹"}
+          <span className="workspace-course-origin">
+            {isPlayground ? "独立学习" : isBilibiliInbox ? "B站导入" : isLinkedSeries ? "链接课程" : "本地课程"}
           </span>
         </div>
-        <div className="mb-4 flex items-center gap-3 px-0.5">
-          {!isPlayground && !isBilibiliInbox ? (
-            <div className="h-11 w-[76px] shrink-0 overflow-hidden rounded-[12px] border border-line/60">
-              <WorkspaceCover url={activeSeries?.videos.find((video) => video.coverUrl)?.coverUrl} seed={activeSeries?.id} iconSize={16} />
-            </div>
-          ) : null}
-          <h2 className="min-w-0 text-[20px] font-semibold leading-[1.2] tracking-[-0.025em] text-strong line-clamp-2">{activeSeries?.title ?? "未选择系列"}</h2>
+        <div className="workspace-course-heading">
+          <h2 title={activeSeries?.title}>{activeSeries ? getCourseDisplayTitle(activeSeries).title : "未选择系列"}</h2>
+          <p className="workspace-course-meta">{videos.length} 节内容<span aria-hidden="true">·</span>{generatedCount} 节{processingMode === "transcript" ? "已有字幕" : "已生成"}</p>
         </div>
-        {!isPlayground ? (
-          <div className="mb-4 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onAddSeriesVideo?.()}
-              className="workspace-library-add-video flex-1 inline-flex items-center justify-center gap-2 rounded-[14px] bg-accent px-3 py-2.5 text-[13px] font-semibold text-on-accent transition-colors hover:bg-accent/90 active:bg-accent/80"
-            >
-              <ArrowDown size={14} />
-              添加视频
-            </button>
-            <WorkspaceOverflowMenu
-              open={overflowOpen}
-              onOpenChange={setOverflowOpen}
-              placement="bottom"
-              menuClassName="min-w-[140px]"
-            >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOverflowOpen(false);
-                      onRequestRenameSeries?.();
-                    }}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-xs font-medium text-body hover:bg-muted"
-                  >
-                    <Pencil size={14} />
-                    重命名系列
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOverflowOpen(false);
-                      setSeriesExportScope("all");
-                      setSeriesExportOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-xs font-medium text-body hover:bg-muted"
-                  >
-                    <FileArchive size={14} />
-                    批量导出
-                  </button>
-                  <button
-                    type="button"
-                    disabled={seriesDeleteButton.disabled}
-                    onClick={() => {
-                      setOverflowOpen(false);
-                      onRequestDeleteSeries?.();
-                    }}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-xs font-medium text-danger hover:bg-danger-subtle disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <Trash2 size={14} />
-                    {seriesDeleteButton.disabled ? seriesDeleteButton.label : "删除整个系列"}
-                  </button>
-            </WorkspaceOverflowMenu>
-          </div>
-        ) : onAddPlaygroundVideo ? (
-          <div className="mb-4">
+        {isPlayground && onAddPlaygroundVideo ? (
+          <div className="workspace-course-tools">
             <button
               type="button"
               onClick={onAddPlaygroundVideo}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-[14px] bg-accent px-4 py-3 text-sm font-semibold text-on-accent transition-colors hover:bg-accent/90 active:bg-accent/80"
+              className="workspace-course-import"
             >
-              <ArrowDown size={16} strokeWidth={2.5} />
+              <ArrowDown size={15} strokeWidth={1.8} />
               添加 Playground 媒体
             </button>
           </div>
         ) : null}
 
         {!isPlayground ? (
-          <div className="flex flex-col gap-3">
-            <div className="relative">
-              <Search size={14} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-faint" />
-              <input
-                type="text"
-                value={filterText}
-                onChange={(event) => setFilterText(event.target.value)}
-                placeholder="搜索视频"
-                aria-label="搜索视频"
-                className="workspace-search-input w-full rounded-[15px] border border-transparent bg-muted/85 px-10 py-2.5 pr-10 text-[16px] text-body outline-none transition-colors placeholder:text-faint hover:bg-soft focus:border-accent/40 focus:bg-surface focus:ring-4 focus:ring-accent/10 sm:text-sm"
-              />
-              {filterText ? (
-                <button
-                  type="button"
-                  onClick={() => setFilterText("")}
-                  className="workspace-search-clear absolute right-3 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-faint transition-colors hover:bg-soft hover:text-body"
-                  aria-label="清空搜索"
-                  title="清空搜索"
-                >
-                  <X size={14} />
-                </button>
-              ) : null}
+          <div className="workspace-course-discovery">
+            <div className="workspace-course-search-row">
+              <div className="workspace-course-search">
+                <Search size={13} strokeWidth={1.7} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+                <input
+                  type="text"
+                  value={filterText}
+                  onChange={(event) => setFilterText(event.target.value)}
+                  placeholder="搜索视频"
+                  aria-label="搜索视频"
+                  className="workspace-search-input"
+                />
+                {filterText ? (
+                  <button
+                    type="button"
+                    onClick={() => setFilterText("")}
+                    className="workspace-search-clear absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-faint transition-colors hover:bg-soft hover:text-body"
+                    aria-label="清空搜索"
+                    title="清空搜索"
+                  >
+                    <X size={13} />
+                  </button>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => onAddSeriesVideo?.()}
+                aria-label="添加视频"
+                title="添加视频"
+                className="workspace-library-add-video workspace-course-add-trigger"
+              >
+                <Plus size={15} strokeWidth={1.8} /><span>添加</span>
+              </button>
             </div>
-            <div className="workspace-filter-group flex rounded-[15px] bg-soft p-1" role="group" aria-label="视频状态筛选">
+            <div className="workspace-course-actions-row" role="group" aria-label="课程操作">
+              <button type="button" onClick={onRequestRenameSeries} aria-label="重命名系列"><Pencil size={13} aria-hidden="true" />重命名</button>
+              <button type="button" onClick={() => { setSeriesExportScope("all"); setSeriesExportOpen(true); }}><FileArchive size={13} aria-hidden="true" />批量导出</button>
+              <button type="button" onClick={onRequestDeleteSeries} disabled={seriesDeleteButton.disabled} aria-label="删除整个系列" className="is-danger"><Trash2 size={13} aria-hidden="true" />删除</button>
+            </div>
+            <div className="workspace-course-filters" role="group" aria-label="视频状态筛选">
               {[
                 ["all", "全部", videos.length],
                 ["generated", processingMode === "transcript" ? "已获取" : "已生成", generatedCount],
@@ -907,16 +839,10 @@ export function WorkspaceLibraryPanel({
                   type="button"
                   onClick={() => setStatusFilter(value)}
                   aria-pressed={statusFilter === value}
-                  className={`workspace-filter-option relative flex-1 rounded-[11px] px-2 py-1.5 text-xs font-semibold transition-colors ${statusFilter === value
-                      ? "bg-surface text-strong shadow-[0_1px_4px_rgba(0,0,0,0.10)]"
-                      : "text-subtle hover:text-strong"
-                    }`}
+                  className="workspace-course-filter"
                 >
                   {label}
-                  <span className={`ml-1 inline-flex min-w-[1.1rem] items-center justify-center rounded-full px-1 py-px text-xs font-bold leading-none ${statusFilter === value
-                      ? "bg-accent/10 text-accent"
-                      : "bg-softer/80 text-faint"
-                    }`}>{count}</span>
+                  <span className="ml-1 text-[11px] font-normal tabular-nums opacity-70">{count}</span>
                 </button>
               ))}
             </div>
@@ -936,18 +862,15 @@ export function WorkspaceLibraryPanel({
       </div>
 
       {/* Video / Source List */}
-      <div className="relative flex flex-1 flex-col overflow-y-auto" aria-label="视频列表">
+      <div className="workspace-course-scroll" aria-label="视频列表">
         {indexRebuildError ? <p role="alert" className="px-4 pt-3 text-xs text-danger">{indexRebuildError}</p> : null}
-        <div className={`flex flex-col gap-2.5 px-3 py-3 ${selectedCount > 0 ? "pb-20" : ""}`}>
+        <div className={`workspace-course-lessons ${selectedCount > 0 ? "pb-20" : ""}`}>
           {!isPlayground ? (
             <button
               type="button"
               onClick={onSelectSeriesContext}
-              className={`relative z-10 flex flex-col gap-2 rounded-[18px] border p-4 text-left text-strong outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2
-              ${selectedContextType === "series"
-                  ? "border-accent/25 bg-accent/10"
-                  : "cursor-pointer border-line/60 bg-surface hover:border-accent/25 hover:bg-accent/8"
-                }`}
+              aria-current={selectedContextType === "series" ? "true" : undefined}
+              className="workspace-course-overview"
             >
               {/* The card header above already prints the source label + the full
                   series title, so this card used to repeat that title verbatim
@@ -961,88 +884,58 @@ export function WorkspaceLibraryPanel({
                   those video rows without re-printing a title that is already on
                   screen one block above. */}
               <div className="flex items-center justify-between w-full gap-2">
-                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-strong">
-                  <FolderKanban size={14} className="text-accent" />
+                <span className="inline-flex items-center gap-2 text-xs font-medium text-strong">
+                  <ListOrdered size={14} className="text-subtle" />
                   整个系列
                 </span>
-                <span className="inline-flex items-center text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-accent/10 border border-accent/20 text-accent">
-                  当前范围
-                </span>
+                {selectedContextType === "series" ? <span className="inline-flex items-center text-[11px] font-normal text-faint">当前范围</span> : null}
               </div>
             </button>
           ) : null}
+          <div className="workspace-course-list-label"><span>课程目录</span><span>{normalizedFilter || statusFilter !== "all" ? `${filteredVideos.length} / ` : ""}{videos.length} 节</span></div>
 
-          {filteredVideos.map((video, index) => {
+          {filteredVideos.map((video) => {
             const isActive = video.id === selectedVideo?.id && selectedContextType !== "series";
             const mediaIdentifier = getVideoMediaIdentifier(video);
             return (
               <div
                 key={video.id}
-                className={`motion-stagger relative z-10 rounded-[18px] border transition-colors
-                ${isActive
-                    ? "border-transparent"
-                    : "border-transparent hover:bg-muted/60"
-                  }`}
-                style={{ "--stagger-index": index }}
+                className={`workspace-library-video-row workspace-course-lesson ${isActive ? "is-active" : ""}`}
               >
-                {isActive && (
-                  <motion.div
-                    layoutId="library-bg"
-                    className="absolute inset-0 z-0 rounded-[18px] border border-accent/15 bg-accent/8"
-                    transition={slideTransition}
-                  />
-                )}
                 <button
                   type="button"
                   onClick={() => onSelectVideo(activeSeries.id, video.id)}
                   aria-current={isActive ? "true" : undefined}
                   aria-label={`打开 ${video.title}`}
-                  className={`relative z-10 flex w-full cursor-pointer flex-col gap-2 rounded-[18px] p-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 ${!isPlayground ? "pr-12" : ""}`}
+                  className={`workspace-course-lesson-open ${isPlayground ? "is-playground" : ""}`}
                 >
-                  <div className="flex min-w-0 flex-wrap gap-1.5">
-                    <VideoBadge video={video} />
-                    <VideoIndexBadge
-                      state={indexSnapshot?.seriesId === activeSeries?.id ? indexSnapshot.videoStates?.[video.id] : null}
-                      rebuilding={indexRebuildPending || indexSnapshot?.status === "running"}
-                      onRebuild={rebuildIndex}
-                    />
-                  </div>
-                  <div className="mt-1 flex gap-3">
-                    <div className="relative h-[50px] w-[88px] shrink-0 overflow-hidden rounded-[10px] border border-line/60">
-                      <WorkspaceCover url={video.coverUrl} seed={video.id} iconSize={16} className={!video.processed && (video.isLinked || video.status === "linked") ? "opacity-70 grayscale-[0.5]" : ""} />
-                      {formatDuration(video.durationSeconds) ? (
-                        <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] font-semibold tabular-nums leading-4 text-white">{formatDuration(video.durationSeconds)}</span>
-                      ) : null}
-                    </div>
-                    <div className="flex min-w-0 flex-col gap-0.5" title={mediaIdentifier || undefined}>
+                  <span className="workspace-course-ordinal" aria-hidden="true">{String(videoOrdinals.get(video.id)).padStart(2, "0")}</span>
+                    <div className="workspace-course-lesson-content" title={mediaIdentifier || undefined}>
                       <strong
-                        className={`line-clamp-2 text-[14px] font-semibold leading-snug tracking-[-0.005em] ${isActive ? "text-strong" : "text-body"}`}
+                        className="workspace-course-lesson-title"
                         title={video.title}
                       >
-                        {video.title}
+                        {lessonDisplayTitle(video.title, videoOrdinals.get(video.id))}
                       </strong>
-                      {video.coreProblem ? (
-                        <span
-                          className="text-xs text-subtle line-clamp-2 leading-snug whitespace-pre-line"
-                          title={video.coreProblem}
-                        >
-                          {video.coreProblem}
-                        </span>
-                      ) : null}
+                      <span className="workspace-course-lesson-meta"><VideoBadge video={video} activity={activityFor(video)} />{formatDuration(video.durationSeconds) ? <span className="workspace-course-duration">{formatDuration(video.durationSeconds)}</span> : null}</span>
                       <span className="sr-only">{mediaIdentifier}</span>
                     </div>
-                  </div>
                 </button>
+                <div className="workspace-course-index-note empty:hidden">
+                  <VideoIndexBadge
+                    state={indexSnapshot?.seriesId === activeSeries?.id ? indexSnapshot.videoStates?.[video.id] : null}
+                    rebuilding={indexRebuildPending || indexSnapshot?.status === "running"}
+                    onRebuild={rebuildIndex}
+                  />
+                </div>
                 {!isPlayground ? (
                   <button
                     type="button"
                     disabled={seriesHasActiveWork}
                     onClick={() => toggleVideoSelection(video.id)}
-                    className={`workspace-video-select absolute right-2 top-2 z-20 inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${selectedVideoSet.has(video.id)
-                        ? "bg-accent/10 text-accent"
-                        : "text-faint hover:bg-soft hover:text-subtle"
-                      }`}
+                    className="workspace-video-select workspace-course-select"
                     aria-label={selectedVideoSet.has(video.id) ? `取消选择 ${video.title}` : `选择 ${video.title}`}
+                    aria-pressed={selectedVideoSet.has(video.id)}
                   >
                     {selectedVideoSet.has(video.id) ? <CheckSquare size={16} /> : <Square size={16} />}
                   </button>
@@ -1051,7 +944,7 @@ export function WorkspaceLibraryPanel({
             );
           })}
           {!isPlayground && filteredVideos.length === 0 ? (
-            <div className="workspace-elevated-panel rounded-2xl border border-dashed border-line/80 px-4 py-8 text-center text-sm text-subtle">
+            <div className="px-4 py-8 text-center text-xs leading-6 text-subtle">
               当前筛选条件下没有匹配的视频。
             </div>
           ) : null}
@@ -1096,10 +989,13 @@ export function WorkspaceLibraryPanel({
       </div>
 
       <PanelFooter
+        key={`${activeSeries?.id ?? ""}/${selectedVideo?.id ?? selectedContextType}`}
         allowSourceRegeneration={allowSourceRegeneration}
         summaryStyleInFooter={summaryStyleInFooter}
         selectedContextType={selectedContextType}
         selectedVideo={selectedVideo}
+        aiSummaryTemplate={aiSummaryTemplate}
+        onAiSummaryTemplateChange={onAiSummaryTemplateChange}
         isGeneratingSelectedVideo={isGeneratingSelectedVideo}
         isGeneratingSeries={isGeneratingSeries}
         seriesGenerationQueue={seriesGenerationQueue}
@@ -1112,6 +1008,7 @@ export function WorkspaceLibraryPanel({
         downloadErrorKey={downloadErrorKey}
         onGenerateVideo={onGenerateVideo}
         onProcessLinkedVideo={onProcessLinkedVideo}
+        onRelinkVideo={onRelinkVideo}
         onGenerateSeries={onGenerateSeries}
         onCancelGeneration={onCancelGeneration}
         onDownloadVideo={onDownloadVideo}
@@ -1172,7 +1069,7 @@ function SeriesExportPanel({ open, seriesId, selectedVideoIds, videoCount, scope
             exit={{ opacity: 0, y: 16, scale: 0.98 }}
             transition={{ type: "spring", stiffness: 360, damping: 28 }}
             onClick={(event) => event.stopPropagation()}
-            className="max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-3xl border border-line bg-surface p-5 shadow-2xl sm:p-6"
+            className="max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface p-5 shadow-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:p-6"
           >
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
@@ -1222,9 +1119,9 @@ function SeriesExportPanel({ open, seriesId, selectedVideoIds, videoCount, scope
                     href={api.resourceUrl(`/api/series/${encodeURIComponent(seriesId)}/exports/${kind}.zip${query}`)}
                     download
                     onClick={onClose}
-                    className="group flex items-center gap-3 rounded-2xl border border-line bg-surface px-3.5 py-2.5 transition-colors hover:border-accent/40 hover:bg-accent/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent dark:hover:border-accent/40 dark:hover:bg-accent/10"
+                    className="group flex items-center gap-3 rounded-md border border-line bg-surface px-3.5 py-2.5 transition-colors hover:border-accent/40 hover:bg-accent/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent dark:hover:border-accent/40 dark:hover:bg-accent/10"
                   >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/8 text-accent">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center text-subtle">
                       <Icon size={17} />
                     </span>
                     <span className="min-w-0 flex-1">
@@ -1248,7 +1145,7 @@ function ScopeOption({ selected, disabled = false, onSelect, label, hint }) {
   const stateClass = disabled
     ? "cursor-not-allowed border-dashed border-line bg-muted"
     : selected
-      ? "border-accent/50 bg-accent/8"
+      ? "border-accent/50 bg-accent/[0.08]"
       : "border-line bg-surface hover:border-line-strong hover:bg-muted";
 
   return (

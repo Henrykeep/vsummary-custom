@@ -33,7 +33,7 @@ function splitBoldText(value) {
   return parts;
 }
 
-function repairBoldTextNodes(node) {
+function repairBoldTextNodes(node, source) {
   if (!Array.isArray(node?.children)) {
     return;
   }
@@ -41,13 +41,16 @@ function repairBoldTextNodes(node) {
   const children = [];
   for (const child of node.children) {
     if (child.type === "text") {
-      const repaired = splitBoldText(child.value);
+      const start = child.position?.start?.offset;
+      const end = child.position?.end?.offset;
+      const original = typeof source === "string" && Number.isInteger(start) && Number.isInteger(end) ? source.slice(start, end) : child.value;
+      const repaired = original === child.value ? splitBoldText(child.value) : null;
       if (repaired) {
         children.push(...repaired);
         continue;
       }
     } else {
-      repairBoldTextNodes(child);
+      repairBoldTextNodes(child, source);
     }
     children.push(child);
   }
@@ -55,7 +58,7 @@ function repairBoldTextNodes(node) {
 }
 
 export function remarkRepairBoldDelimiterFlanking() {
-  return (tree) => {
-    repairBoldTextNodes(tree);
+  return (tree, file) => {
+    repairBoldTextNodes(tree, file ? String(file) : undefined);
   };
 }

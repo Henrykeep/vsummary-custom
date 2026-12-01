@@ -18,6 +18,13 @@ from backend.video_summary.infrastructure.persistence.sql_generation_adapters im
 from backend.video_summary.infrastructure.persistence.sql_video_workspace import SqlVideoWorkspace
 from backend.video_summary.infrastructure.rag.rag_models import RagModelManager
 from backend.video_summary.library.models import WorkspaceDTO
+from backend.video_summary.practice.service import PracticeService
+from backend.video_summary.practice.issue_service import PracticeIssueService
+from backend.video_summary.practice.review_service import ReviewService
+from backend.video_summary.learning.service import LearningProgressService
+from backend.video_summary.learning.reader_preferences import ReaderPreferenceService
+from backend.video_summary.search.service import WorkspaceSearchService
+from backend.video_summary.reading.service import ReadingMarkService
 from backend.video_summary.library.usecases import (
     CreateAgentLinkedSeries,
     CreateVideoNote,
@@ -121,3 +128,10 @@ class WorkspaceServices:
     debug_mode: bool
     embedding_provider: str = "fastembed"
     after_summary: Callable[..., Awaitable[list[str]]] | None = None
+    practice_service: PracticeService | None = None
+    review_service: ReviewService | None = None
+    learning_progress_service: LearningProgressService | None = None
+    search_service: WorkspaceSearchService | None = None
+    reading_mark_service: ReadingMarkService | None = None
+    reader_preference_service: ReaderPreferenceService | None = None
+    practice_issue_service: PracticeIssueService | None = None

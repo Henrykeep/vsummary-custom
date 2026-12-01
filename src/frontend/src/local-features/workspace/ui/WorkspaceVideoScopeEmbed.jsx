@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useWorkspaceController } from "@alpha03123/vsummary-workspace-ui";
+import { LocalProductState } from "./LocalProductState";
 import { buildWorkspacePageModel } from "@alpha03123/vsummary-workspace-ui";
 import { WorkspaceStateBlock } from "@alpha03123/vsummary-workspace-ui";
 import { WorkspaceVideoScopePane } from "@alpha03123/vsummary-workspace-ui";
@@ -54,7 +55,6 @@ export function WorkspaceVideoScopeEmbed() {
   const [error, setError] = useState(null);
   const [seekError, setSeekError] = useState(null);
   const [chatOpen, setChatOpen] = useState(false);
-  const [chatDraft, setChatDraft] = useState("");
   const [panelToolId, setPanelToolId] = useState("studio");
 
   useEffect(() => {
@@ -111,7 +111,6 @@ export function WorkspaceVideoScopeEmbed() {
 
   useEffect(() => {
     setChatOpen(false);
-    setChatDraft("");
     setSeekError(null);
     setPanelToolId("studio");
   }, [target?.key, target?.tabId]);
@@ -159,16 +158,16 @@ export function WorkspaceVideoScopeEmbed() {
   }, [controller, error?.key, target]);
 
   if (error && error.key === target?.key) {
-    return <WorkspaceStateBlock eyebrow="VSummary" title="无法打开视频工作区" description={error.message} dashed />;
+    return <LocalProductState title="无法打开视频工作区" description={error.message} dashed />;
   }
   if (!target || !target.bvid) {
-    return <WorkspaceStateBlock eyebrow="VSummary" title="当前页面不支持" description="请在 Bilibili 视频播放页打开此侧边栏。" dashed />;
+    return <LocalProductState title="当前页面不支持" description="请在 Bilibili 视频播放页打开此侧边栏。" dashed />;
   }
   const selectedVideoMatchesTarget =
     page.shell.selectedVideo?.sourceId === target.bvid &&
     page.shell.selectedVideo?.itemIndex === target.page;
   if (!page.shell.activeSeries || !selectedVideoMatchesTarget || page.shell.selectedContextType !== "video") {
-    return <WorkspaceStateBlock eyebrow="VSummary" title="正在打开视频工作区" description="正在定位当前 Bilibili 视频。" loading />;
+    return <LocalProductState title="正在打开视频工作区" description="正在定位当前 Bilibili 视频。" loading />;
   }
 
   const chatPanelProps = {
@@ -185,8 +184,15 @@ export function WorkspaceVideoScopeEmbed() {
     contextUsageLoading: page.chat.contextUsageLoading,
     ragModels: page.generation.ragModels,
     knowledgeMemorySnapshot: page.shell.state.knowledgeMemorySnapshot,
-    draft: chatDraft,
-    onDraftChange: setChatDraft,
+    draft: page.chat.draft ?? "",
+    onDraftChange: page.chat.changeDraft,
+    chatRecoveryLoading: page.chat.recoveryLoading,
+    draftError: page.chat.draftError,
+    directoryError: page.chat.directoryError,
+    recoveryError: page.chat.recoveryError,
+    requestError: page.chat.requestError,
+    onRetryDirectory: page.chat.retryDirectory,
+    onRetryRecovery: page.chat.retryRecovery,
     onSelectChatSession: page.chat.selectChatSession,
     onStartNewChat: page.chat.startNewChat,
     onOpenSeekReference: (reference) => {

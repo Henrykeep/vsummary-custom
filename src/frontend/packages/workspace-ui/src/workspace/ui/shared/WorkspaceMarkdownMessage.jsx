@@ -1,11 +1,17 @@
 import {useWorkspaceRuntime} from "../../../runtime/WorkspaceProvider";
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import rehypeKatex from "rehype-katex";
 import ReactMarkdown, {defaultUrlTransform} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { remarkRepairBoldDelimiterFlanking } from "../../model/markdownBoldCompat";
+import { remarkCitationLinks } from "../../model/markdownCitations";
+import { createNoteImageMarkerPattern } from "../../model/noteImageMarkers";
+import { remarkOmitImagePlaceholders } from "../../model/markdownImages";
+import { Maximize2 } from "lucide-react";
+import { WorkspaceImagePreview } from "./WorkspaceImagePreview";
+import { getFloatingPosition } from "../../../shared/lib/floatingPosition";
 
 const CITATION_PREVIEW_TEXT_MAX_LENGTH = 300;
 const CITATION_PREVIEW_WIDTH = 360;
@@ -13,7 +19,6 @@ const CITATION_PREVIEW_ESTIMATED_MAX_HEIGHT = 260;
 const CITATION_PREVIEW_GAP = 8;
 const CITATION_PREVIEW_VIEWPORT_PADDING = 16;
 const THINK_BLOCK_PATTERN = /<think>([\s\S]*?)(?:<\/think>|$)/gi;
-const NOTE_IMAGE_MARKER_PATTERN = /\[\[IMG:(\d+(?::\d{2}){1,2}(?:\.\d+)?|\d+(?:\.\d+)?)\]\]/g;
 const MarkdownRenderContext = createContext(null);
 
 function normalizeCitations(citations) {
@@ -32,22 +37,6 @@ function truncateCitationText(text) {
     return normalizedText;
   }
   return `${normalizedText.slice(0, CITATION_PREVIEW_TEXT_MAX_LENGTH).trimEnd()}...`;
-}
-
-function injectCitationLinks(content, citations) {
-  if (typeof content !== "string" || !content) {
-    return "";
-  }
-  if (!citations.length) {
-    return content;
-  }
-  const citationIds = new Set(citations.map((citation) => citation.id));
-  return content.replace(/\[(\d+(?:\.\d+)?)\]/g, (match, citationId) => {
-    if (!citationIds.has(citationId)) {
-      return match;
-    }
-    return `[${citationId}](#citation-${citationId})`;
-  });
 }
 
 function normalizeMathDelimiters(content) {
@@ -135,7 +124,8 @@ function buildCitationReference(citation) {
     return null;
   }
   const transcriptSlot = slots.find((slot) => slot.target_type === "transcript" && typeof slot.text === "string" && slot.text.trim());
-  const matchedText = transcriptSlot?.text?.trim() ?? "";
+  const matchedText = transcriptSlot?.text?.trim()
+    || (citation.source_type === "transcript" && typeof locationSlot.text === "string" ? locationSlot.text.trim() : "");
   const videoId = typeof locationSlot.video_id === "string" ? locationSlot.video_id.trim() : "";
   const chapterId = typeof locationSlot.chapter_id === "string" ? locationSlot.chapter_id.trim() : "";
   return {
@@ -149,47 +139,45 @@ function buildCitationReference(citation) {
   };
 }
 
-function resolveCitationPreviewPosition(anchor) {
-  const rect = anchor.getBoundingClientRect();
-  const viewportWidth = window.innerWidth || document.documentElement.clientWidth || CITATION_PREVIEW_WIDTH;
-  const viewportHeight = window.innerHeight || document.documentElement.clientHeight || CITATION_PREVIEW_ESTIMATED_MAX_HEIGHT;
-  const maxLeft = Math.max(
-    CITATION_PREVIEW_VIEWPORT_PADDING,
-    viewportWidth - CITATION_PREVIEW_WIDTH - CITATION_PREVIEW_VIEWPORT_PADDING,
-  );
-  const belowTop = rect.bottom + CITATION_PREVIEW_GAP;
-  const aboveTop = rect.top - CITATION_PREVIEW_ESTIMATED_MAX_HEIGHT - CITATION_PREVIEW_GAP;
-  const shouldShowBelow = viewportHeight - belowTop >= CITATION_PREVIEW_ESTIMATED_MAX_HEIGHT;
-  const preferredLeft = rect.left;
-  return {
-    left: Math.min(Math.max(preferredLeft, CITATION_PREVIEW_VIEWPORT_PADDING), maxLeft),
-    top: shouldShowBelow ? belowTop : Math.max(CITATION_PREVIEW_VIEWPORT_PADDING, aboveTop),
-    anchorTop: rect.top,
-    placement: shouldShowBelow ? "below" : "above",
-  };
-}
-
-function CitationPreviewCard({ preview, position }) {
+function CitationPreviewCard({ preview, anchorRef, id }) {
   const cardRef = useRef(null);
-  const [measuredTop, setMeasuredTop] = useState(position.top);
+  const [position, setPosition] = useState(null);
 
   useLayoutEffect(() => {
-    if (position.placement !== "above" || cardRef.current === null) {
-      setMeasuredTop(position.top);
-      return;
-    }
-    const cardHeight = cardRef.current.getBoundingClientRect().height;
-    setMeasuredTop(Math.max(
-      CITATION_PREVIEW_VIEWPORT_PADDING,
-      position.anchorTop - cardHeight - CITATION_PREVIEW_GAP,
-    ));
-  }, [position]);
+    const updatePosition = () => {
+      const card = cardRef.current;
+      const anchor = anchorRef.current;
+      if (!card || !anchor) return;
+      const viewportWidth = window.innerWidth || document.documentElement.clientWidth || CITATION_PREVIEW_WIDTH;
+      const viewportHeight = window.innerHeight || document.documentElement.clientHeight || CITATION_PREVIEW_ESTIMATED_MAX_HEIGHT;
+      const bounds = card.getBoundingClientRect();
+      const next = getFloatingPosition({ triggerBounds: anchor.getBoundingClientRect(),
+        menuWidth: bounds.width || Math.min(CITATION_PREVIEW_WIDTH, viewportWidth - CITATION_PREVIEW_VIEWPORT_PADDING * 2),
+        menuHeight: Math.max(bounds.height, card.scrollHeight) || CITATION_PREVIEW_ESTIMATED_MAX_HEIGHT,
+        viewportWidth, viewportHeight, edge: CITATION_PREVIEW_VIEWPORT_PADDING, gap: CITATION_PREVIEW_GAP });
+      setPosition(current => current?.left === next.left && current?.top === next.top && current?.maxHeight === next.maxHeight ? current : next);
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(updatePosition) : null;
+    if (cardRef.current) observer?.observe(cardRef.current);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+      observer?.disconnect();
+    };
+  }, [anchorRef, preview]);
 
   return createPortal(
     <span
       ref={cardRef}
-      className="pointer-events-none fixed z-50 w-[22.5rem] rounded-2xl border border-line/90 bg-surface/95 px-4 py-3 text-left text-xs text-subtle shadow-xl shadow-stone-900/10 backdrop-blur dark:shadow-black/30"
-      style={{ left: `${position.left}px`, top: `${measuredTop}px` }}
+      id={id}
+      role="tooltip"
+      className="pointer-events-none fixed z-50 overflow-hidden rounded-xl border border-line/90 bg-surface/95 px-4 py-3 text-left text-xs text-subtle shadow-xl shadow-stone-900/10 backdrop-blur [overflow-wrap:anywhere] dark:shadow-black/30"
+      style={{ width: `min(${CITATION_PREVIEW_WIDTH}px, calc(100vw - ${CITATION_PREVIEW_VIEWPORT_PADDING * 2}px))`,
+        left: position?.left ?? CITATION_PREVIEW_VIEWPORT_PADDING, top: position?.top ?? CITATION_PREVIEW_VIEWPORT_PADDING,
+        maxHeight: position?.maxHeight, visibility: position ? "visible" : "hidden" }}
     >
       <span className="block font-semibold text-strong">{preview.title}</span>
       {preview.sourceType ? (
@@ -210,21 +198,42 @@ function CitationPreviewCard({ preview, position }) {
 }
 
 function CitationLink({ href, children, preview, citationReference, onOpenCitationReference, ...props }) {
-  const [position, setPosition] = useState(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const anchorRef = useRef(null);
+  const previewId = useId();
 
-  function showPreview(event) {
+  function showPreview() {
     if (!preview) {
       return;
     }
-    setPosition(resolveCitationPreviewPosition(event.currentTarget));
+    setPreviewOpen(true);
   }
 
   function hidePreview() {
-    setPosition(null);
+    setPreviewOpen(false);
   }
+
+  useLayoutEffect(() => {
+    if (!previewOpen) return undefined;
+    const dismiss = (event) => {
+      if (event.type === "keydown") {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (event.type === "pointerdown" && anchorRef.current?.contains(event.target)) return;
+      setPreviewOpen(false);
+    };
+    window.addEventListener("keydown", dismiss, true);
+    window.addEventListener("pointerdown", dismiss, true);
+    return () => {
+      window.removeEventListener("keydown", dismiss, true);
+      window.removeEventListener("pointerdown", dismiss, true);
+    };
+  }, [previewOpen]);
 
   function handleClick(event) {
     event.preventDefault();
+    hidePreview();
     if (citationReference) {
       onOpenCitationReference?.(citationReference);
     }
@@ -234,27 +243,34 @@ function CitationLink({ href, children, preview, citationReference, onOpenCitati
     <span className="inline-flex align-baseline">
       <a
         {...props}
+        ref={anchorRef}
         href={href}
+        aria-describedby={preview && previewOpen ? previewId : undefined}
         onClick={handleClick}
         onMouseEnter={showPreview}
         onMouseLeave={hidePreview}
         onFocus={showPreview}
         onBlur={hidePreview}
-        className="citation-marker ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-inverse/10 px-1.5 text-xs font-semibold leading-none text-strong no-underline shadow-none transition-colors hover:bg-inverse/16 focus:bg-inverse/16 focus:outline-none"
+        className="citation-marker ml-1 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded-md bg-accent/10 px-1.5 text-[11px] font-semibold leading-none text-accent no-underline shadow-none transition-colors hover:bg-accent hover:text-on-accent focus:bg-accent focus:text-on-accent focus:outline-none"
       >
         {children}
       </a>
-      {preview && position ? <CitationPreviewCard preview={preview} position={position} /> : null}
+      {preview && previewOpen ? <CitationPreviewCard preview={preview} anchorRef={anchorRef} id={previewId} /> : null}
     </span>
   );
 }
 
-function MarkdownLink({ node: _node, href, children, ...props }) {
+function MarkdownLink({ node, href, children, ...props }) {
   const { citationMap, onOpenCitationReference } = useContext(MarkdownRenderContext);
+  const containsImage = (element) => element?.tagName === "img" || element?.children?.some(containsImage);
+  const imageLink = containsImage(node);
   if (typeof href === "string" && href.startsWith("#citation-")) {
     const citationId = href.replace("#citation-", "");
     const citation = citationMap.get(citationId);
-    return (
+    if (citationId.startsWith("kc-source-") && !buildCitationReference(citation)) {
+      return <span title="原文已变化或来源未验证，暂不可定位" className="text-faint">{children}</span>;
+    }
+    const referenceLink = (
       <CitationLink
         {...props}
         href={href}
@@ -262,10 +278,12 @@ function MarkdownLink({ node: _node, href, children, ...props }) {
         citationReference={buildCitationReference(citation)}
         onOpenCitationReference={onOpenCitationReference}
       >
-        {children}
+        {imageLink ? "查看图片出处" : children}
       </CitationLink>
     );
+    return imageLink ? <span>{children}{referenceLink}</span> : referenceLink;
   }
+  if (imageLink) return <span>{children}{href ? <a {...props} href={href} target="_blank" rel="noreferrer" className="workspace-markdown-image-link text-accent">打开图片附带链接</a> : null}</span>;
   return (
     <a
       {...props}
@@ -321,26 +339,53 @@ function normalizeFrameKey(seconds) {
 
 function NoteFrameImage({ src, alt, seconds, onSeek, onOpenTranscriptAtTime, ...props }) {
   const [failed, setFailed] = useState(false);
-  if (failed) {
-    return <p className="rounded-xl border border-warning-border bg-warning-subtle px-3 py-2 text-sm text-warning">此处插图不可用：{formatImageTimestamp(seconds)} 的视频画面无法加载</p>;
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const triggerRef = useRef(null);
+  function openSource() {
+    const request = { seconds };
+    if (onOpenTranscriptAtTime) onOpenTranscriptAtTime(request);
+    else onSeek?.(request);
   }
-  return (
+  return <>
+    {failed ? <span className="my-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-line bg-muted px-3 py-2 text-sm text-subtle">
+      <span>{formatImageTimestamp(seconds)} 的课程画面暂时无法加载</span>
+      <button ref={triggerRef} type="button" onClick={() => setFailed(false)} className="rounded-md px-2 py-1 text-accent hover:bg-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">重试加载图片</button>
+      {onSeek || onOpenTranscriptAtTime ? <button type="button" onClick={openSource} className="rounded-md px-2 py-1 text-accent hover:bg-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">回看对应片段</button> : null}
+    </span> : <>
     <button
+      ref={triggerRef}
       type="button"
-      onClick={() => {
-        const request = { seconds };
-        if (onOpenTranscriptAtTime) {
-          onOpenTranscriptAtTime(request);
-          return;
-        }
-        onSeek?.(request);
-      }}
-      className="note-frame-trigger group block w-full overflow-hidden rounded-xl border border-line bg-muted text-left"
-      title={`跳转到 ${formatImageTimestamp(seconds)}`}
+      aria-label={`放大图片：${alt || "课程画面"}`}
+      onClick={(event) => { event.preventDefault(); event.stopPropagation(); setPreviewOpen(true); }}
+      className="note-frame-trigger workspace-markdown-image-trigger group w-full border border-line bg-muted text-left"
+      title="点击放大图片"
     >
-      <img {...props} src={src} alt={alt} onError={() => setFailed(true)} className="note-frame-image aspect-video w-full object-cover" />
+      <img {...props} src={src} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} className="note-frame-image w-full object-contain" />
+      <span className="workspace-markdown-image-hint" aria-hidden="true"><Maximize2 size={12} />放大</span>
     </button>
-  );
+    <span className="workspace-markdown-image-source" data-reading-ui><span>{formatImageTimestamp(seconds)} · 课程画面</span>
+      {onSeek || onOpenTranscriptAtTime ? <button type="button" onClick={openSource}>回看对应片段</button> : null}</span>
+    </>}
+    {previewOpen ? <WorkspaceImagePreview src={src} alt={alt} returnFocusRef={triggerRef} onClose={() => setPreviewOpen(false)}
+      onOpenSource={onSeek || onOpenTranscriptAtTime ? openSource : null} sourceLabel={`回看 ${formatImageTimestamp(seconds)} 对应片段`} /> : null}
+  </>;
+}
+
+function MarkdownAssetImage({ src, alt, ...props }) {
+  const [failed, setFailed] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const triggerRef = useRef(null);
+  return <>
+    {failed ? <span className="my-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-line bg-muted px-3 py-2 text-sm text-subtle">
+        <span>插图暂时无法加载{alt ? `：${alt}` : ""}</span>
+        <button ref={triggerRef} type="button" onClick={() => setFailed(false)} className="rounded-md px-2 py-1 text-accent hover:bg-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">重试加载图片</button>
+      </span> : <button ref={triggerRef} type="button" className="workspace-markdown-image-trigger" aria-label={`放大图片：${alt || "正文插图"}`} title="点击放大图片"
+    onClick={(event) => { event.preventDefault(); event.stopPropagation(); setPreviewOpen(true); }}>
+    <img {...props} src={src} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} />
+    <span className="workspace-markdown-image-hint" aria-hidden="true"><Maximize2 size={12} />放大</span>
+  </button>}
+    {previewOpen ? <WorkspaceImagePreview src={src} alt={alt} returnFocusRef={triggerRef} onClose={() => setPreviewOpen(false)} /> : null}
+  </>;
 }
 
 function MarkdownImage({ node: _node, src, alt, title, ...props }) {
@@ -349,9 +394,9 @@ function MarkdownImage({ node: _node, src, alt, title, ...props }) {
     ? Number(title.slice("seek:".length))
     : NaN;
   if (Number.isFinite(seconds)) {
-    return <NoteFrameImage {...props} src={src} alt={alt} seconds={seconds} onSeek={onSeek} onOpenTranscriptAtTime={onOpenTranscriptAtTime} />;
+    return <NoteFrameImage key={src} {...props} src={src} alt={alt} seconds={seconds} onSeek={onSeek} onOpenTranscriptAtTime={onOpenTranscriptAtTime} />;
   }
-  return <img {...props} src={src} alt={alt} />;
+  return <MarkdownAssetImage key={src} {...props} src={src} alt={alt} title={title} />;
 }
 
 function MarkdownHeading({ node, children, level, ...props }) {
@@ -389,7 +434,7 @@ const MARKDOWN_COMPONENTS = {
 
 function replaceNoteImageMarkers(content, noteImageContext) {
   if (!noteImageContext || typeof content !== "string") return content;
-  return content.replace(NOTE_IMAGE_MARKER_PATTERN, (raw, timestamp) => {
+  return content.replace(createNoteImageMarkerPattern(), (raw, timestamp) => {
     const seconds = normalizeImageSeconds(timestamp);
     if (!Number.isFinite(seconds) || seconds < 0 || seconds > noteImageContext.durationSeconds) {
       return `> 此处插图不可用：${raw} 超出视频时长`;
@@ -400,13 +445,14 @@ function replaceNoteImageMarkers(content, noteImageContext) {
   });
 }
 
-function MarkdownSegment({ content, citations, headingIds, onOpenCitationReference, noteImageContext, onSeek, onOpenTranscriptAtTime }) {
+function MarkdownSegment({ content, citations, citationAliases, headingIds, onOpenCitationReference, noteImageContext, onSeek, onOpenTranscriptAtTime }) {
   const {api}=useWorkspaceRuntime();
   const normalizedCitations = useMemo(() => normalizeCitations(citations), [citations]);
   const renderedContent = useMemo(
-    () => injectCitationLinks(normalizeMathDelimiters(replaceNoteImageMarkers(content, noteImageContext)), normalizedCitations),
-    [content, noteImageContext, normalizedCitations],
+    () => normalizeMathDelimiters(replaceNoteImageMarkers(content, noteImageContext)),
+    [content, noteImageContext],
   );
+  const remarkPlugins = useMemo(() => [remarkGfm, remarkMath, remarkRepairBoldDelimiterFlanking, remarkOmitImagePlaceholders, [remarkCitationLinks, { citationIds: normalizedCitations.map((citation) => citation.id), citationAliases }]], [normalizedCitations, citationAliases]);
   const citationMap = useMemo(() => new Map(normalizedCitations.map((citation) => [citation.id, citation])), [normalizedCitations]);
   const renderContext = useMemo(
     () => ({ citationMap, headingIds, onOpenCitationReference, onSeek, onOpenTranscriptAtTime }),
@@ -415,7 +461,7 @@ function MarkdownSegment({ content, citations, headingIds, onOpenCitationReferen
   return (
     <MarkdownRenderContext.Provider value={renderContext}>
       <ReactMarkdown urlTransform={url=>url.startsWith("/api/")?api.resourceUrl(url):defaultUrlTransform(url)}
-        remarkPlugins={[remarkGfm, remarkMath, remarkRepairBoldDelimiterFlanking]}
+        remarkPlugins={remarkPlugins}
         rehypePlugins={[rehypeKatex]}
         components={MARKDOWN_COMPONENTS}
       >
@@ -425,10 +471,10 @@ function MarkdownSegment({ content, citations, headingIds, onOpenCitationReferen
   );
 }
 
-export function WorkspaceMarkdownMessage({ content, isStreaming = false, citations = null, headingIds = null, onOpenCitationReference, noteImageContext = null, onSeek = null, onOpenTranscriptAtTime = null }) {
+export function WorkspaceMarkdownMessage({ content, isStreaming = false, citations = null, citationAliases = null, headingIds = null, onOpenCitationReference, noteImageContext = null, onSeek = null, onOpenTranscriptAtTime = null }) {
   const parts = splitThinkBlocks(content);
   return (
-    <div className="flex flex-col gap-4">
+    <div className="markdown-body workspace-markdown-content flow-root min-w-0">
       {(parts.length ? parts : [{ type: "answer", content }]).map((part, index) => (
         part.type === "think" ? (
           <ThinkBlock key={`${part.type}-${index}`} content={part.content} isThinking={isStreaming && part.isOpen} />
@@ -437,6 +483,7 @@ export function WorkspaceMarkdownMessage({ content, isStreaming = false, citatio
             key={`${part.type}-${index}`}
             content={part.content}
             citations={citations}
+            citationAliases={citationAliases}
             headingIds={headingIds}
             onOpenCitationReference={onOpenCitationReference}
             noteImageContext={noteImageContext}

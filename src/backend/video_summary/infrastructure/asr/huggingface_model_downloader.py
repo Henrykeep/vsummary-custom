@@ -16,13 +16,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatch
-from hashlib import sha1
+from hashlib import sha1, sha256
+import json
+import os
 from pathlib import Path
+import re
 import shutil
-from typing import Any
+import errno
+from time import monotonic
+from typing import Any, Callable
+from uuid import uuid4
 
+from backend.shared.cache_safety import require_unredirected
+from backend.shared.filesystem import atomic_write_text
+from backend.video_summary.infrastructure.asr.model_validation import MODEL_MANIFEST
 from backend.video_summary.generation.ports import ProgressReporter
 
 
@@ -49,10 +58,19 @@ class HuggingFaceDownloadSpec:
     required_file_patterns: tuple[str, ...]
     allow_patterns: tuple[str, ...] = ()
     endpoint: str | None = None
+    revision: str | None = None
+    offline_validator: Callable[[Path], None] | None = None
 
 
 class HuggingFaceDownloadCancelled(RuntimeError):
     """HuggingFace 模型下载被用户取消。"""
+
+
+class ModelFileIntegrityError(RuntimeError):
+    """Only a verified corrupt model file needs to be downloaded again."""
+
+    retryable = True
+    code = "model_integrity_failed"
 
 
 @dataclass(frozen=True)
@@ -94,6 +112,7 @@ class _FilePlan:
     resume_path: Path
     expected_size: int | None
     already_complete: bool
+    cache_source: Path | None = None
 
 
 class HuggingFaceModelDownloader:
@@ -121,7 +140,11 @@ class HuggingFaceModelDownloader:
             Exception: 其他失败同样保留临时目录后原样上抛；常见的 `RuntimeError`
                 来源于"校验时缺少必要文件"。
         """
+        _require_model_drive(spec.target_dir)
         temp_dir = spec.target_dir.with_name(f".{spec.target_dir.name}.download")
+        _require_model_drive(temp_dir)
+        if temp_dir.resolve().parent != spec.target_dir.resolve().parent or temp_dir.is_symlink():
+            raise ValueError("模型临时目录必须位于目标目录的同级，且不得是符号链接。")
         reporter.update("download", 0.0, f"正在连接模型仓库：{spec.repo_id}")
         _raise_if_download_cancelled(reporter)
 
@@ -130,10 +153,11 @@ class HuggingFaceModelDownloader:
         _raise_if_download_cancelled(reporter)
 
         reporter.update("validate", 95.0, f"正在校验模型文件：{spec.repo_id}")
-        _validate_downloaded_model(temp_dir, spec)
         _prune_unexpected_entries(temp_dir, plans)
-        _remove_path(spec.target_dir)
-        temp_dir.replace(spec.target_dir)
+        _validate_downloaded_model(temp_dir, spec)
+        if spec.offline_validator is not None:
+            spec.offline_validator(temp_dir)
+        _publish_model_directory(temp_dir, spec.target_dir)
         return spec.target_dir
 
     def _snapshot_download(
@@ -147,14 +171,21 @@ class HuggingFaceModelDownloader:
         from huggingface_hub import HfApi
 
         api = HfApi(endpoint=spec.endpoint)
-        model_info = api.model_info(spec.repo_id, files_metadata=True)
+        model_info = api.model_info(spec.repo_id, revision=spec.revision, files_metadata=True)
         files = _select_repo_files(model_info.siblings, spec.allow_patterns)
         if not files:
             raise RuntimeError(f"模型仓库未匹配到需要下载的文件：{spec.repo_id}")
+        revision = _model_revision(model_info)
+        pinned_spec = replace(spec, revision=revision)
+        for file_info in files:
+            _file_digest(file_info)
 
         resume_dir = temp_dir / _RESUME_DIR_NAME
+        require_unredirected(resume_dir)
         resume_dir.mkdir(parents=True, exist_ok=True)
         plans = [_build_file_plan(file_info, temp_dir=temp_dir, resume_dir=resume_dir) for file_info in files]
+        plans = _reuse_published_model_files(spec.target_dir, temp_dir, files, plans, reporter)
+        _check_download_space(temp_dir, plans)
         total_bytes = _sum_known_sizes(plans)
         downloaded_bytes = _sum_existing_bytes(plans)
 
@@ -169,13 +200,27 @@ class HuggingFaceModelDownloader:
             total=total_bytes,
             initial=downloaded_bytes,
         )
-        for plan in plans:
+        for file_info, plan in zip(files, plans, strict=True):
             _raise_if_download_cancelled(reporter)
-            if plan.already_complete:
-                continue
-            progress.set_current_file(plan.filename)
-            _download_single_file(spec=spec, plan=plan, progress=progress)
+            if not plan.already_complete:
+                progress.set_current_file(plan.filename, initial=_path_size(plan.resume_path))
+                _download_single_file(spec=pinned_spec, plan=plan, progress=progress)
+            reporter.update("validate", None, f"正在校验文件：{plan.filename}")
+            try:
+                _verify_repo_file(plan.target_path, file_info, reporter, cache_root=temp_dir)
+            except ModelFileIntegrityError:
+                _check_download_space(temp_dir, [_FilePlan(plan.filename, plan.target_path, plan.resume_path, plan.expected_size, False)])
+                progress.discard_existing(plan.expected_size or 0)
+                progress.set_current_file(plan.filename)
+                reporter.update("repair", None, f"正在修复损坏文件：{plan.filename}；其它已校验文件不会重复下载")
+                _download_single_file(spec=pinned_spec, plan=plan, progress=progress)
+                _verify_repo_file(plan.target_path, file_info, reporter, cache_root=temp_dir)
         _raise_if_download_cancelled(reporter)
+        atomic_write_text(_safe_model_file(temp_dir, MODEL_MANIFEST), json.dumps({
+            "version": 1, "repo_id": spec.repo_id, "revision": revision,
+            "files": [{"path": plan.filename, "size": _path_size(plan.target_path), "digest": _file_digest(file_info)}
+                      for file_info, plan in zip(files, plans, strict=True)],
+        }, ensure_ascii=False))
         return plans
 
     def warm_cache(self, spec: HuggingFaceCacheWarmSpec, reporter: ProgressReporter) -> Path:
@@ -183,10 +228,9 @@ class HuggingFaceModelDownloader:
 
         与 `download` 的差异：
         - 落盘形态是 `cache_dir/models--owner--name/{refs,blobs,snapshots}/`，
-          直接交给 `hf_hub_download` 处理，不做临时目录 + 原子替换；
-        - 取消粒度是"文件之间"而非字节流。预热的都是几十到几百 MB 的小文件，
-          够用；`hf_hub_download` 自身留下的 `.incomplete` blob 会保留，
-          下一次调用从断点继续。
+          使用固定版本快照，并复用已有完整 blob，不复制整个模型目录；
+        - 使用标准 blob/.incomplete 路径续传，在字节流内报告进度并检查取消。
+        - 所有文件校验后才更新 refs/main，避免把不完整快照当作可用版本。
 
         Args:
             spec: 预热任务参数。
@@ -200,8 +244,9 @@ class HuggingFaceModelDownloader:
                 均保留以便续传。
             RuntimeError: `allow_patterns` 在仓库里没匹配到任何文件。
         """
-        from huggingface_hub import HfApi, hf_hub_download
+        from huggingface_hub import HfApi
 
+        _require_model_drive(spec.cache_dir)
         reporter.update("download", 0.0, f"正在连接模型仓库：{spec.repo_id}")
         _raise_if_download_cancelled(reporter)
 
@@ -211,29 +256,59 @@ class HuggingFaceModelDownloader:
         if not files:
             raise RuntimeError(f"模型仓库未匹配到需要下载的文件：{spec.repo_id}")
 
-        sizes = [_file_size(file_info) for file_info in files]
-        total_bytes = sum(size for size in sizes if size is not None) or None
-        downloaded_bytes = 0
-
-        spec.cache_dir.mkdir(parents=True, exist_ok=True)
-        for file_info, size in zip(files, sizes):
+        revision = _model_revision(model_info)
+        cache_root = spec.cache_dir / f"models--{spec.repo_id.replace('/', '--')}"
+        snapshot_dir = cache_root / "snapshots" / revision
+        plans = [_cache_file_plan(item, cache_root=cache_root, snapshot_dir=snapshot_dir) for item in files]
+        _check_download_space(cache_root, plans)
+        progress = _CancellableProgress(reporter=reporter, total=_sum_known_sizes(plans), initial=_sum_existing_bytes(plans))
+        download_spec = HuggingFaceDownloadSpec(
+            repo_id=spec.repo_id, target_dir=snapshot_dir, required_files=(), required_file_patterns=(),
+            endpoint=spec.endpoint, revision=revision,
+        )
+        manifest = []
+        from huggingface_hub.utils import WeakFileLock
+        for file_info, plan in zip(files, plans, strict=True):
             _raise_if_download_cancelled(reporter)
-            reporter.update(
-                "download",
-                _calculate_download_progress(downloaded_bytes, total_bytes),
-                f"正在下载模型文件：{file_info.rfilename}",
-            )
-            hf_hub_download(
-                repo_id=spec.repo_id,
-                filename=file_info.rfilename,
-                cache_dir=str(spec.cache_dir),
-                endpoint=spec.endpoint,
-            )
-            downloaded_bytes += size or 0
-
+            lock_path = _safe_model_file(spec.cache_dir, f".locks/{cache_root.name}/{_file_digest(file_info)}.lock")
+            if lock_path.is_symlink():
+                raise ValueError("模型文件锁不得是符号链接。")
+            with WeakFileLock(lock_path):
+                if plan.cache_source is not None and not plan.target_path.is_file():
+                    from huggingface_hub.file_download import _create_symlink
+                    if not plan.cache_source.resolve().is_relative_to(cache_root.resolve()):
+                        raise ValueError("模型缓存文件指向项目缓存之外。")
+                    plan.target_path.parent.mkdir(parents=True, exist_ok=True)
+                    if plan.target_path.is_symlink():
+                        plan.target_path.unlink()
+                    _create_symlink(str(plan.cache_source), str(plan.target_path), new_blob=False)
+                    partial_size = _path_size(plan.resume_path)
+                    counted_partial = partial_size if plan.expected_size is None or partial_size <= plan.expected_size else 0
+                    progress.set_current_file(plan.filename, initial=counted_partial)
+                    progress.update(_path_size(plan.target_path) - progress.counted_for_current_file)
+                complete = plan.target_path.is_file() and (plan.expected_size is None or _path_size(plan.target_path) == plan.expected_size)
+                if not complete:
+                    progress.set_current_file(plan.filename, initial=_path_size(plan.resume_path))
+                    _download_single_file(spec=download_spec, plan=plan, progress=progress)
+                reporter.update("validate", None, f"正在校验文件：{plan.filename}")
+                try:
+                    _verify_repo_file(plan.target_path, file_info, reporter, cache_root=cache_root)
+                except ModelFileIntegrityError:
+                    _check_download_space(cache_root, [_FilePlan(plan.filename, plan.target_path, plan.resume_path, plan.expected_size, False)])
+                    progress.discard_existing(plan.expected_size or 0)
+                    progress.set_current_file(plan.filename)
+                    reporter.update("repair", None, f"正在修复损坏文件：{plan.filename}；其它已校验文件不会重复下载")
+                    _download_single_file(spec=download_spec, plan=plan, progress=progress)
+                    _verify_repo_file(plan.target_path, file_info, reporter, cache_root=cache_root)
+                if plan.resume_path.is_symlink():
+                    raise ValueError("模型半成品文件不得是符号链接。")
+                plan.resume_path.unlink(missing_ok=True)
+            manifest.append({"path": plan.filename, "size": _path_size(plan.target_path), "digest": _file_digest(file_info)})
         _raise_if_download_cancelled(reporter)
-        reporter.update("download", 95.0, f"模型文件已就绪：{spec.repo_id}")
-        return spec.cache_dir / f"models--{spec.repo_id.replace('/', '--')}"
+        atomic_write_text(_safe_model_file(snapshot_dir, ".vsummary-manifest.json"), json.dumps({"revision": revision, "files": manifest}, ensure_ascii=False))
+        atomic_write_text(_safe_model_file(cache_root, "refs/main"), revision)
+        reporter.update("validate", 95.0, f"全部文件已校验，正在检查离线可用性：{spec.repo_id}")
+        return cache_root
 
 
 def _download_single_file(
@@ -246,8 +321,12 @@ def _download_single_file(
     from huggingface_hub import hf_hub_url
     from huggingface_hub.utils import build_hf_headers
 
-    url = hf_hub_url(spec.repo_id, plan.filename, endpoint=spec.endpoint)
+    url = hf_hub_url(spec.repo_id, plan.filename, endpoint=spec.endpoint, revision=spec.revision)
     headers = build_hf_headers()
+    require_unredirected(plan.target_path.parent)
+    require_unredirected(plan.resume_path)
+    if plan.resume_path.is_symlink():
+        raise ValueError("模型半成品文件不得是符号链接。")
     plan.target_path.parent.mkdir(parents=True, exist_ok=True)
     plan.resume_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -262,7 +341,6 @@ def _download_single_file(
         raise RuntimeError(
             f"模型文件下载不完整：{plan.filename}，期望 {plan.expected_size} bytes，实际 {actual_size} bytes"
         )
-    _remove_path(plan.target_path)
     plan.resume_path.replace(plan.target_path)
 
 
@@ -321,6 +399,7 @@ def _fallback_download(
         repo_id=spec.repo_id,
         filename=plan.filename,
         endpoint=spec.endpoint,
+        revision=spec.revision,
         local_dir=str(scratch_dir),
     )
     Path(downloaded).replace(plan.resume_path)
@@ -355,39 +434,50 @@ class _CancellableProgress:
         self._downloaded = initial
         self._filename = ""
         self._counted_for_current_file = 0
+        self._started_at = monotonic()
+        self._initial = initial
+        self._last_reported_at = 0.0
 
     @property
     def counted_for_current_file(self) -> int:
         """当前文件已计入总进度的字节数（`_fallback_download` 用它补齐差额）。"""
         return self._counted_for_current_file
 
-    def set_current_file(self, filename: str) -> None:
+    def set_current_file(self, filename: str, *, initial: int = 0) -> None:
         """切换当前文件名并重置该文件的计数，用于进度文案与补差。"""
         self._filename = filename
-        self._counted_for_current_file = 0
+        self._counted_for_current_file = initial
+        self._last_reported_at = 0.0
 
     def update(self, n: int | float = 1) -> bool:
         """累计字节增量、上报进度，并在取消时抛出异常中断 `http_get`。"""
         if n:
             self._downloaded += int(n)
             self._counted_for_current_file += int(n)
-        self._reporter.update(
-            "download",
-            _calculate_download_progress(self._downloaded, self._total),
-            f"正在下载模型文件：{self._filename}",
-        )
         _raise_if_download_cancelled(self._reporter)
+        now = monotonic()
+        if now - self._last_reported_at >= 0.25 or (self._total is not None and self._downloaded >= self._total):
+            elapsed = max(0.001, now - self._started_at)
+            rate = max(0, self._downloaded - self._initial) / elapsed
+            total = f" / {self._total / 1048576:.1f} MiB" if self._total is not None else "（总大小未知）"
+            self._reporter.update(
+                "download", _calculate_download_progress(self._downloaded, self._total),
+                f"正在下载 {self._filename}：{self._downloaded / 1048576:.1f} MiB{total}，{rate / 1048576:.2f} MiB/s；中断可续传",
+            )
+            self._last_reported_at = now
         return True
 
     def close(self) -> None:
         """兼容可能的 tqdm 生命周期调用。"""
         return None
 
+    def discard_existing(self, size: int) -> None:
+        self._downloaded = max(0, self._downloaded - size)
+        self._initial = min(self._initial, self._downloaded)
+
 
 def _raise_if_download_cancelled(reporter: ProgressReporter) -> None:
     """把通用 reporter 取消信号转换为下载器专用异常。"""
-    if reporter.is_cancel_requested():
-        raise HuggingFaceDownloadCancelled("模型下载已取消")
     try:
         reporter.raise_if_cancelled()
     except HuggingFaceDownloadCancelled:
@@ -401,18 +491,181 @@ def _raise_if_download_cancelled(reporter: ProgressReporter) -> None:
 def _build_file_plan(file_info: Any, *, temp_dir: Path, resume_dir: Path) -> _FilePlan:
     """把仓库文件元数据转成落盘计划，并判断是否已在上次下载中完成。"""
     filename = str(file_info.rfilename)
-    target_path = temp_dir / filename
+    target_path = _safe_model_file(temp_dir, filename)
+    require_unredirected(resume_dir)
     expected_size = _file_size(file_info)
     already_complete = target_path.is_file() and (
         expected_size is None or target_path.stat().st_size == expected_size
     )
     return _FilePlan(
-        filename=filename,
-        target_path=target_path,
+        filename=filename, target_path=target_path,
         resume_path=resume_dir / _resume_file_name(filename),
-        expected_size=expected_size,
-        already_complete=already_complete,
+        expected_size=expected_size, already_complete=already_complete,
     )
+
+
+def _safe_model_file(root: Path, filename: str) -> Path:
+    require_unredirected(root)
+    relative = Path(filename)
+    if not filename or "\\" in filename or ":" in filename or relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("Invalid model repository filename")
+    path = root / relative
+    require_unredirected(path.parent)
+    if not Path(os.path.abspath(path)).is_relative_to(Path(os.path.abspath(root))):
+        raise ValueError("Model repository filename escapes the cache")
+    if not path.parent.resolve().is_relative_to(root.resolve()):
+        raise ValueError("Model repository directory points outside the cache")
+    return path
+
+
+def _file_digest(file_info: Any) -> str:
+    lfs = getattr(file_info, "lfs", None)
+    value = lfs.get("sha256") if isinstance(lfs, dict) else getattr(lfs, "sha256", None)
+    value = str(value or getattr(file_info, "blob_id", "") or "")
+    if re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", value) is None:
+        raise RuntimeError("模型仓库缺少文件校验值，无法确认下载完整性。")
+    return value.lower()
+
+
+def _model_revision(model_info: Any) -> str:
+    revision = str(getattr(model_info, "sha", ""))
+    if re.fullmatch(r"[0-9a-fA-F]{40,64}", revision) is None:
+        raise RuntimeError("模型仓库未提供有效版本号，无法安全续传。")
+    return revision
+
+
+def _cache_file_plan(file_info: Any, *, cache_root: Path, snapshot_dir: Path) -> _FilePlan:
+    if not snapshot_dir.resolve().is_relative_to(cache_root.resolve()):
+        raise ValueError("模型快照目录指向项目缓存之外。")
+    filename = str(file_info.rfilename)
+    target = _safe_model_file(snapshot_dir, filename)
+    digest = _file_digest(file_info)
+    expected_size = _file_size(file_info)
+    complete = target.is_file() and (expected_size is None or target.stat().st_size == expected_size)
+    blob = cache_root / "blobs" / digest
+    source = blob if not complete and blob.is_file() and (expected_size is None or blob.stat().st_size == expected_size) else None
+    partial = _safe_model_file(cache_root, f"blobs/{digest}.incomplete")
+    if partial.is_symlink():
+        raise ValueError("模型半成品文件不得是符号链接。")
+    return _FilePlan(filename, target, partial, expected_size, complete, source)
+
+
+def _verify_repo_file(path: Path, file_info: Any, reporter: ProgressReporter, *, cache_root: Path, remove_corrupt: bool = True) -> None:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(cache_root.resolve()):
+        raise ValueError("模型缓存链接指向项目缓存之外，无法安全校验或修复。")
+    expected_size = _file_size(file_info)
+    if expected_size is not None and path.stat().st_size != expected_size:
+        if remove_corrupt:
+            _remove_verified_corrupt_file(path, cache_root, _file_digest(file_info))
+        raise ModelFileIntegrityError(f"模型文件大小校验失败：{file_info.rfilename}")
+    expected = _file_digest(file_info)
+    digest = sha256() if len(expected) == 64 else sha1()
+    if len(expected) == 40:
+        digest.update(f"blob {path.stat().st_size}\0".encode("ascii"))
+    with path.open("rb") as source:
+        while block := source.read(1024 * 1024):
+            _raise_if_download_cancelled(reporter)
+            digest.update(block)
+    if digest.hexdigest() != expected:
+        if remove_corrupt:
+            _remove_verified_corrupt_file(path, cache_root, expected)
+        raise ModelFileIntegrityError(f"模型文件校验失败：{file_info.rfilename}")
+
+
+def _reuse_published_model_files(target_dir: Path, temp_dir: Path, files: list[Any], plans: list[_FilePlan], reporter: ProgressReporter) -> list[_FilePlan]:
+    reused = []
+    for file_info, plan in zip(files, plans, strict=True):
+        _raise_if_download_cancelled(reporter)
+        if plan.already_complete:
+            try:
+                _verify_repo_file(plan.target_path, file_info, reporter, cache_root=temp_dir)
+                reused.append(plan)
+                continue
+            except ModelFileIntegrityError:
+                plan = replace(plan, already_complete=False)
+        source = _safe_model_file(target_dir, plan.filename)
+        if not source.is_file():
+            reused.append(plan)
+            continue
+        require_unredirected(source)
+        reporter.update("validate", None, f"正在核验并复用现有文件：{plan.filename}")
+        try:
+            _verify_repo_file(source, file_info, reporter, cache_root=target_dir, remove_corrupt=False)
+        except ModelFileIntegrityError:
+            reused.append(plan)
+            continue
+        plan.target_path.parent.mkdir(parents=True, exist_ok=True)
+        plan.target_path.unlink(missing_ok=True)
+        try:
+            os.link(source, plan.target_path)
+        except OSError:
+            required = source.stat().st_size + 256 * 1024 * 1024
+            if shutil.disk_usage(temp_dir).free < required:
+                raise OSError(errno.ENOSPC, f"复用模型文件时磁盘不支持硬链接，复制至少需要 {required / 1048576:.1f} MiB 空间：{temp_dir}")
+            copy_path = plan.target_path.with_name(f".{plan.target_path.name}.reuse-{uuid4().hex}")
+            try:
+                with source.open("rb") as origin, copy_path.open("xb") as destination:
+                    for block in iter(lambda: origin.read(1024 * 1024), b""):
+                        _raise_if_download_cancelled(reporter)
+                        destination.write(block)
+                copy_path.replace(plan.target_path)
+            finally:
+                copy_path.unlink(missing_ok=True)
+        reused.append(replace(plan, already_complete=True))
+    return reused
+
+
+def _remove_verified_corrupt_file(path: Path, cache_root: Path, digest: str) -> None:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(cache_root.resolve()):
+        raise ValueError("Refusing to repair a file outside the model cache")
+    linked = path.is_symlink()
+    path.unlink(missing_ok=True)
+    if linked and resolved == (cache_root / "blobs" / digest).resolve():
+        resolved.unlink(missing_ok=True)
+
+
+def _require_model_drive(path: Path) -> None:
+    require_unredirected(path)
+    if not path.is_absolute():
+        raise ValueError("模型下载目录必须使用明确的绝对路径。")
+    if os.name == "nt" and path.resolve().drive.casefold() == "c:":
+        raise ValueError("模型、缓存和临时下载不得写入 C 盘，请选择 D 盘或其它非系统盘。")
+
+
+def _check_download_space(root: Path, plans: list[_FilePlan]) -> None:
+    _require_model_drive(root)
+    existing = root
+    while not existing.exists():
+        existing = existing.parent
+    required = 256 * 1024 * 1024
+    for plan in plans:
+        if not plan.already_complete and plan.expected_size is not None:
+            partial = _path_size(plan.resume_path)
+            required += max(0, plan.expected_size - partial) if partial <= plan.expected_size else plan.expected_size
+    if shutil.disk_usage(existing).free < required:
+        raise OSError(errno.ENOSPC, f"模型下载至少需要 {required / 1048576:.1f} MiB 可用空间（含安全余量）：{root}")
+
+
+def _publish_model_directory(temp_dir: Path, target_dir: Path) -> None:
+    _require_model_drive(target_dir)
+    if temp_dir.resolve().parent != target_dir.resolve().parent or temp_dir.is_symlink() or target_dir.is_symlink():
+        raise ValueError("模型发布目录必须是同一父目录下的普通目录。")
+    backup = target_dir.with_name(f".{target_dir.name}.backup-{uuid4().hex}")
+    existed = target_dir.exists()
+    if existed:
+        target_dir.replace(backup)
+    try:
+        temp_dir.replace(target_dir)
+    except BaseException:
+        if existed and backup.exists() and not target_dir.exists():
+            backup.replace(target_dir)
+        raise
+    if existed:
+        if backup.resolve().parent != target_dir.resolve().parent:
+            raise ValueError("Backup path escaped the model directory")
+        _remove_path(backup)
 
 
 def _resume_file_name(filename: str) -> str:
@@ -454,7 +707,8 @@ def _sum_existing_bytes(plans: list[_FilePlan]) -> int:
         if plan.already_complete:
             total += plan.expected_size if plan.expected_size is not None else _path_size(plan.target_path)
             continue
-        total += _path_size(plan.resume_path)
+        partial_size = _path_size(plan.resume_path)
+        total += partial_size if plan.expected_size is None or partial_size <= plan.expected_size else 0
     return total
 
 
@@ -486,7 +740,7 @@ def _validate_downloaded_model(model_dir: Path, spec: HuggingFaceDownloadSpec) -
 
     两层校验：
         1. `spec.required_files` 中列出的每个具体文件都必须存在；
-        2. `spec.required_file_patterns` 中至少要有一个通配符命中 `model_dir` 下的某文件。
+        2. `spec.required_file_patterns` 中每个通配符都必须命中至少一个文件。
 
     Args:
         model_dir: 已下载的临时模型目录。
@@ -498,13 +752,10 @@ def _validate_downloaded_model(model_dir: Path, spec: HuggingFaceDownloadSpec) -
     missing_files = [file_name for file_name in spec.required_files if not (model_dir / file_name).is_file()]
     if missing_files:
         raise RuntimeError(f"模型下载完成但缺少必要文件：{', '.join(missing_files)}")
-    if spec.required_file_patterns and not any(
-        fnmatch(path.name, pattern)
-        for path in model_dir.rglob("*")
-        if path.is_file()
-        for pattern in spec.required_file_patterns
-    ):
-        patterns = ", ".join(spec.required_file_patterns)
+    missing_patterns = [pattern for pattern in spec.required_file_patterns
+                        if not any(path.is_file() and fnmatch(path.name, pattern) for path in model_dir.rglob("*"))]
+    if missing_patterns:
+        patterns = ", ".join(missing_patterns)
         raise RuntimeError(f"模型下载完成但缺少匹配文件：{patterns}")
 
 
@@ -517,7 +768,7 @@ def _prune_unexpected_entries(temp_dir: Path, plans: list[_FilePlan]) -> None:
     """
     _remove_path(temp_dir / _RESUME_DIR_NAME)
     _remove_path(temp_dir / _LOCAL_DIR_SIDECAR)
-    expected = {plan.target_path.resolve() for plan in plans}
+    expected = {plan.target_path.resolve() for plan in plans} | {(temp_dir / MODEL_MANIFEST).resolve()}
     for path in sorted(temp_dir.rglob("*"), key=lambda item: len(item.parts), reverse=True):
         if path.is_file() and path.resolve() not in expected:
             _remove_path(path)

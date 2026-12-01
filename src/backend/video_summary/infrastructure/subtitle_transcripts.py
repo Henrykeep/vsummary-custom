@@ -112,12 +112,12 @@ class CleanedTranscriptProvider:
             TranscriptSegment(
                 start_seconds=float(item["start_seconds"]),
                 end_seconds=float(item["end_seconds"]),
-                text=str(item["text"]).strip(),
+                text=str(item["text"]),
             )
             for item in payload.get("segments", [])
-            if isinstance(item, dict) and str(item.get("text", "")).strip()
+            if isinstance(item, dict)
         ]
-        if not segments:
+        if not segments or not any(segment.text.strip() for segment in segments):
             raise ValueError(f"标准转写没有有效片段：{path}")
         return Transcript(language=str(payload.get("language", "")).strip() or "und", segments=segments)
 

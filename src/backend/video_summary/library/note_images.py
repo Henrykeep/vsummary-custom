@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from backend.video_summary.generation.ports import NoVideoFramesError
+from backend.video_summary.library.markdown_citations import markdown_protected_spans
 
 
 NOTE_IMAGE_MARKER = re.compile(r"\[\[IMG:(?P<timestamp>\d+(?::\d{2}){1,2}(?:\.\d+)?|\d+(?:\.\d+)?)\]\]")
@@ -25,7 +26,10 @@ class NoteImageMarker:
 def parse_note_image_markers(content: str) -> list[NoteImageMarker]:
     """只解析合法标记；不合法文本由调用方原样保留。"""
     result: list[NoteImageMarker] = []
+    protected = markdown_protected_spans(content)
     for match in NOTE_IMAGE_MARKER.finditer(content):
+        if any(protected[match.start():match.end()]):
+            continue
         try:
             seconds = parse_note_image_timestamp(match.group("timestamp"))
         except ValueError:

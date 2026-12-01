@@ -1,11 +1,19 @@
 import {useWorkspaceRuntime} from "../../runtime/WorkspaceProvider";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { WorkspaceStateBlock } from "./shared/WorkspaceStateBlock";
 import { WorkspaceToolGrid } from "./shared/WorkspaceToolGrid";
 import { WorkspaceToolHeader } from "./shared/WorkspaceToolHeader";
+import { WorkspaceContentReadNotice } from "./shared/WorkspaceContentReadNotice";
 import { buildWorkspaceToolExportActions } from "./workspaceToolExports";
 import { isPlaygroundSeries } from "../model/workspaceControllerConstants";
+import { useReadingSelection } from "../model/useReadingSelection";
+import { WorkspaceReadingSelectionToolbar } from "./shared/WorkspaceReadingSelectionToolbar";
+import { WorkspaceReadingGuide } from "./shared/WorkspaceReadingGuide";
+import { WorkspaceReadingToolbar } from "./shared/WorkspaceReadingToolbar";
+import { WorkspaceReaderPreferencesControls } from "./shared/WorkspaceReaderPreferencesControls";
+import { WorkspaceDialog } from "./shared/WorkspaceDialog";
+import { SERIES_LEARNING_TOOLS, VIDEO_LEARNING_TOOLS } from "./workspaceLearningTools";
 import {
   SERIES_TOOL_TILES,
   SERIES_STUDIO_TOOL_TILES,
@@ -59,6 +67,7 @@ const WorkspaceSeriesOverviewView = lazy(() =>
     default: module.WorkspaceSeriesOverviewView,
   })),
 );
+const WorkspacePracticeView = lazy(() => import("./views/WorkspacePracticeView").then((module) => ({ default: module.WorkspacePracticeView })));
 
 const WorkspaceStudioHomeView = lazy(() =>
   import("./views/WorkspaceStudioHomeView").then((module) => ({
@@ -68,10 +77,25 @@ const WorkspaceStudioHomeView = lazy(() =>
 
 export function WorkspaceReadingPane({
   ui,
+  learning = null,
+  showLearningProgress = false,
+  practiceEntry = null,
+  readingTarget = null,
+  readingReturn = null,
+  onReadingReturnConsumed = null,
+  onPrepareQuestion = null,
+  onOpenReadingMarks = null,
+  onOpenReadingReference = null,
+  onOpenSearchSourcePreview = null,
+  readingGuideRequest = null,
   tools,
   chat,
   summary,
   aiSummary,
+  aiSummaryTemplate,
+  onAiSummaryTemplateChange,
+  videoContentRead,
+  onRetryVideoContent,
   playbackTime,
   followOverviewPlayback,
   onFollowOverviewPlaybackChange,
@@ -80,6 +104,9 @@ export function WorkspaceReadingPane({
   knowledgeCardsGenerating,
   knowledgeCardsGenerationProgress,
   knowledgeCardsFeedback,
+  knowledgeCardsError,
+  knowledgeCardsRecoveryPending,
+  onRetryKnowledgeCards,
   notes,
   activeSeries,
   selectedVideo,
@@ -93,7 +120,11 @@ export function WorkspaceReadingPane({
   summaryLoading,
   aiSummaryLoading,
   generatingAiSummary,
+  aiSummaryNotice,
+  aiSummaryOperation,
   mindmapLoading,
+  mindmapError,
+  onRetryMindmap,
   knowledgeCardsLoading,
   notesLoading,
   savingNote,
@@ -102,12 +133,18 @@ export function WorkspaceReadingPane({
   seriesMindmap,
   seriesMindmapAvailable,
   seriesMindmapLoading,
+  seriesMindmapError,
+  onRetrySeriesMindmap,
   seriesOverviewSummariesByVideoId,
   seriesOverviewLoading,
+  seriesOverviewStatusByVideoId,
+  onRetrySeriesOverview,
   generatingSeriesMindmap,
   onGenerateSeriesMindmap,
   onSelectVideo,
   onOpenVideoSummary,
+  onOpenPracticeVideo,
+  onOpenPracticeIssueEntry = null,
   mindmapGenerationProgress,
   onSelectTool,
   onFocusNode,
@@ -116,6 +153,8 @@ export function WorkspaceReadingPane({
   onGenerateKnowledgeCards,
   onClearKnowledgeCardsFeedback,
   onGenerateAiSummary,
+  onResumeAiSummary,
+  onForgetAiSummary,
   onUpdateAiSummary,
   onCreateNote,
   onUpdateNote,
@@ -130,7 +169,7 @@ export function WorkspaceReadingPane({
   onPanelSelectTool = null,
   embeddedInStudioPanel = false,
 }) {
- const {api,host}=useWorkspaceRuntime();
+ const {api,host,readerPreferences}=useWorkspaceRuntime();
   const isStudioHome = toolId === "studio";
   const isSeriesHome = toolId === "series-home";
   const isMindmapTool = toolId === "mindmap" || toolId === "series-mindmap";
@@ -149,7 +188,31 @@ export function WorkspaceReadingPane({
     seriesOverviewSummariesByVideoId,
     seriesOverviewLoading,
   });
-  const sourceMissing = selectedVideo?.status === "source_missing";
+  const sourceMissing = selectedContextType === "video" && selectedVideo?.status === "source_missing";
+  const overviewRead = videoContentRead?.parts?.summary;
+  const aiSummaryRead = videoContentRead?.parts?.aiSummary;
+  const overviewTools = summary || overviewRead?.status === "loading"
+    ? { ...tools, overview: { ...tools?.overview, generated: true } } : tools;
+  const overviewReadBlocked = !summary && Boolean(overviewRead?.error);
+  const aiSummaryReadBlocked = !aiSummary && !aiSummaryOperation && Boolean(aiSummaryRead?.error);
+  const bodyRef = useRef(null);
+  const readerPreferencesTrigger = useRef(null);
+  const [readerPreferencesOpen, setReaderPreferencesOpen] = useState(false);
+  const [noteReading, setNoteReading] = useState(false);
+  const summaryEditIdentity = JSON.stringify([activeSeries?.id, selectedVideo?.id]);
+  const [summaryEditing, setSummaryEditing] = useState(null);
+  const onSummaryEditingChange = useCallback((editing) => setSummaryEditing(editing ? summaryEditIdentity : null), [summaryEditIdentity]);
+  const supportsSelection = selectedContextType === "video" && Boolean(selectedVideo)
+    && (toolId === "ai-summary" && Boolean(aiSummary) && summaryEditing !== summaryEditIdentity || toolId === "overview" && Boolean(summary) || toolId === "notes" && noteReading);
+  const sourceIdentity = useMemo(() => JSON.stringify([learning?.scope?.workspace_id, learning?.scope?.actor_id,
+    toolId === "ai-summary" ? [toolId, aiSummary?.title, aiSummary?.content]
+      : toolId === "overview" ? [toolId, summary] : [toolId, notes?.notes?.map((note) => [note.id, note.title, note.content, note.version])]]),
+    [learning?.scope?.workspace_id, learning?.scope?.actor_id, toolId, aiSummary?.title, aiSummary?.content, summary, notes]);
+  const selectionState = useReadingSelection({ api, containerRef: bodyRef, seriesId: activeSeries?.id, videoId: selectedVideo?.id,
+    enabled: supportsSelection, sourceIdentity, onPrepareQuestion });
+  const [readingGuideOpen, setReadingGuideOpen] = useState(false);
+  useEffect(() => { setReadingGuideOpen(Boolean(readingGuideRequest)); }, [readingGuideRequest, activeSeries?.id, selectedVideo?.id, toolId, api]);
+  const safeReadingTarget = readingTarget && readingTarget.seriesId === activeSeries?.id && readingTarget.videoId === selectedVideo?.id ? readingTarget : null;
 
   function openAiSummaryTranscript(reference) {
     if (!reference || !Number.isFinite(reference.seconds)) {
@@ -162,10 +225,10 @@ export function WorkspaceReadingPane({
   }
 
   return (
-    <section className="@container relative flex h-full w-full flex-col bg-transparent">
+    <section className="workspace-reading-pane @container relative flex h-full min-h-0 w-full min-w-0 flex-col bg-transparent">
       {/* 面板宽度是拖拽的（最小 320px），字号与间距都比视口更早到临界点：
           这里按容器宽度整体收一档，否则窄面板下每层留白叠加起来要拉很长才换行。 */}
-      <div className={`flex flex-1 flex-col ${isMindmapTool ? "overflow-hidden p-0" : "gap-3 overflow-auto p-4 @[480px]:gap-5 @[480px]:p-6"}`}>
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${isMindmapTool ? "p-0" : "gap-3 p-4 @[480px]:gap-4 @[480px]:px-5 @[480px]:py-4"}`}>
         {!activeSeries ? (
           <WorkspaceStateBlock
             title="等待系列"
@@ -173,9 +236,9 @@ export function WorkspaceReadingPane({
             dashed
           />
         ) : (
-          <div key={`${selectedContextType}:${toolId}:${selectedVideo?.id ?? activeSeries.id}`} className="motion-fade-scale flex h-full min-h-0 flex-col">
+          <div key={`${selectedContextType}:${toolId}:${selectedVideo?.id ?? activeSeries.id}`} className="motion-fade-scale flex h-full min-h-0 min-w-0 flex-col">
             {!embeddedInStudioPanel && !(isStudioHome && onPanelSelectTool) ? (
-              <header className="mb-4 flex shrink-0 flex-col gap-3 @[480px]:mb-6 @[480px]:gap-5">
+              <header className="mb-4 flex shrink-0 flex-col gap-3 @[480px]:gap-4">
               {isStudioHome ? (
                 <WorkspaceHomeHeader
                   title={isPlaygroundHome
@@ -212,7 +275,17 @@ export function WorkspaceReadingPane({
               </header>
             ) : null}
 
-            <div className={`relative min-h-0 flex-1 ${isMindmapTool ? "overflow-hidden" : "overflow-y-auto"}`}>
+            {selectedContextType === "video" ? <WorkspaceContentReadNotice record={videoContentRead} toolId={toolId}
+              generated={Boolean(selectedVideo?.processed || summary || aiSummary)} onRetry={onRetryVideoContent} /> : null}
+            <div ref={bodyRef} data-reader-preferences={supportsSelection ? "true" : undefined}
+              style={supportsSelection && readerPreferences ? { "--reader-font-size": `${readerPreferences.applied.font_size}px`,
+                "--reader-line-height": readerPreferences.applied.line_height, "--reader-line-width": `${readerPreferences.applied.line_width_px}px` } : undefined}
+              className={`workspace-reading-body relative min-h-0 min-w-0 flex-1 ${isMindmapTool ? "overflow-hidden" : "overflow-y-auto"}`}>
+              {supportsSelection && readingGuideOpen ? <WorkspaceReadingGuide key={`${activeSeries.id}:${selectedVideo.id}:${toolId}`} containerRef={bodyRef}
+                selectionState={selectionState} toolId={toolId} onClose={() => setReadingGuideOpen(false)}
+                loading={toolId === "ai-summary" ? aiSummaryLoading : toolId === "overview" ? summaryLoading : notesLoading}
+                readError={toolId === "ai-summary" ? aiSummaryRead?.error : toolId === "overview" ? overviewRead?.error : ""}
+                onOpenReadingMarks={onOpenReadingMarks ? () => { setReadingGuideOpen(false); selectionState.dismissNotice(); onOpenReadingMarks({ seriesId: activeSeries.id, videoId: selectedVideo.id }); } : null} /> : null}
               <Suspense fallback={<WorkspaceToolLoadingState toolName={currentToolMeta.label} />}>
                   {isSeriesHome ? (
                     <div className="flex flex-col gap-6">
@@ -236,6 +309,8 @@ export function WorkspaceReadingPane({
                       seriesMindmap={seriesMindmap}
                       seriesMindmapAvailable={seriesMindmapAvailable}
                       seriesMindmapLoading={seriesMindmapLoading}
+                      seriesMindmapError={seriesMindmapError}
+                      onRetrySeriesMindmap={onRetrySeriesMindmap}
                       generatingSeriesMindmap={generatingSeriesMindmap}
                       selectedNode={selectedNode}
                       onFocusNode={onFocusNode}
@@ -250,6 +325,8 @@ export function WorkspaceReadingPane({
                       ui={ui}
                       summariesByVideoId={seriesOverviewSummariesByVideoId}
                       loading={seriesOverviewLoading}
+                      statusByVideoId={seriesOverviewStatusByVideoId}
+                      onRetry={onRetrySeriesOverview}
                       citationFocus={citationFocus}
                       onOpenVideoSummary={(videoId) => {
                         if (onOpenVideoSummary) {
@@ -275,15 +352,18 @@ export function WorkspaceReadingPane({
                           contextTitle={selectedContextType === "series"
                             ? activeSeries?.title
                             : selectedVideo?.title ?? "选择一个工具继续处理当前视频。"}
-                          items={Object.entries(selectedContextType === "series" ? SERIES_STUDIO_TOOL_TILES : TOOL_TILES)
-                            .filter(([toolId]) => toolId !== 'preview' || host.features?.mediaPreview !== false)
+                          items={(selectedContextType === "series" ? SERIES_LEARNING_TOOLS : VIDEO_LEARNING_TOOLS)
+                            .filter(({ id }) => id !== "studio" && (id !== "preview" || host.features?.mediaPreview !== false))
+                            .map(({ id }) => [id, (selectedContextType === "series" ? SERIES_STUDIO_TOOL_TILES : TOOL_TILES)[id]])
                             .map(([toolId, meta]) => ({
                               id: toolId,
                               meta,
                               // Series tools have no per-video `tools` snapshot; without this branch every
                               // tile fell back to describeToolState(null) and showed 读取中 forever.
                               description: selectedContextType === "series" && toolId === "ai-chat" ? "询问整个系列的内容" : undefined,
-                              disabled: sourceMissing || getToolState(tools, toolId)?.available === false,
+                              disabled: selectedContextType === "series"
+                                ? toolId === "ai-chat" && processedSeriesCount === 0
+                                : sourceMissing || getToolState(tools, toolId, selectedVideo)?.available === false,
                               status: sourceMissing
                                 ? SOURCE_MISSING_STATUS
                                 : selectedContextType === "series"
@@ -294,7 +374,7 @@ export function WorkspaceReadingPane({
                                       seriesMindmapAvailable,
                                       seriesMindmapGenerated: Boolean(seriesMindmap),
                                     })
-                                  : describeToolState(toolId, getToolState(tools, toolId)),
+                                  : describeToolState(toolId, getToolState(tools, toolId, selectedVideo)),
                             }))}
                           onSelect={onSelectTool}
                           focusTarget
@@ -302,10 +382,15 @@ export function WorkspaceReadingPane({
                       )}
                     </div>
                   ) : null}
-                  {toolId === "overview" ? (
+                  {toolId === "overview" && !overviewReadBlocked ? (
                     <WorkspaceOverviewView
                       ui={ui}
-                      tools={tools}
+                      learning={learning}
+                      readingTarget={safeReadingTarget}
+                      readingReturn={readingReturn}
+                      onReadingReturnConsumed={onReadingReturnConsumed}
+                      onOpenSearchSourcePreview={onOpenSearchSourcePreview}
+                      tools={overviewTools}
                       summary={summary}
                       playbackTime={playbackTime}
                       followOverviewPlayback={followOverviewPlayback}
@@ -313,7 +398,7 @@ export function WorkspaceReadingPane({
                       selectedVideo={selectedVideo}
                       selectedChapterId={selectedChapterId}
                       citationFocus={citationFocus}
-                      summaryLoading={summaryLoading}
+                      summaryLoading={summaryLoading && !summary}
                       canEdit={host.features?.contentEditing !== false}
                       isGeneratingSelectedVideo={isGeneratingSelectedVideo}
                       onSeek={onSeek}
@@ -326,20 +411,33 @@ export function WorkspaceReadingPane({
                       onRestoreAutomaticTranscript={onRestoreAutomaticTranscript}
                     />
                   ) : null}
-                  {toolId === "ai-summary" ? (
+                  {toolId === "ai-summary" && !aiSummaryReadBlocked ? (
                     <WorkspaceAiSummaryView
+                      styleContext={{ title: selectedVideo?.title, courseTitle: activeSeries?.title, summary }}
+                      key={`${activeSeries?.id}:${selectedVideo?.id}`}
                       aiSummary={aiSummary}
+                      aiSummaryTemplate={aiSummaryTemplate}
+                      onAiSummaryTemplateChange={onAiSummaryTemplateChange}
+                      learning={learning}
+                      readingTarget={safeReadingTarget?.sourceKind === "ai_summary" ? safeReadingTarget : null}
+                      onOpenSearchSourcePreview={onOpenSearchSourcePreview}
                       loading={aiSummaryLoading}
                       generating={generatingAiSummary || tools?.aiSummary?.status === "running"}
+                      statusMessage={aiSummaryNotice}
+                      operation={aiSummaryOperation}
                       canGenerate={!(selectedVideo?.isLinked === true || selectedVideo?.status === "linked")}
                       canEdit={host.features?.aiSummaryEditing !== false}
                       canRegenerate={host.features?.sourceRegeneration !== false}
                       compactHeader={embeddedInStudioPanel}
                       onGenerate={onGenerateAiSummary}
+                      onResume={onResumeAiSummary}
+                      onForget={onForgetAiSummary}
                       onUpdate={onUpdateAiSummary}
+                      onEditingChange={onSummaryEditingChange}
                       noteImageContext={activeSeries && selectedVideo ? { seriesId: activeSeries.id, videoId: selectedVideo.id, durationSeconds: Number.POSITIVE_INFINITY } : null}
                       onSeek={onSeek}
                       onOpenCitationReference={openAiSummaryTranscript}
+                      onOpenPracticeIssueEntry={onOpenPracticeIssueEntry}
                       onOpenTranscriptAtTime={openAiSummaryTranscript}
                     />
                   ) : null}
@@ -349,6 +447,8 @@ export function WorkspaceReadingPane({
                       mindmap={mindmap}
                       selectedNode={selectedNode}
                       mindmapLoading={mindmapLoading}
+                      mindmapError={mindmapError}
+                      onRetryMindmap={onRetryMindmap}
                       isGeneratingMindmapSelectedVideo={isGeneratingMindmapSelectedVideo}
                       onFocusNode={onFocusNode}
                       onGenerateMindmap={onGenerateMindmap}
@@ -365,14 +465,40 @@ export function WorkspaceReadingPane({
                       knowledgeCardsGenerating={knowledgeCardsGenerating}
                       knowledgeCardsGenerationProgress={knowledgeCardsGenerationProgress}
                       knowledgeCardsFeedback={knowledgeCardsFeedback}
+                      knowledgeCardsError={knowledgeCardsError}
+                      knowledgeCardsRecoveryPending={knowledgeCardsRecoveryPending}
+                      onRetryKnowledgeCards={onRetryKnowledgeCards}
                       knowledgeCardsLoading={knowledgeCardsLoading}
                       onGenerateKnowledgeCards={onGenerateKnowledgeCards}
                       onClearKnowledgeCardsFeedback={onClearKnowledgeCardsFeedback}
+                      onOpenCitationReference={openAiSummaryTranscript}
+                    />
+                  ) : null}
+                  {toolId === "practice" ? (
+                    <WorkspacePracticeView
+                      key={`${activeSeries.id}:${selectedVideo?.id ?? "series"}`}
+                      seriesId={activeSeries.id}
+                      selectedVideo={selectedVideo}
+                      videos={seriesVideos}
+                      onOpenVideo={onOpenPracticeVideo ?? ((videoId) => { onSelectVideo(activeSeries.id, videoId); onSelectTool("practice"); })}
+                      onOpenCitationReference={openAiSummaryTranscript}
+                      initialSetId={practiceEntry?.setId}
+                      initialAttemptId={practiceEntry?.attemptId}
+                      initialMode={practiceEntry?.mode}
+                      initialQuestionId={practiceEntry?.questionId}
+                      strictEntry={practiceEntry?.strict === true}
+                      initialScope={practiceEntry?.scope}
+                      initialSourceVersion={practiceEntry?.sourceVersion}
+                      initialIssueId={practiceEntry?.issueId}
+                      entryRevision={practiceEntry?.revision}
                     />
                   ) : null}
                   {toolId === "notes" ? (
                     <WorkspaceNotesView
+                      onReadingModeChange={setNoteReading}
                       notes={notes}
+                      readingTarget={safeReadingTarget?.sourceKind === "manual_note" ? safeReadingTarget : null}
+                      onOpenSearchSourcePreview={onOpenSearchSourcePreview}
                       notesLoading={notesLoading}
                       savingNote={savingNote}
                       onCreateNote={onCreateNote}
@@ -393,9 +519,24 @@ export function WorkspaceReadingPane({
                   ) : null}
               </Suspense>
             </div>
+            {supportsSelection ? <WorkspaceReadingToolbar footer learning={showLearningProgress ? learning : null} selectionState={selectionState}
+              onRetryContent={onRetryVideoContent} guideOpen={readingGuideOpen} onOpenGuide={() => setReadingGuideOpen(value => !value)}
+              preferencesTrigger={readerPreferencesTrigger} onOpenPreferences={() => { selectionState.clear(); setReaderPreferencesOpen(true); }}
+              onOpenMarks={onOpenReadingMarks ? () => {
+                const open = () => onOpenReadingMarks({ seriesId: activeSeries.id, videoId: selectedVideo.id });
+                if (selectionState.saveConflict) return selectionState.viewSaved(open);
+                selectionState.clear();
+                return open();
+              } : null} /> : null}
           </div>
         )}
       </div>
+      <WorkspaceReadingSelectionToolbar selectionState={selectionState} canPrepareQuestion={Boolean(onPrepareQuestion)}
+        onOpenReadingMarks={onOpenReadingMarks ? () => onOpenReadingMarks({ seriesId: activeSeries.id, videoId: selectedVideo.id }) : null} />
+      <WorkspaceDialog open={readerPreferencesOpen} title="阅读设置" onClose={() => setReaderPreferencesOpen(false)}
+        returnFocusRef={readerPreferencesTrigger} className="max-h-full max-w-lg">
+        <WorkspaceReaderPreferencesControls compact />
+      </WorkspaceDialog>
     </section>
   );
 }
@@ -423,6 +564,10 @@ function buildSeriesToolItems({ activeSeries, seriesMindmapAvailable, seriesMind
 }
 
 function resolveSeriesToolStatus({ toolId, processedVideoCount, totalVideoCount, seriesMindmapAvailable, seriesMindmapGenerated = false }) {
+  if (toolId === "practice") return { label: "选择视频开始练习", tone: "ready" };
+  if (toolId === "ai-chat") return processedVideoCount > 0
+    ? { label: "可提问整个系列", tone: "ready" }
+    : { label: "需先处理至少一个视频", tone: "blocked" };
   if (toolId === "series-overview") {
     return totalVideoCount === 0
       ? { label: "暂无视频", tone: "pending" }
