@@ -86,6 +86,25 @@ class GenerateVideoAiSummaryRequest(BaseModel):
     include_artifacts: bool = True
 
 
+class GenerateVideoAiSummaryPipelineRequest(BaseModel):
+    """Start the sequential summary -> mindmap -> knowledge-card pipeline."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    template: AiNoteTemplate = "detailed"
+    request_id: UUID | None = None
+
+
+class RetryVideoAiSummaryPipelineRequest(BaseModel):
+    """Retry one failed pipeline stage without repeating completed stages."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    stage: Literal["summary", "mindmap", "knowledge_cards"]
+    request_id: UUID | None = None
+    job_id: str | None = None
+
+
 class UpdateVideoAiSummaryRequest(BaseModel):
     """更新唯一 AI 概括正文。"""
 

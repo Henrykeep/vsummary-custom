@@ -1,5 +1,6 @@
 from backend.video_summary.library.usecases.knowledge_cards import GenerateVideoKnowledgeCards
 from backend.video_summary.library.usecases.ai_summary import GenerateVideoAiSummary, UpdateVideoAiSummary
+from backend.video_summary.library.usecases.ai_summary_pipeline import GenerateVideoAiSummaryPipeline
 from backend.video_summary.library.usecases.auto_generate_artifacts import AutoGenerateVideoArtifacts
 from backend.video_summary.library.usecases.library_queries import (
     GetSeriesMindmap,
@@ -59,6 +60,7 @@ __all__ = [
     "RenameVideo",
     "GenerateVideoKnowledgeCards",
     "GenerateVideoAiSummary",
+    "GenerateVideoAiSummaryPipeline",
     "AutoGenerateVideoArtifacts",
     "GenerateSeriesMindmapFromLibrary",
     "GenerateVideoMindmapFromLibrary",

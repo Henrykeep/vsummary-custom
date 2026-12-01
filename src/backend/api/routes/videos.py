@@ -28,6 +28,8 @@ from backend.api.schemas.contracts import (
     CancelSeriesSummariesRequest,
     CreateVideoNoteRequest,
     GenerateVideoAiSummaryRequest,
+    GenerateVideoAiSummaryPipelineRequest,
+    RetryVideoAiSummaryPipelineRequest,
     UpdateVideoAiSummaryRequest,
     GenerateMindmapRequest,
     GenerateSeriesSummariesRequest,
@@ -60,7 +62,12 @@ from backend.video_summary.library.markdown_exports import render_mixed_overview
 from backend.video_summary.library.markdown_exports import render_notes_markdown
 from backend.video_summary.library.markdown_exports import render_transcript_markdown
 from backend.api.adapters.job_status import build_ai_summary_pipeline_payload
-from backend.video_summary.generation.checkpoints import load_checkpoint_progress
+from backend.api.adapters.pipeline_status import build_pipeline_status_payload
+from backend.video_summary.generation.checkpoints import load_checkpoint_progress, load_pipeline_state
+from backend.video_summary.library.usecases.ai_summary_pipeline import (
+    PIPELINE_STAGE_LABELS,
+    PIPELINE_STAGE_ORDER,
+)
 from backend.video_summary.library.ai_summary_export import AiSummaryExportError, render_ai_summary_markdown
 from backend.video_summary.library.errors import VideoNoteVersionConflictError
 from backend.video_summary.library.subtitle_exports import render_srt, render_webvtt
@@ -766,6 +773,149 @@ def generate_video_ai_summary(
             "events_url": f"/api/jobs/{submitted.id}/events",
         },
     )
+
+
+@router.post("/api/videos/{series_id}/{video_id}/ai-summary/pipeline")
+@router.post(
+    "/api/videos/{series_id}/{video_id}/ai-summary/pipeline/generate",
+    include_in_schema=False,
+)
+def generate_video_ai_summary_pipeline(
+    series_id: str,
+    video_id: str,
+    container: WorkspaceServicesDep,
+    job_repository: JobRepositoryDep,
+    request: GenerateVideoAiSummaryPipelineRequest = Body(default_factory=GenerateVideoAiSummaryPipelineRequest),
+    context: WorkspaceContext = Depends(get_workspace_context),
+) -> JSONResponse:
+    """Start one durable sequential AI-summary pipeline."""
+
+    if context.workspace_id != container.workspace_id:
+        raise HTTPException(status_code=404, detail="未找到该视频。")
+    _ensure_video_exists(container, series_id, video_id)
+    try:
+        submitted = job_repository.submit_video_ai_summary_pipeline(
+            context,
+            series_id=series_id,
+            video_id=video_id,
+            template=request.template,
+            request_id=str(request.request_id) if request.request_id is not None else None,
+        )
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail="未找到该视频。") from error
+    except ControlPlaneConflictError as error:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "ai_summary_pipeline_active_conflict", "message": "该视频的生成任务发生冲突，请确认任务状态后再操作。"},
+        ) from error
+    return _pipeline_submission_response(submitted, series_id, video_id)
+
+
+@router.get("/api/videos/{series_id}/{video_id}/ai-summary/pipeline/status")
+def get_video_ai_summary_pipeline_status(
+    series_id: str,
+    video_id: str,
+    container: WorkspaceServicesDep,
+    job_repository: JobRepositoryDep,
+    job_id: str | None = Query(default=None),
+    context: WorkspaceContext = Depends(get_workspace_context),
+) -> dict[str, object]:
+    """Return the single polling payload for all three pipeline stages."""
+
+    return _pipeline_status_response(
+        series_id=series_id,
+        video_id=video_id,
+        container=container,
+        job_repository=job_repository,
+        context=context,
+        job_id=job_id,
+    )
+
+
+@router.get(
+    "/api/videos/{series_id}/{video_id}/ai-summary/pipeline/{pipeline_job_id}",
+    include_in_schema=False,
+)
+def get_video_ai_summary_pipeline_status_by_job_id(
+    series_id: str,
+    video_id: str,
+    pipeline_job_id: str,
+    container: WorkspaceServicesDep,
+    job_repository: JobRepositoryDep,
+    context: WorkspaceContext = Depends(get_workspace_context),
+) -> dict[str, object]:
+    return _pipeline_status_response(
+        series_id=series_id,
+        video_id=video_id,
+        container=container,
+        job_repository=job_repository,
+        context=context,
+        job_id=pipeline_job_id,
+    )
+
+
+@router.post("/api/videos/{series_id}/{video_id}/ai-summary/pipeline/retry")
+def retry_video_ai_summary_pipeline_stage(
+    series_id: str,
+    video_id: str,
+    container: WorkspaceServicesDep,
+    job_repository: JobRepositoryDep,
+    request: RetryVideoAiSummaryPipelineRequest,
+    context: WorkspaceContext = Depends(get_workspace_context),
+) -> JSONResponse:
+    """Retry only the requested failed/cancelled stage and its unfinished tail."""
+
+    if context.workspace_id != container.workspace_id:
+        raise HTTPException(status_code=404, detail="未找到该视频。")
+    _ensure_video_exists(container, series_id, video_id)
+    target = _resolve_pipeline_job(
+        job_repository,
+        context=context,
+        video_id=video_id,
+        job_id=request.job_id,
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail="尚未找到该视频的 AI 概括流水线任务。")
+    if target.status in {"queued", "retrying", "running", "cancelling", "waiting_children"}:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "ai_summary_pipeline_running", "message": "流水线仍在执行，请等待当前任务结束后再重试。"},
+        )
+    cache_root = getattr(getattr(container, "linked_series_workspace", None), "cache_root", None)
+    request_meta = job_repository.job_request_meta(target.id, workspace_id=context.workspace_id) if hasattr(job_repository, "job_request_meta") else {}
+    checkpoint_job_id = str(request_meta.get("checkpoint_job_id") or target.id)
+    state = load_pipeline_state(cache_root, checkpoint_job_id)
+    stage_state = ((state or {}).get("stages") or {}).get(request.stage) if isinstance(state, dict) else None
+    if isinstance(stage_state, dict) and stage_state.get("status") == "succeeded":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "pipeline_stage_not_retryable", "message": f"阶段「{request.stage}」已完成，无需重试。"},
+        )
+    template = (
+        state.get("template") if isinstance(state, dict) and isinstance(state.get("template"), str)
+        else str(request_meta.get("template") or "detailed")
+    )
+    try:
+        submitted = job_repository.submit_video_ai_summary_pipeline(
+            context,
+            series_id=series_id,
+            video_id=video_id,
+            template=template,
+            request_id=str(request.request_id) if request.request_id is not None else None,
+            retry_stage=request.stage,
+            checkpoint_job_id=checkpoint_job_id,
+        )
+    except AiSummaryActiveConflictError as error:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "ai_summary_pipeline_active_conflict", "message": str(error)},
+        ) from error
+    except ControlPlaneConflictError as error:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "ai_summary_pipeline_active_conflict", "message": "该视频的生成任务发生冲突，请确认任务状态后再操作。"},
+        ) from error
+    return _pipeline_submission_response(submitted, series_id, video_id)
 
 
 @router.put("/api/videos/{series_id}/{video_id}/ai-summary", response_model=VideoAiSummaryResponse)
@@ -1662,6 +1812,150 @@ def _get_pending_series_videos(container, series_id: str) -> list[object]:
     if series is None:
         raise HTTPException(status_code=404, detail=f"series not found '{series_id}'")
     return [video for video in series.videos if not video.processed]
+
+
+def _pipeline_submission_response(submitted, series_id: str, video_id: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=202,
+        content={
+            "job_id": submitted.id,
+            "status": submitted.status,
+            "resource": {"type": "video", "id": video_id},
+            "status_url": f"/api/jobs/{submitted.id}",
+            "events_url": f"/api/jobs/{submitted.id}/events",
+            "pipeline_status_url": (
+                f"/api/videos/{series_id}/{video_id}/ai-summary/pipeline/status?job_id={submitted.id}"
+            ),
+        },
+    )
+
+
+def _resolve_pipeline_job(
+    job_repository,
+    *,
+    context: WorkspaceContext,
+    video_id: str,
+    job_id: str | None,
+):
+    if job_id is not None:
+        snapshot = job_repository.get(
+            job_id,
+            workspace_id=context.workspace_id,
+            actor_id=context.actor_id,
+        )
+        if (
+            snapshot is None
+            or snapshot.resource_id != video_id
+            or snapshot.operation != "generate_video_ai_summary_pipeline"
+        ):
+            return None
+        return snapshot
+    return job_repository.latest_pipeline_job(
+        workspace_id=context.workspace_id,
+        actor_id=context.actor_id,
+        video_id=video_id,
+    )
+
+
+def _pipeline_status_response(
+    *,
+    series_id: str,
+    video_id: str,
+    container,
+    job_repository,
+    context: WorkspaceContext,
+    job_id: str | None,
+) -> dict[str, object]:
+    if context.workspace_id != container.workspace_id:
+        raise HTTPException(status_code=404, detail="未找到该视频。")
+    _ensure_video_exists(container, series_id, video_id)
+    snapshot = _resolve_pipeline_job(
+        job_repository,
+        context=context,
+        video_id=video_id,
+        job_id=job_id,
+    )
+    cache_root = getattr(getattr(container, "linked_series_workspace", None), "cache_root", None)
+    if snapshot is None:
+        return {
+            "job_id": None,
+            "status": "idle",
+            "job_status": None,
+            "template": None,
+            "current_stage": None,
+            "progress": 0.0,
+            "complete": False,
+            "attempt_count": None,
+            "has_failed_stage": False,
+            "completed_stages": 0,
+            "total_stages": len(PIPELINE_STAGE_ORDER),
+            "stages": {
+                name: {
+                    "id": name,
+                    "label": PIPELINE_STAGE_LABELS[name],
+                    "status": "pending",
+                    "progress": 0.0,
+                    "detail": "",
+                    "error": None,
+                    "result": None,
+                    "started_at": None,
+                    "finished_at": None,
+                }
+                for name in PIPELINE_STAGE_ORDER
+            },
+            "results": {"summary": None, "mindmap": None, "knowledge_cards": None},
+            "error": None,
+        }
+    request_meta = job_repository.job_request_meta(snapshot.id, workspace_id=context.workspace_id) if hasattr(job_repository, "job_request_meta") else {}
+    checkpoint_job_id = str(request_meta.get("checkpoint_job_id") or snapshot.id)
+    state = load_pipeline_state(cache_root, checkpoint_job_id)
+    results = _pipeline_results(
+        container,
+        series_id=series_id,
+        video_id=video_id,
+        state=state,
+        job_status=snapshot.status,
+    )
+    payload = build_pipeline_status_payload(snapshot=snapshot, state=state, results=results)
+    payload["checkpoint_job_id"] = checkpoint_job_id
+    payload["status_url"] = f"/api/jobs/{snapshot.id}"
+    payload["events_url"] = f"/api/jobs/{snapshot.id}/events"
+    payload["pipeline_status_url"] = (
+        f"/api/videos/{series_id}/{video_id}/ai-summary/pipeline/status?job_id={snapshot.id}"
+    )
+    return payload
+
+
+def _pipeline_results(container, *, series_id: str, video_id: str, state, job_status: str) -> dict[str, object]:
+    stages = (state or {}).get("stages") if isinstance(state, dict) else None
+
+    def stage_succeeded(name: str) -> bool:
+        if job_status == "succeeded":
+            return True
+        return bool(isinstance(stages, dict) and isinstance(stages.get(name), dict) and stages[name].get("status") == "succeeded")
+
+    results: dict[str, object] = {"summary": None, "mindmap": None, "knowledge_cards": None}
+    if stage_succeeded("summary"):
+        use_case = getattr(container, "get_video_ai_summary", None)
+        summary = use_case.run(series_id, video_id) if use_case is not None else None
+        if summary is not None:
+            results["summary"] = VideoAiSummaryResponse.from_model(summary).model_dump(mode="json")
+    if stage_succeeded("mindmap"):
+        use_case = getattr(container, "get_video_mindmap", None)
+        mindmap = use_case.run(series_id, video_id) if use_case is not None else None
+        if mindmap is not None:
+            results["mindmap"] = {
+                "series_id": mindmap.series_id,
+                "video_id": mindmap.video_id,
+                "title": mindmap.title,
+                "mindmap": mindmap.mindmap,
+            }
+    if stage_succeeded("knowledge_cards"):
+        use_case = getattr(container, "get_video_cards", None)
+        cards = use_case.run(series_id, video_id) if use_case is not None else None
+        if cards is not None:
+            results["knowledge_cards"] = VideoKnowledgeCardsResponse.from_model(cards).model_dump(mode="json")
+    return results
 
 
 def _ensure_video_exists(container, series_id: str, video_id: str):

@@ -7,6 +7,7 @@ OpenAPI 文档自动生成。所有 ``from_model`` 类方法负责 DTO → Respo
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -441,6 +442,7 @@ class VideoAiSummaryResponse(BaseModel):
     created_at: str
     updated_at: str
     citations: list["CitationResponse"] = Field(default_factory=list)
+    structured_content: dict[str, Any] | None = None
 
     @classmethod
     def from_model(cls, summary: VideoAiSummaryDTO) -> "VideoAiSummaryResponse":
@@ -452,6 +454,7 @@ class VideoAiSummaryResponse(BaseModel):
             created_at=summary.created_at,
             updated_at=summary.updated_at,
             citations=[CitationResponse.from_model(citation) for citation in summary.citations],
+            structured_content=getattr(summary, "structured_content", None),
         )
 
 

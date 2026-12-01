@@ -19,7 +19,7 @@ AUTO_ARTIFACT_OPERATIONS = {
 
 VALID_AUTO_GENERATE_ARTIFACTS = frozenset(AUTO_ARTIFACT_OPERATIONS)
 VALID_AI_SUMMARY_TEMPLATES = frozenset({
-    "general", "minimal", "detailed", "tutorial", "academic", "life_journal", "task_oriented", "meeting_minutes",
+    "general", "minimal", "detailed", "class_notes", "tutorial", "academic", "life_journal", "task_oriented", "meeting_minutes",
 })
 
 USER_OVERRIDABLE = frozenset({

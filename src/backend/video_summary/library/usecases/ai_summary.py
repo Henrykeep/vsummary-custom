@@ -19,6 +19,10 @@ from backend.video_summary.library.usecases.ai_notes import (
     _split_note_title,
     constrain_ai_note_image_markers,
 )
+from backend.video_summary.library.classroom_notes import (
+    CLASSROOM_NOTES_MODE,
+    build_classroom_notes_structure,
+)
 from backend.video_summary.library.note_images import materialize_note_frames, parse_note_image_markers
 
 
@@ -124,14 +128,24 @@ class GenerateVideoAiSummary:
             available = {round(frame.timestamp_seconds, 3) for frame in visual_context.frames}
             if any(round(marker.seconds, 3) not in available for marker in markers):
                 raise ValueError('生成内容引用了尚未保存的图片时间点。')
-        result = self._workspace.save_video_ai_summary(
-            series_id,
-            video_id,
+        structured_content = (
+            build_classroom_notes_structure(
+                title=title,
+                markdown=content,
+                citations=list(generated.citations),
+            )
+            if template == CLASSROOM_NOTES_MODE
+            else None
+        )
+        save_arguments = dict(
             title=title,
             content=content,
             citations=list(generated.citations),
             visual_evidence=list(generated.visual_evidence),
         )
+        if structured_content is not None:
+            save_arguments["structured_content"] = structured_content
+        result = self._workspace.save_video_ai_summary(series_id, video_id, **save_arguments)
         if result is not None and self._index_refresher is not None:
             self._index_refresher.upsert_video(series_id, video_id)
         return result

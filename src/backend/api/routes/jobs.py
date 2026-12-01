@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from backend.api.adapters.job_status import JobProgressAccumulator, build_ai_summary_pipeline_payload, stage_progress_value
+from backend.api.adapters.pipeline_status import build_pipeline_status_payload
 from backend.api.dependencies import JobRepositoryDep, WorkspaceServicesDep, get_workspace_context
 from backend.video_summary.infrastructure.rag.rag_models import rag_index_embedding_required_message
 from backend.core.context import WorkspaceContext
@@ -97,6 +98,16 @@ def get_job(
             child_events=child_events,
             cache_root=cache_root,
             request_meta=request_meta,
+        )
+    elif snapshot.operation == "generate_video_ai_summary_pipeline":
+        from backend.video_summary.generation.checkpoints import load_pipeline_state
+        cache_root = getattr(getattr(services, "linked_series_workspace", None), "cache_root", None)
+        request_meta = job_repository.job_request_meta(job_id, workspace_id=context.workspace_id) if hasattr(job_repository, "job_request_meta") else {}
+        checkpoint_job_id = str(request_meta.get("checkpoint_job_id") or job_id)
+        payload["pipeline"] = build_pipeline_status_payload(
+            snapshot=snapshot,
+            state=load_pipeline_state(cache_root, checkpoint_job_id),
+            results={},
         )
     return payload
 

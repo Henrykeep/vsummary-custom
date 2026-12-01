@@ -232,6 +232,7 @@ class GeneratedVideoAiNoteDTO:
     note_image_min_gap_seconds: float
     visual_evidence: tuple["AiSummaryVisualEvidenceDTO", ...] = ()
     citations: tuple[CitationReference, ...] = ()
+    structured_content: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -434,6 +435,7 @@ class VideoAiSummaryDTO:
     created_at: str
     updated_at: str
     citations: list[CitationReference] = field(default_factory=list)
+    structured_content: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

@@ -346,6 +346,110 @@ class SqlJobRepository:
                 return recovered
             raise
 
+    def submit_video_ai_summary_pipeline(
+        self,
+        context,
+        *,
+        series_id: str,
+        video_id: str,
+        template: str,
+        request_id: str | None = None,
+        retry_stage: str | None = None,
+        checkpoint_job_id: str | None = None,
+    ) -> SubmittedJob:
+        """Queue one sequential summary -> mindmap -> knowledge-card job.
+
+        A retry or a renewed generate request pins the previous failed/cancelled
+        pipeline's checkpoint directory, so completed stages and already
+        validated model responses remain reusable across processes.
+        """
+
+        operation = "generate_video_ai_summary_pipeline"
+        if retry_stage is not None and retry_stage not in {"summary", "mindmap", "knowledge_cards"}:
+            raise ValueError(f"Unsupported pipeline stage '{retry_stage}'.")
+        if checkpoint_job_id is None:
+            previous = self.latest_resumable_pipeline_job(
+                workspace_id=context.workspace_id,
+                actor_id=context.actor_id,
+                video_id=video_id,
+            )
+            if previous is not None:
+                previous_meta = self.job_request_meta(previous.id, workspace_id=context.workspace_id)
+                checkpoint_job_id = str(previous_meta.get("checkpoint_job_id") or previous.id)
+        payload: dict[str, Any] = {
+            "series_id": series_id,
+            "video_id": video_id,
+            "template": template,
+        }
+        if retry_stage is not None:
+            payload["retry_stage"] = retry_stage
+        if checkpoint_job_id is not None:
+            payload["_checkpoint_job_id"] = checkpoint_job_id
+        with self._session_factory() as session:
+            self._require_ai_summary_video(session, context, series_id, video_id)
+        active = self.active_for_resource(
+            workspace_id=context.workspace_id,
+            resource_id=video_id,
+            operation=operation,
+        )
+        if active is not None:
+            raise AiSummaryActiveConflictError("该视频已有AI概括流水线任务正在执行，请等待后再提交。")
+        scope_id = hashlib.sha256(
+            json.dumps(
+                [context.workspace_id, context.actor_id, operation],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        with bind_workspace_context(context):
+            return self.submit(
+                workspace_id=context.workspace_id,
+                resource_type="video",
+                resource_id=video_id,
+                operation=operation,
+                request_payload=payload,
+                active_key=f"video:{video_id}:{operation}",
+                idempotency_scope_id=scope_id if request_id is not None else None,
+                idempotency_key=str(request_id) if request_id is not None else None,
+            )
+
+    def latest_pipeline_job(self, *, workspace_id: str, actor_id: str, video_id: str):
+        """Return the most recent AI-summary pipeline job for one video."""
+
+        with self._session_factory() as session:
+            job = session.scalar(
+                select(Job)
+                .where(
+                    Job.workspace_id == workspace_id,
+                    Job.actor_id == actor_id,
+                    Job.resource_type == "video",
+                    Job.resource_id == video_id,
+                    Job.operation == "generate_video_ai_summary_pipeline",
+                )
+                .order_by(Job.created_at.desc(), Job.id.desc())
+                .limit(1)
+            )
+            return _snapshot(job) if job is not None else None
+
+    def latest_resumable_pipeline_job(self, *, workspace_id: str, actor_id: str, video_id: str):
+        """Return the latest interrupted pipeline whose checkpoints may resume."""
+
+        with self._session_factory() as session:
+            job = session.scalar(
+                select(Job)
+                .where(
+                    Job.workspace_id == workspace_id,
+                    Job.actor_id == actor_id,
+                    Job.resource_type == "video",
+                    Job.resource_id == video_id,
+                    Job.operation == "generate_video_ai_summary_pipeline",
+                    Job.status.in_(("failed", "cancelled")),
+                )
+                .order_by(Job.created_at.desc(), Job.id.desc())
+                .limit(1)
+            )
+            return _snapshot(job) if job is not None else None
+
     @staticmethod
     def _require_ai_summary_video(session, context, series_id, video_id, *, lock=False):
         if lock:
@@ -563,7 +667,7 @@ class SqlJobRepository:
         workspace_id: str,
         actor_id: str,
         video_id: str,
-    ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    ) -> tuple[JobSnapshot | None, JobSnapshot | None]:
         """Return (active_job, latest_unpublished_interrupted_job) for one video's AI summary."""
         with self._session_factory() as session:
             active = session.scalar(
@@ -634,6 +738,7 @@ class SqlJobRepository:
                 "generate_summary",
                 "generate_transcript",
                 "generate_video_ai_summary",
+                "generate_video_ai_summary_pipeline",
             }
         ):
             return claim.id

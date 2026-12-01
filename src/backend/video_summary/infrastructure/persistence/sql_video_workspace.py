@@ -498,7 +498,8 @@ class SqlVideoWorkspace:
     @_retry_ai_summary_write
     def save_video_ai_summary(self, series_id: str, video_id: str, *, title: str, content: str,
         citations: list[CitationReference] | None = None,
-        visual_evidence: list[AiSummaryVisualEvidenceDTO] | None = None) -> VideoAiSummaryDTO | None:
+        visual_evidence: list[AiSummaryVisualEvidenceDTO] | None = None,
+        structured_content: dict[str, Any] | None = None) -> VideoAiSummaryDTO | None:
         with self._sessions.begin() as session:
             require_execution_lease(session, self._workspace_id)
             if not self._lock_ai_summary_video(session, series_id, video_id):
@@ -510,6 +511,7 @@ class SqlVideoWorkspace:
             row.title = title.strip()
             row.content = content.strip()
             row.citations = [item.model_dump(mode="json") for item in citations or []]
+            row.structured_content = structured_content
             row.status = "ready"
             row.updated_at = datetime.now(timezone.utc)
             if visual_evidence is not None:
@@ -541,6 +543,9 @@ class SqlVideoWorkspace:
             row.citations = [item for item in _json_list_of_objects(row.citations) if item.get("id") in retained_ids]
             row.title = title.strip()
             row.content = content.strip()
+            # A manual edit is authoritative Markdown; the old generated
+            # structured projection must not keep stale blocks or references.
+            row.structured_content = None
             row.updated_at = datetime.now(timezone.utc)
             self._enqueue_index_change(session, series_id=series_id, video_id=video_id)
             session.flush()
@@ -580,7 +585,8 @@ class SqlVideoWorkspace:
     def _ai_summary_dto(series_id: str, row: AiSummary) -> VideoAiSummaryDTO:
         return VideoAiSummaryDTO(series_id=series_id, video_id=row.video_id, title=row.title, content=row.content,
             created_at=row.created_at.isoformat(), updated_at=row.updated_at.isoformat(),
-            citations=[CitationReference.model_validate(item) for item in _json_list_of_objects(row.citations)])
+            citations=[CitationReference.model_validate(item) for item in _json_list_of_objects(row.citations)],
+            structured_content=_json_object(row.structured_content) if row.structured_content is not None else None)
 
     def save_video_mindmap(self, series_id: str, video_id: str, *, mindmap: dict[str, Any]) -> None:
         if self.get_video_title(series_id, video_id) is None:

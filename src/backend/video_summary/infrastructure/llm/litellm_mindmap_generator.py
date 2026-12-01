@@ -14,6 +14,13 @@ from typing import Literal
 from backend.agent.context.budget import estimate_tokens
 from backend.core.errors import UserVisibleError
 from backend.shared.llm import LiteLLMCompletionGateway, build_multimodal_user_content
+from backend.video_summary.generation.checkpoints import (
+    checkpoint_enabled,
+    checkpoint_identity,
+    file_digest,
+    load_checkpoint,
+    store_checkpoint,
+)
 from backend.video_summary.generation.ports import MindmapGenerator
 from backend.video_summary.generation.artifact_generation_progress import report_artifact_generation_progress
 from backend.video_summary.infrastructure.llm.prompts import MINDMAP_PROMPT_TEMPLATE
@@ -158,6 +165,12 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
         if self._request_tokens(prompt, frames) > self._input_limit():
             raise UserVisibleError("mindmap_context_too_small", "导图输入超过模型窗口，请检查窗口设置；未截断课程材料。")
         response_model = FlatMindmapPayload if self._output_encoding == "flat" else MindmapNodePayload
+        checkpoint_identity_value = self._part_checkpoint_identity(prompt, frames, response_model)
+        if checkpoint_identity_value is not None:
+            stored = load_checkpoint("mindmap", checkpoint_identity_value)
+            if isinstance(stored, dict) and stored.get("version") == 1 and isinstance(stored.get("result"), dict):
+                report_artifact_generation_progress("generate", f"{progress_label}已从断点恢复。")
+                return stored["result"]
         prepared_frames = self._prepare_model_images(frames)
         message_content = build_multimodal_user_content(text=prompt, image_paths=prepared_frames) if prepared_frames else prompt
         report_artifact_generation_progress("generate", f"正在整理{progress_label}，等待模型响应。")
@@ -183,8 +196,37 @@ class LiteLLMMindmapGenerator(MindmapGenerator):
         else:
             result = payload.model_dump()
         _validate_map_times(result, duration)
+        if checkpoint_identity_value is not None:
+            store_checkpoint("mindmap", checkpoint_identity_value, {"version": 1, "result": result})
         report_artifact_generation_progress("generate", f"{progress_label}的导图节点已接收并校验。")
         return result
+
+    def _part_checkpoint_identity(self, prompt: str, frames: list[Path], response_model) -> str | None:
+        """Key one mindmap part by its exact prompt, schema, gateway and images."""
+
+        if not checkpoint_enabled():
+            return None
+        gateway_identity = getattr(self._gateway, "cache_identity", None)
+        if not isinstance(gateway_identity, str) or not gateway_identity:
+            return None
+        frame_digests = []
+        for frame in frames:
+            try:
+                frame_digests.append(file_digest(frame))
+            except OSError:
+                return None
+        return checkpoint_identity({
+            "checkpoint_kind": "mindmap-part",
+            "identity_version": 1,
+            "gateway": gateway_identity,
+            "output_encoding": self._output_encoding,
+            "context_window": self._context_window_tokens,
+            "reserved_output": self._reserved_output_tokens,
+            "response_model": f"{response_model.__module__}.{response_model.__qualname__}",
+            "response_schema": response_model.model_json_schema(),
+            "prompt_sha256": checkpoint_identity(prompt),
+            "frame_digests": frame_digests,
+        })
 
     @staticmethod
     def _prepare_model_images(frames: list[Path]) -> list[Path]:

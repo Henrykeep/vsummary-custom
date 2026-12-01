@@ -252,6 +252,7 @@ class AiSummary(TimestampedRow, Base):
     title: Mapped[str] = mapped_column(String(1_024), nullable=False)
     content: Mapped[str] = mapped_column(Text().with_variant(LONGTEXT(), "mysql", "mariadb"), nullable=False)
     citations: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    structured_content: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
 
 

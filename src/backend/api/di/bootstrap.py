@@ -101,6 +101,7 @@ from backend.video_summary.library.usecases import (
     ExportSeriesArchive,
     GenerateVideoKnowledgeCards,
     GenerateVideoAiSummary,
+    GenerateVideoAiSummaryPipeline,
     AutoGenerateVideoArtifacts,
     RefreshSeriesKnowledgeMemory,
     GenerateSeriesMindmapFromLibrary,
@@ -453,6 +454,81 @@ def build_workspace_services(
 
     operation_handlers["generate_video_knowledge_cards"] = run_video_knowledge_cards_job
     operation_handlers["generate_video_ai_summary"] = run_video_ai_summary_job
+
+    async def run_video_ai_summary_pipeline_job(claim, reporter) -> None:
+        payload = claim.request_payload
+        template = payload.get("template", "general")
+        if not isinstance(template, str) or not template.strip():
+            raise ValueError("template must be a non-empty string.")
+        retry_stage = payload.get("retry_stage")
+        if retry_stage is not None and not isinstance(retry_stage, str):
+            raise ValueError("retry_stage must be a string when supplied.")
+        checkpoint_job_id = payload.get("_checkpoint_job_id")
+        if not isinstance(checkpoint_job_id, str) or not checkpoint_job_id:
+            checkpoint_job_id = job_repository.checkpoint_job_id_for(claim)
+
+        async def run_summary(series_id: str, video_id: str, template_name: str, progress):
+            with bind_generation_checkpoints(workspace.cache_root, checkpoint_job_id), (
+                bind_note_generation_progress(
+                    lambda stage, detail, percent: progress.update(stage, percent, detail)
+                )
+            ), bind_note_quality_progress(
+                lambda stage, detail: progress.update(stage, None, detail)
+            ):
+                return await ai_summary_use_case.arun(
+                    series_id,
+                    video_id,
+                    template=template_name,
+                )
+
+        async def run_mindmap(series_id: str, video_id: str, progress):
+            with bind_generation_checkpoints(workspace.cache_root, checkpoint_job_id):
+                return await GenerateVideoMindmapFromLibrary(
+                    workspace,
+                    resolved_mindmap_generator,
+                    visual_settings_policy=mindmap_visual_settings,
+                    frame_pool_builder=build_or_load_visual_frame_pool,
+                    saved_visual_paths=workspace.get_saved_visual_paths,
+                ).run(
+                    series_id,
+                    video_id,
+                    progress_reporter=progress,
+                )
+
+        async def run_knowledge_cards(series_id: str, video_id: str, progress):
+            with bind_generation_checkpoints(workspace.cache_root, checkpoint_job_id), (
+                bind_artifact_generation_progress(
+                    lambda stage, detail, percent: progress.update(stage, percent, detail)
+                )
+            ):
+                return await GenerateVideoKnowledgeCards(
+                    workspace,
+                    resolved_knowledge_card_generator,
+                    index_refresher,
+                    visual_settings_policy=cards_visual_settings,
+                    frame_pool_builder=build_or_load_visual_frame_pool,
+                    saved_visual_paths=workspace.get_saved_visual_paths,
+                ).arun(series_id, video_id)
+
+        pipeline = GenerateVideoAiSummaryPipeline(
+            summary_runner=run_summary,
+            mindmap_runner=run_mindmap,
+            knowledge_cards_runner=run_knowledge_cards,
+            workspace=workspace,
+            cache_root=workspace.cache_root,
+        )
+        await pipeline.run(
+            str(payload["series_id"]),
+            claim.resource_id,
+            template=template,
+            checkpoint_job_id=checkpoint_job_id,
+            reporter=reporter,
+            retry_stage=retry_stage,
+            workspace_id=claim.workspace_id,
+        )
+
+    operation_handlers["generate_video_ai_summary_pipeline"] = run_video_ai_summary_pipeline_job
+
     def materialize_ai_summary_frames(*, video_id, video_path, output_dir, content):
         materialize_note_frames(video_path=video_path, output_dir=output_dir, content=content, frame_extractor=FfmpegMediaProcessor())
         for marker in parse_note_image_markers(content):

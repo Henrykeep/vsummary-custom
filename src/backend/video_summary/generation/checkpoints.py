@@ -23,10 +23,14 @@ _STAGES = {
     "summary",
     "ai-summary",
     "ai-summary-visual-fragments",
+    "mindmap",
     "transcript-enhance",
     "knowledge-cards",
     "practice",
 }
+PIPELINE_STATE_FILENAME = "pipeline.json"
+PIPELINE_STATE_VERSION = 1
+PIPELINE_STAGE_NAMES = ("summary", "mindmap", "knowledge_cards")
 _JOB_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 _scope: ContextVar[tuple[Path, str] | None] = ContextVar("generation_checkpoints", default=None)
 _locks = KeyedLockManager()
@@ -247,6 +251,79 @@ def load_checkpoint_progress(cache_dir: Path | None, job_id: str | None) -> dict
     except (OSError, ValueError, TypeError):
         LOGGER.warning("Ignoring unreadable generation checkpoint progress")
         return None
+
+
+def load_pipeline_state(cache_dir: Path | None, job_id: str | None) -> dict | None:
+    """Read the durable, cross-process state of one AI-summary pipeline.
+
+    The state lives beside the LLM response checkpoints in the same
+    job-scoped directory. Unlike the ContextVar-bound model checkpoints, this
+    reader takes the cache root explicitly so an API process that never ran the
+    job can report progress and resume it.
+    """
+
+    if cache_dir is None or not isinstance(job_id, str) or not _JOB_COMPONENT.fullmatch(job_id):
+        return None
+    root = cache_dir / "llm-checkpoints" / job_id
+    path = root / PIPELINE_STATE_FILENAME
+    try:
+        require_cache_path(root, path)
+        if not root.is_dir():
+            return None
+        with _locks.hold(str(path)), checkpoint_directory_lock(root):
+            require_cache_path(root, path)
+            if not path.is_file() or path.stat().st_size > MAX_CHECKPOINT_BYTES:
+                return None
+            envelope = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(envelope, dict) or envelope.get("version") != PIPELINE_STATE_VERSION:
+                return None
+            if envelope.get("job_id") != job_id:
+                return None
+            updated_at = envelope.get("updated_at")
+            if not isinstance(updated_at, (int, float)) or not 0 <= time.time() - updated_at <= MAX_CHECKPOINT_AGE_SECONDS:
+                return None
+            payload = envelope.get("payload")
+            if not isinstance(payload, dict) or envelope.get("payload_hash") != checkpoint_identity(payload):
+                return None
+            stages = payload.get("stages")
+            if not isinstance(stages, dict) or any(name not in stages for name in PIPELINE_STAGE_NAMES):
+                return None
+            return payload
+    except (OSError, ValueError, TypeError):
+        LOGGER.warning("Ignoring unreadable AI summary pipeline state", extra={"job_id": job_id})
+        return None
+
+
+def store_pipeline_state(cache_dir: Path | None, job_id: str | None, state: dict) -> None:
+    """Atomically persist one pipeline state snapshot under its job directory."""
+
+    if cache_dir is None or not isinstance(job_id, str) or not _JOB_COMPONENT.fullmatch(job_id):
+        return
+    if not isinstance(state, dict):
+        raise TypeError("pipeline state must be a mapping")
+    stages = state.get("stages")
+    if not isinstance(stages, dict) or any(name not in stages for name in PIPELINE_STAGE_NAMES):
+        raise ValueError("pipeline state must carry summary, mindmap and knowledge_cards stages")
+    root = cache_dir / "llm-checkpoints" / job_id
+    path = root / PIPELINE_STATE_FILENAME
+    try:
+        envelope = {
+            "version": PIPELINE_STATE_VERSION,
+            "job_id": job_id,
+            "updated_at": time.time(),
+            "payload": state,
+            "payload_hash": checkpoint_identity(state),
+        }
+        text = json.dumps(envelope, ensure_ascii=False, allow_nan=False)
+        if len(text.encode("utf-8")) > MAX_CHECKPOINT_BYTES:
+            LOGGER.warning("AI summary pipeline state exceeds checkpoint size limit", extra={"job_id": job_id})
+            return
+        require_cache_path(root, path)
+        with _locks.hold(str(path)), checkpoint_directory_lock(root):
+            require_cache_path(root, path)
+            atomic_write_text(path, text)
+    except (OSError, ValueError, TypeError):
+        LOGGER.warning("Unable to save AI summary pipeline state", extra={"job_id": job_id})
 
 
 def clear_generation_checkpoints(cache_dir: Path, job_id: str | None) -> None:

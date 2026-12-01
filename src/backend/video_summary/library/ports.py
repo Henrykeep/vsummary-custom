@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from backend.video_summary.domain.models import ManualTranscriptInput
 from backend.video_summary.generation.ports import ProgressReporter
@@ -214,6 +214,7 @@ class VideoAiSummaryStore(Protocol):
         content: str,
         citations: list[CitationReference] | None = None,
         visual_evidence: list[AiSummaryVisualEvidenceDTO] | None = None,
+        structured_content: dict[str, Any] | None = None,
     ) -> VideoAiSummaryDTO | None:
         """原子替换概括、引用及所提供的视觉证据；空列表清除旧证据。"""
 
