@@ -44,10 +44,10 @@ export function readWorkspaceLocation(address) {
   const hasNote = parameters.has("note");
   const hasPracticeRecord = parameters.has("practice_record");
   const practice = PRACTICE_FIELDS.some(field => parameters.has(field));
-  if (view !== null && !["library", "practice-issues"].includes(view)) invalid();
-  if (view === "practice-issues") {
+  if (view !== null && !["library", "practice-issues", "learning-evidence"].includes(view)) invalid();
+  if (view === "practice-issues" || view === "learning-evidence") {
     if (seriesId || videoId || parameters.has("tool") || hasNote || hasPracticeRecord || practice) invalid();
-    return { kind: "issues" };
+    return { kind: view === "learning-evidence" ? "evidence" : "issues" };
   }
   if (view === "library") {
     if (seriesId || videoId || parameters.has("tool") || hasNote || hasPracticeRecord || practice) invalid();
@@ -78,7 +78,9 @@ export function readWorkspaceLocation(address) {
 export function writeWorkspaceLocation(address, target) {
   const url = new URL(address, globalThis.location?.href ?? "http://localhost/");
   for (const field of LOCATION_FIELDS) url.searchParams.delete(field);
-  if (target.kind === "library" || target.kind === "issues") url.searchParams.set("view", target.kind === "issues" ? "practice-issues" : "library");
+  if (target.kind === "library" || target.kind === "issues" || target.kind === "evidence") {
+    url.searchParams.set("view", target.kind === "issues" ? "practice-issues" : target.kind === "evidence" ? "learning-evidence" : "library");
+  }
   else {
     url.searchParams.set("series", resourceId(target.seriesId));
     if (target.videoId) url.searchParams.set("video", resourceId(target.videoId));

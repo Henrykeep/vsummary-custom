@@ -9,6 +9,7 @@ import {
   ListTodo,
   BookMarked,
   CalendarClock,
+  ClipboardCheck,
   MessageSquareText,
   MoreHorizontal,
 } from "lucide-react";
@@ -33,6 +34,7 @@ export function WorkspaceToolbar({
   onOpenReviews,
   onOpenReadingMarks,
   onOpenPracticeIssues,
+  onOpenLearningEvidence,
   toolbarExtras,
   toolbarTrailing,
   toolbarButtons,
@@ -46,7 +48,7 @@ export function WorkspaceToolbar({
     appMenuTrigger.current?.focus();
     action();
   };
-  const hasLearningMenu = Boolean(onOpenReviews || onOpenReadingMarks || onOpenPracticeIssues);
+  const hasLearningMenu = Boolean(onOpenReviews || onOpenReadingMarks || onOpenPracticeIssues || onOpenLearningEvidence);
   const hasAppMenu = hasLearningMenu || Boolean(onOpenTasks || onOpenUsagePage || onToggleSettingsPanel);
   const productIdentity = brand ?? (
     <>
@@ -134,6 +136,9 @@ export function WorkspaceToolbar({
                 {onOpenPracticeIssues ? <button type="button" role="menuitem" className="workspace-toolbar-menu-item workspace-toolbar-menu-feature"
                   aria-label="练习疑问" aria-describedby={`${menuIdentity}-issues`} onClick={() => runMenuAction(onOpenPracticeIssues)}>
                   <MessageSquareText size={17} aria-hidden="true" /><span><span>练习疑问</span><small id={`${menuIdentity}-issues`}>记录题目或反馈疑问，回看依据</small></span></button> : null}
+                {onOpenLearningEvidence ? <button type="button" role="menuitem" className="workspace-toolbar-menu-item workspace-toolbar-menu-feature"
+                  aria-label="学习证据" aria-describedby={`${menuIdentity}-evidence`} onClick={() => runMenuAction(onOpenLearningEvidence)}>
+                  <ClipboardCheck size={17} aria-hidden="true" /><span><span>学习证据</span><small id={`${menuIdentity}-evidence`}>按课程查看知识目标状态与原始依据</small></span></button> : null}
               </div>
             ) : null}
             {hasLearningMenu && (onOpenTasks || onOpenUsagePage || onToggleSettingsPanel) ? <div className="my-1 h-px bg-line/70" role="presentation" /> : null}

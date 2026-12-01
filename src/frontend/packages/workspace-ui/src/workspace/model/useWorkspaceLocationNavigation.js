@@ -56,7 +56,7 @@ export function useWorkspaceLocationNavigation({ target, ready, privateReady, id
   apply.current = (request, { discardConfirmed = false } = {}) => {
     const current = live.current;
     const guard = request.guard ?? captureGuard();
-    const needsOwner = request.target?.practiceEntry || request.target?.kind === "issues";
+    const needsOwner = request.target?.practiceEntry || request.target?.kind === "issues" || request.target?.kind === "evidence";
     if (!current.ready || needsOwner && !current.privateReady) {
       history.current.waiting = { ...request, guard };
       return false;
@@ -95,7 +95,7 @@ export function useWorkspaceLocationNavigation({ target, ready, privateReady, id
     if (!state.initialized) {
       try {
         const requested = readWorkspaceLocation(window.location.href);
-        if (requested && (requested.practiceEntry || requested.kind === "issues") && !privateReady) return;
+        if (requested && (requested.practiceEntry || requested.kind === "issues" || requested.kind === "evidence") && !privateReady) return;
         state.initialized = true;
         if (requested) {
           apply.current({ target: requested, position: null, url: window.location.href, mode: "initial" });
@@ -110,7 +110,7 @@ export function useWorkspaceLocationNavigation({ target, ready, privateReady, id
     if (state.waiting) {
       const requested = state.waiting;
       if (!matchesGuard(requested.guard)) { state.waiting = null; return; }
-      if ((requested.target.practiceEntry || requested.target.kind === "issues") && !privateReady) return;
+      if ((requested.target.practiceEntry || requested.target.kind === "issues" || requested.target.kind === "evidence") && !privateReady) return;
       state.waiting = null;
       apply.current(requested);
       return;

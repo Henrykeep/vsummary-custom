@@ -1,6 +1,6 @@
 import {useWorkspaceRuntime} from "../../runtime/WorkspaceProvider";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BookMarked, CalendarClock, Captions, Check, Link2, ListTodo, LoaderCircle, MessageSquareText, RefreshCw, Search, X } from "lucide-react";
+import { BookMarked, CalendarClock, Captions, Check, ClipboardCheck, Link2, ListTodo, LoaderCircle, MessageSquareText, RefreshCw, Search, X } from "lucide-react";
 import { WorkspaceLibraryPanel } from "./WorkspaceLibraryPanel";
 import { WorkspaceVideoScopePane } from "./WorkspaceVideoScopePane";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
@@ -45,12 +45,14 @@ const WorkspaceSearchDialog = lazy(() => import("./WorkspaceSearchDialog").then(
 const WorkspaceReadingMarksDialog = lazy(() => import("./views/WorkspaceReadingMarksDialog").then(module => ({ default: module.WorkspaceReadingMarksDialog })));
 const WorkspaceSearchSourcePreview = lazy(() => import("./WorkspaceSearchSourcePreview").then(module => ({ default: module.WorkspaceSearchSourcePreview })));
 const WorkspacePracticeIssueInbox = lazy(() => import("./views/WorkspacePracticeIssueInbox").then(module => ({ default: module.WorkspacePracticeIssueInbox })));
+const WorkspaceLearningEvidenceTimeline = lazy(() => import("./views/WorkspaceLearningEvidenceTimeline").then(module => ({ default: module.WorkspaceLearningEvidenceTimeline })));
 
 const LIBRARY_SHORTCUTS = [
   { dialog: "search", method: "searchWorkspace", label: "搜索全文", icon: Search },
   { dialog: "reviews", method: "loadReviewQueue", label: "复习安排", icon: CalendarClock },
   { dialog: "marks", method: "fetchJson", label: "摘录与书签", icon: BookMarked },
   { dialog: "issues", method: "loadPracticeIssueInbox", label: "练习疑问", icon: MessageSquareText },
+  { dialog: "evidence", method: "loadLearningEvidenceTimeline", label: "学习证据", icon: ClipboardCheck },
   { dialog: "tasks", method: "loadJobs", label: "下载与生成任务", icon: ListTodo },
 ];
 
@@ -207,6 +209,8 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   const [searchSourcePreview, setSearchSourcePreview] = useState(null);
   const [lastIssueInbox, setLastIssueInbox] = useState(null);
   const [issueInboxSeed, setIssueInboxSeed] = useState(null);
+  const [lastLearningEvidence, setLastLearningEvidence] = useState(null);
+  const [learningEvidenceSeed, setLearningEvidenceSeed] = useState(null);
   const utilityReturnFocusRef = useRef(null);
   const sourcePreviewReturnFocusRef = useRef(null);
   const readingQuestionScopeRef = useRef(null);
@@ -359,6 +363,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     setSavedNavigationError("");
     if (kind === "search") setSearchSeed(restoreSearch && lastSearch?.api === api && lastSearch?.workspaceId === library?.workspace?.id ? lastSearch : null);
     if (kind === "issues") setIssueInboxSeed(restoreSearch && lastIssueInbox?.identity === navigationIdentity ? lastIssueInbox.session : null);
+    if (kind === "evidence") setLearningEvidenceSeed(restoreSearch && lastLearningEvidence?.identity === navigationIdentity ? lastLearningEvidence.session : null);
     if (chatDrawerOpen) chat.closeDrawer();
     setUtilityDialog(kind);
   }
@@ -527,6 +532,14 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     return skipGuard ? execute() : requestNavigation(execute);
   }
 
+  function openEvidenceContent(candidate, session, { isCurrent = null } = {}) {
+    if (!readerOwner || session.scope?.workspace_id !== readerOwner.workspace_id || session.scope?.actor_id !== readerOwner.actor_id) {
+      throw new Error("账号已变化，请重新读取学习证据；没有打开其他账号的记录。");
+    }
+    setLastLearningEvidence({ identity: navigationIdentity, session });
+    return openSavedContent(candidate, { isCurrent });
+  }
+
   function openIssueContent(candidate, session, { isCurrent = null } = {}) {
     if (!readerOwner || session.scope?.workspace_id !== readerOwner.workspace_id || session.scope?.actor_id !== readerOwner.actor_id) {
       throw new Error("账号已变化，请重新读取练习疑问；没有打开其他账号的记录。");
@@ -592,7 +605,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     : null;
   const citationScopeKey = `${selectedContextType}:${activeSeries?.id ?? ""}:${selectedVideo?.id ?? ""}`;
   const currentSavedContentReturn = savedContentReturn?.identity === navigationIdentity ? savedContentReturn : null;
-  const locationTarget = useMemo(() => utilityDialog === "issues" ? { kind: "issues" }
+  const locationTarget = useMemo(() => utilityDialog === "issues" ? { kind: "issues" } : utilityDialog === "evidence" ? { kind: "evidence" }
     : !activeSeries ? { kind: "library" }
     : { kind: "content", seriesId: activeSeries.id, videoId: selectedContextType === "video" ? selectedVideo?.id ?? null : null,
       toolId: activeTool === "preview" && !mediaPreviewEnabled ? "overview" : activeTool,
@@ -607,6 +620,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   useWorkspaceLocationNavigation({ target: locationTarget, ready: Boolean(library), privateReady: Boolean(readerOwner), identity: navigationIdentity, context: navigationContext,
     namespace: navigationScopeId, requestNavigation, onError: setSavedNavigationError, applyLocation: target => {
       if (target.kind === "issues") { openUtilityDialog("issues", true); return true; }
+      if (target.kind === "evidence") { openUtilityDialog("evidence", true); return true; }
       if (target.kind === "library") {
         setUtilityDialog(null);
         setPracticeEntry(null);
@@ -1189,7 +1203,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
       return null;
     }
     if (currentSavedContentReturn?.scope === citationScopeKey) {
-      const label = { reviews: "复习安排", search: "搜索结果", tasks: "下载与生成任务", marks: "摘录与书签", issues: "练习疑问" }[currentSavedContentReturn.dialog];
+      const label = { reviews: "复习安排", search: "搜索结果", tasks: "下载与生成任务", marks: "摘录与书签", issues: "练习疑问", evidence: "学习证据" }[currentSavedContentReturn.dialog];
       return <WorkspaceBackButton onClick={() => requestNavigation(() => openUtilityDialog(currentSavedContentReturn.dialog, true))} label={`返回${label}`} visibleLabel={label} compactLabel={label} variant="breadcrumb" />;
     }
     if (citationReturn?.identity === navigationIdentity && citationReturn.scope === citationScopeKey && citationReturn.targetPanelId === panelId
@@ -1418,6 +1432,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
           onOpenReviews={api.loadReviewQueue ? () => openUtilityDialog("reviews") : null}
           onOpenReadingMarks={api.fetchJson ? () => openUtilityDialog("marks") : null}
           onOpenPracticeIssues={api.loadPracticeIssueInbox ? () => openUtilityDialog("issues", true) : null}
+          onOpenLearningEvidence={api.loadLearningEvidenceTimeline ? () => openUtilityDialog("evidence", true) : null}
           isSidebarOpen={isSidebarOpen}
           onToggleSidebar={activeSeries ? () => setIsSidebarOpen(!isSidebarOpen) : null}
           onToggleChatDrawer={chatScopeActive ? chat.toggleDrawer : null}
@@ -1462,7 +1477,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                   onRetryLearningResume={learning.refreshResume}
                   learningTools={LIBRARY_SHORTCUTS.some(({ method }) => api[method]) ? <nav aria-label="学习资料工具" className="workspace-library-shortcuts">
                     {LIBRARY_SHORTCUTS.filter(({ method }) => api[method]).map(({ dialog, label, icon: Icon }) =>
-                      <button key={dialog} type="button" onClick={() => openUtilityDialog(dialog, dialog === "issues")}>
+                      <button key={dialog} type="button" onClick={() => openUtilityDialog(dialog, dialog === "issues" || dialog === "evidence")}>
                         <Icon size={16} strokeWidth={1.65} aria-hidden="true" />{label}
                       </button>)}
                   </nav> : null}
@@ -1707,6 +1722,12 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
           owner={readerOwner} storage={navigationStorage} library={library} initialSession={issueInboxSeed}
           onStartPractice={startPracticeFromUtility} startPracticeLabel={practiceStartLabel}
           onClose={() => setUtilityDialog(null)} returnFocusRef={utilityReturnFocusRef} onOpenIssue={openIssueContent} />
+      </Suspense> : null}
+      {utilityDialog === "evidence" ? <Suspense fallback={<WorkspaceLazyDialogLoadingState title="正在打开学习证据" onClose={() => setUtilityDialog(null)} />}>
+        <WorkspaceLearningEvidenceTimeline key={`${navigationScopeId}:${readerOwner?.workspace_id ?? ""}:${readerOwner?.actor_id ?? "unconfirmed"}`} open api={api}
+          owner={readerOwner} library={library} initialSession={learningEvidenceSeed}
+          onStartPractice={startPracticeFromUtility} startPracticeLabel={practiceStartLabel}
+          onClose={() => setUtilityDialog(null)} returnFocusRef={utilityReturnFocusRef} onOpenEvidence={openEvidenceContent} />
       </Suspense> : null}
       {searchSourcePreview?.api === api && searchSourcePreview.scope === citationScopeKey ? <Suspense fallback={<WorkspaceLazyDialogLoadingState title="正在读取保存原文" onClose={() => setSearchSourcePreview(null)} />}>
         <WorkspaceSearchSourcePreview open api={api} scopeKey={`${library?.workspace?.id}:${citationScopeKey}`}
