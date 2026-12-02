@@ -331,7 +331,7 @@ def backup_preflight(*, app_root: Path, data_root: Path, mysql_home: Path, desti
         values = [relation["same_physical_disk"] for relation in relations.values()]
         same = True if any(value is True for value in values) else (False if values and all(value is False for value in values) else None)
         known = bool(relations) and all(relation["source_disk_known"] and relation["destination_disk_known"] for relation in relations.values())
-        reasons = "；".join(relation["reason"] for relation in relations.values())
+        reasons = "；".join(dict.fromkeys(relation["reason"] for relation in relations.values()))
         device = {"relations": relations, "same_physical_disk": same, "source_disk_known": known,
             "destination_disk_known": bool(relations) and all(relation["destination_disk_known"] for relation in relations.values()),
             "reason": reasons or "未比较物理磁盘。"}

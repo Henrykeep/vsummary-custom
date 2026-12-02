@@ -58,6 +58,8 @@ class BackupPreflightTests(unittest.TestCase):
             result = self.call()
         self.assertTrue(result["destination"]["same_physical_disk"])
         self.assertTrue(any("同一块物理磁盘" in warning for warning in result["warnings"]))
+        self.assertEqual(set(result["destination"]["device"]["relations"]), {"data_root", "app_root"})
+        self.assertEqual(result["destination"]["device"]["reason"].count("同一块物理磁盘"), 1)
         check = next(item for item in result["checks"] if item["id"] == "physical_disk")
         self.assertEqual(check["state"], "warn")
 
