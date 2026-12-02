@@ -12,6 +12,7 @@ from backend.video_summary.library.models import (
     TranscriptSegmentDTO,
     VideoTranscriptDTO,
 )
+from backend.video_summary.library.classroom_notes import build_classroom_notes_structure
 from backend.video_summary.library.note_images import parse_note_image_markers
 
 
@@ -36,11 +37,27 @@ class NoteVisualIllustrationTests(unittest.TestCase):
         original = "# 课程\n\n画面分层展示接口。[1]\n这段解释继续说明层次关系。\n\n## 下一节\n\n原文。"
         note = self.make_note(original)
         result = self.finish(note)
-        expected = original.replace("层次关系。", "层次关系。\n\n[[IMG:28.642]]")
+        expected = original.replace("层次关系。", "层次关系。\n\n[[IMG:28.642]] 上层接口与底层实现分层展示。")
         self.assertEqual(result.content, expected)
         self.assertEqual(result.citations, note.citations)
         self.assertEqual(result.visual_evidence, note.visual_evidence)
         self.assertEqual(self.finish(result), result)
+
+    def test_auto_inserted_image_reuses_verified_visual_evidence_as_caption(self):
+        note = self.make_note("# 课程\n\n画面分层展示接口。[1]")
+        result = self.finish(note)
+        self.assertIn("[[IMG:28.642]] 上层接口与底层实现分层展示。", result.content)
+        document = build_classroom_notes_structure(title="课程", markdown=result.content)
+        self.assertEqual(document["images"][0]["caption"], "上层接口与底层实现分层展示。")
+
+    def test_existing_bare_image_marker_reuses_verified_visual_evidence_as_caption(self):
+        note = self.make_note("# 课程\n\n画面分层展示接口。[1]\n\n[[IMG:28.642]]")
+        result = self.finish(note)
+        self.assertEqual(
+            result.content,
+            "# 课程\n\n画面分层展示接口。[1]\n\n[[IMG:28.642]] 上层接口与底层实现分层展示。",
+        )
+        self.assertEqual(result.content.count("[[IMG:"), 1)
 
     def test_mode_and_image_limit_are_respected(self):
         for options in ({"mode": "off"}, {"limit": 0}):
@@ -52,7 +69,15 @@ class NoteVisualIllustrationTests(unittest.TestCase):
         for image, limit, gap in (("28.642", 10, 0), ("30", 10, 5), ("70", 1, 0)):
             with self.subTest(image=image, limit=limit, gap=gap):
                 note = self.make_note(f"# 课程\n\n接口关系。[1]\n\n[[IMG:{image}]]", limit=limit, gap=gap)
-                self.assertEqual(self.finish(note), note)
+                result = self.finish(note)
+                self.assertEqual([marker.seconds for marker in parse_note_image_markers(result.content)], [float(image)])
+                if image == "28.642":
+                    self.assertEqual(
+                        result.content,
+                        note.content.replace("[[IMG:28.642]]", "[[IMG:28.642]] 上层接口与底层实现分层展示。"),
+                    )
+                else:
+                    self.assertEqual(result, note)
 
     def test_unrelated_visual_evidence_and_transcript_citation_do_not_add_images(self):
         note = self.make_note(citations=[{"citation_id": 1, "source_type": "transcript", "timestamp_seconds": 10}])
@@ -85,7 +110,7 @@ class NoteVisualIllustrationTests(unittest.TestCase):
         result = self.finish(note)
         self.assertEqual(
             result.content,
-            "# 课程\n\n第一处 [1]。\n\n[[IMG:28.642]]\n\n第二处 [1]。",
+            "# 课程\n\n第一处 [1]。\n\n[[IMG:28.642]] 上层接口与底层实现分层展示。\n\n第二处 [1]。",
         )
         self.assertEqual([marker.seconds for marker in parse_note_image_markers(result.content)], [28.642])
 
@@ -98,7 +123,10 @@ class NoteVisualIllustrationTests(unittest.TestCase):
         note = self.make_note(text, citations=citations, evidence=evidence, limit=2)
         result = self.finish(note)
         self.assertEqual([marker.seconds for marker in parse_note_image_markers(result.content)], [28.642, 70.5])
-        self.assertEqual(result.content.replace("\n\n[[IMG:28.642]]", "").replace("\n\n[[IMG:70.5]]", ""), text)
+        self.assertEqual(
+            result.content.replace("\n\n[[IMG:28.642]] 可确认画面0", "").replace("\n\n[[IMG:70.5]] 可确认画面2", ""),
+            text,
+        )
         result = self.finish(note, duration=20)
         self.assertEqual(result.content, text)
 
@@ -106,7 +134,10 @@ class NoteVisualIllustrationTests(unittest.TestCase):
         text = "# 课程\r\n\r\n画面。[1]\r\n\r\n[[IMG:999]]"
         note = self.make_note(text, limit=1)
         result = self.finish(note)
-        self.assertEqual(result.content, text.replace("画面。[1]", "画面。[1]\r\n\r\n[[IMG:28.642]]"))
+        self.assertEqual(
+            result.content,
+            text.replace("画面。[1]", "画面。[1]\r\n\r\n[[IMG:28.642]] 上层接口与底层实现分层展示。"),
+        )
 
 
 if __name__ == "__main__":

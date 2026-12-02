@@ -166,7 +166,7 @@ class CitationAndVisualQualityRegressionTests(unittest.TestCase):
 
         self.assertEqual([marker.seconds for marker in markers], [28.642])
         self.assertEqual(
-            result.content.replace("\n\n[[IMG:28.642]]", ""),
+            result.content.replace("\n\n[[IMG:28.642]] 架构图分别展示发布者与订阅者。", ""),
             content,
         )
 
