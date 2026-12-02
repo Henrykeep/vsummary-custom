@@ -19,6 +19,8 @@ vMAJOR.MINOR.PATCH[.HOTFIX][-alpha[.N]|-beta[.N]|-rc[.N]|-hotfix[.N]]
 前端的 `src/frontend/package.json`、`packages/workspace-ui/package.json`
 是 npm 包版本，和 Pack 版本相互独立，不要一起改。
 
+仓库通过 `.gitattributes` 固定 LF；提交前确认 `git diff` 没有整文件换行差异。
+
 ## 检查
 
 ```powershell
