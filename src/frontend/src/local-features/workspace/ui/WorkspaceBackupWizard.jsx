@@ -808,6 +808,53 @@ export function WorkspaceBackupWizard({
                     <span className="workspace-backup-fact-value workspace-backup-fact-mono">{restorePreview.destination}</span>
                     <span className="text-[11.5px] text-subtle">要求为空目录 · 不触碰现役工作区</span>
                   </div>
+                  <div className="workspace-backup-fact" data-testid="restore-capacity-facts">
+                    <span className="workspace-backup-fact-label">演练容量核对</span>
+                    <span className="workspace-backup-fact-value tabular-nums">
+                      {restorePreview.capacity.requiredBytes == null || restorePreview.capacity.freeBytes == null
+                        ? "未取得容量核对结果"
+                        : restorePreview.capacity.isSufficient
+                          ? `需要 ${formatBackupBytes(restorePreview.capacity.requiredBytes)}，可用 ${formatBackupBytes(restorePreview.capacity.freeBytes)}`
+                          : `空间不足：需要 ${formatBackupBytes(restorePreview.capacity.requiredBytes)}，可用 ${formatBackupBytes(restorePreview.capacity.freeBytes)}，还差 ${formatBackupBytes(restorePreview.capacity.shortfallBytes)}`}
+                    </span>
+                    <span className="text-[11.5px] text-subtle">只读预估 · 不会创建或写入演练目录</span>
+                  </div>
+                  <div className="workspace-backup-fact" data-testid="restore-version-facts">
+                    <span className="workspace-backup-fact-label">版本与源码基线</span>
+                    <span className="workspace-backup-fact-value">
+                      {restorePreview.versions.archivedAppVersion || "未取得归档应用版本"}
+                      {" · Schema "}
+                      {restorePreview.versions.archivedSchema || "未知"}
+                    </span>
+                    <span className="text-[11.5px] text-subtle">
+                      {restorePreview.versions.sourceFingerprintsMatch === true &&
+                       restorePreview.versions.mysqlBinaryMatches === true &&
+                       restorePreview.versions.appVersionMatches === true
+                        ? "源码、MySQL 与应用版本已匹配"
+                        : restorePreview.versions.sourceFingerprintsMatch === false ||
+                          restorePreview.versions.mysqlBinaryMatches === false ||
+                          restorePreview.versions.appVersionMatches === false
+                          ? "版本基线不匹配，必须先选择与归档对应的源码与运行时"
+                          : "未取得完整的版本匹配结果"}
+                      {restorePreview.versions.isolatedUpgradeRequired === true
+                        ? "；归档 schema 落后于对应源码，演练中需先隔离迁移"
+                        : ""}
+                    </span>
+                  </div>
+                  <div className="workspace-backup-fact" data-testid="restore-credential-facts">
+                    <span className="workspace-backup-fact-label">凭据作用域与恢复边界</span>
+                    <span className="workspace-backup-fact-value">
+                      {restorePreview.credentials.scopeLabel || "未取得凭据作用域"}
+                    </span>
+                    <span className="text-[11.5px] text-subtle">
+                      {restorePreview.credentials.sameWindowsUser === true
+                        ? "当前 Windows 用户身份与备份一致；仍需在隔离演练中验证实际解密。"
+                        : restorePreview.credentials.sameWindowsUser === false
+                          ? "备份属于其他 Windows 用户：不能直接恢复启动，必须重新绑定凭据。"
+                          : "未取得 Windows 用户身份比较结果。"}
+                      {restorePreview.credentials.action ? ` ${restorePreview.credentials.action}` : ""}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="workspace-backup-split">

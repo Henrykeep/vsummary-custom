@@ -239,6 +239,9 @@ class BackupPreflightApiTests(unittest.TestCase):
         self.assertEqual(body["mode"], "independent_rehearsal_workspace")
         self.assertFalse(body["overwrites_existing"])
         self.assertFalse(body["executes_restore"])
+        self.assertGreater(body["capacity"]["required_bytes"], 0)
+        self.assertTrue(body["versions"]["source_fingerprints_match"])
+        self.assertFalse(body["credentials"]["decrypted"])
         self.assertFalse(destination.exists())
 
     def test_missing_workspace_blob_root_is_a_clear_conflict(self):

@@ -115,6 +115,29 @@ function makeRestorePreviewFixture(overrides = {}) {
     state: "ready_for_isolated_rehearsal",
     plan_state: "ready_no_execution",
     archive_integrity_verified: true,
+    capacity: {
+      required_bytes: Math.round(2.0 * 1024 ** 3),
+      free_bytes: Math.round(3.0 * 1024 ** 3),
+    },
+    versions: {
+      archived_app_version: "1.4.2",
+      provided_app_version: "1.4.2",
+      archived_schema: "20261201_001",
+      archived_migration_head: "20261201_001",
+      candidate_migration_head: "20261201_001",
+      source_fingerprints_match: true,
+      mysql_binary_matches: true,
+      app_version_matches: true,
+      isolated_upgrade_required: false,
+      manifest_never_rewritten: true,
+    },
+    credentials: {
+      scope: "windows_current_user_dpapi",
+      same_windows_user: true,
+      decrypted: false,
+      cross_user_automatic_restore_supported: false,
+      action: "在隔离演练中验证当前用户可解密。",
+    },
     coverage: {
       database: "full_physical",
       blobs: "all_files_including_staging",
@@ -257,6 +280,10 @@ describe("WorkspaceBackupWizard", () => {
 
     await waitFor(() => expect(screen.getByTestId("restore-preview-verdict")).toHaveTextContent("独立演练方案已就绪"));
     expect(screen.getByTestId("restore-post-backup-notice")).toHaveTextContent("备份后新增的记录不会自动回到旧副本");
+    expect(screen.getByTestId("restore-capacity-facts")).toHaveTextContent("需要 2.00 GiB，可用 3.00 GiB");
+    expect(screen.getByTestId("restore-version-facts")).toHaveTextContent("源码、MySQL 与应用版本已匹配");
+    expect(screen.getByTestId("restore-credential-facts")).toHaveTextContent("当前 Windows 用户身份与备份一致");
+    expect(screen.getByTestId("restore-credential-facts")).toHaveTextContent("在隔离演练中验证当前用户可解密");
     expect(screen.getByTestId("restore-coverage-included")).toHaveTextContent("物理数据库");
     expect(screen.getByTestId("restore-coverage-included")).toHaveTextContent("受管媒体与附件");
     expect(screen.getByTestId("restore-coverage-excluded")).toHaveTextContent("浏览器登录 Cookie");

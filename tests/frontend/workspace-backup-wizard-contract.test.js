@@ -117,6 +117,29 @@ function makeValidRestorePreview(overrides = {}) {
     state: "ready_for_isolated_rehearsal",
     plan_state: "ready_no_execution",
     archive_integrity_verified: true,
+    capacity: {
+      required_bytes: Math.round(2.0 * 1024 ** 3),
+      free_bytes: Math.round(3.0 * 1024 ** 3),
+    },
+    versions: {
+      archived_app_version: "1.4.2",
+      provided_app_version: "1.4.2",
+      archived_schema: "20261201_001",
+      archived_migration_head: "20261201_001",
+      candidate_migration_head: "20261201_001",
+      source_fingerprints_match: true,
+      mysql_binary_matches: true,
+      app_version_matches: true,
+      isolated_upgrade_required: false,
+      manifest_never_rewritten: true,
+    },
+    credentials: {
+      scope: "windows_current_user_dpapi",
+      same_windows_user: true,
+      decrypted: false,
+      cross_user_automatic_restore_supported: false,
+      action: "在隔离演练中验证当前用户可解密。",
+    },
     coverage: {
       database: "full_physical",
       blobs: "all_files_including_staging",
@@ -194,6 +217,28 @@ describe("backupWizardContract", () => {
     expect(normalized.overwritesExisting).toBe(false);
     expect(normalized.oneClickOverwrite).toBe(false);
     expect(normalized.postBackupRecordsNotice).toBe(POST_BACKUP_RECORDS_NOTICE);
+    expect(normalized.capacity).toEqual({
+      requiredBytes: Math.round(2.0 * 1024 ** 3),
+      freeBytes: Math.round(3.0 * 1024 ** 3),
+      shortfallBytes: null,
+      isSufficient: true,
+    });
+    expect(normalized.versions).toMatchObject({
+      archivedAppVersion: "1.4.2",
+      archivedSchema: "20261201_001",
+      sourceFingerprintsMatch: true,
+      mysqlBinaryMatches: true,
+      appVersionMatches: true,
+      isolatedUpgradeRequired: false,
+    });
+    expect(normalized.credentials).toMatchObject({
+      scope: "windows_current_user_dpapi",
+      sameWindowsUser: true,
+      decrypted: false,
+      crossUserAutomaticRestoreSupported: false,
+      action: "在隔离演练中验证当前用户可解密。",
+    });
+    expect(normalized.credentials.scopeLabel).toContain("DPAPI");
     expect(normalized.coverageIncluded.map((item) => item.label)).toContain("物理数据库");
     expect(normalized.coverageExcluded.map((item) => item.label)).toContain("登录会话（Cookie）");
 
@@ -201,6 +246,25 @@ describe("backupWizardContract", () => {
     expect(() => normalizeRestorePreviewResponse(makeValidRestorePreview({ overwrites_existing: true }))).toThrow(/安全边界/);
     expect(() => normalizeRestorePreviewResponse(makeValidRestorePreview({ creates_new_workspace: false }))).toThrow(/安全边界/);
     expect(() => normalizeRestorePreviewResponse(makeValidRestorePreview({ mode: "overwrite_active" }))).toThrow(/安全边界/);
+  });
+
+  it("keeps restore capacity, version, and credential facts unknown when a blocked preview omits them", () => {
+    const normalized = normalizeRestorePreviewResponse(makeValidRestorePreview({
+      state: "blocked_no_execution",
+      capacity: undefined,
+      versions: undefined,
+      credentials: undefined,
+    }));
+    expect(normalized.capacity).toEqual({
+      requiredBytes: null,
+      freeBytes: null,
+      shortfallBytes: null,
+      isSufficient: null,
+    });
+    expect(normalized.versions.sourceFingerprintsMatch).toBeNull();
+    expect(normalized.versions.archivedAppVersion).toBeNull();
+    expect(normalized.credentials.sameWindowsUser).toBeNull();
+    expect(normalized.credentials.scopeLabel).toBeNull();
   });
 
   it("separates included vs excluded coverage keys accurately", () => {

@@ -226,7 +226,7 @@
 | X3 | 备份向导默认盘符与「不擅自选新盘符」冲突 | `cookie-continuation-20261122.md` 第 13 行；`workspace-recovery-guide.md` 第 11 行「工具不自动选择 E／F」 | `backupWizardContract.js:106-132` 硬编码默认 `E:\cookie-backups\...` 并提供 E/F/D 预设；后端本身不选盘，但前端默认值可能指向不存在的盘 | 真实冲突/体验风险 |
 | X4 | 备份测试数量 | `backup-wizard-preflight-20261202.md:85` 写「共 18 项」 | `tests/test_backup_preflight.py` 实际 20 个 `test_` 方法 | 计数过时 |
 | X5 | 备份 preflight 文档称前端未接入 | `backup-wizard-preflight-20261202.md:112` | `WorkspaceBackupWizard.jsx` 已调用 `/api/backup/preflight` 与 `/api/backup/restore-preview`（`backupWizardApi.js:66-100`） | 时间性/错误陈述 |
-| X6 | 恢复预览前端丢弃结构化字段 | 后端恢复计划包含 `versions`/`capacity`/`credentials`（`workspace_recovery.py:178`） | 前端恢复 normalizer 只保留 coverage/device/blockers/warnings/steps，未展示版本匹配、容量与凭据范围（`backupWizardContract.js:386-427`） | 实现缺口 |
+| X6 | 恢复预览前端丢弃结构化字段 | 已修复（2026-12-02） | normalizer 保留 `capacity`/`versions`/`credentials` 并在预览显示；缺失字段按未知处理，不伪造通过。见 `docs/restore-preview-facts-20261202.md` | 实现缺口 → 已修复 |
 | X7 | 首屏性能证据过期 | 文档写主入口 839.36 kB、gzip 244.56 kB、有 >500 kB 告警 | 当前 `dist/index.html → index-B2nIteY8.js` 为 406,053 B，无 >500 kB 分块；`docs/first-screen-performance-20261202.md:108-120` | 时间性 |
 | X8 | 全量测试「已验」与当前已知失败 | `cookie-continuation-20261122.md` 验收清单 [x] | `docs/saved-source-projection-20261202.md:106` 与 `docs/practice-review-diff-20261202.md:36` 均记录 `workspace-review-conflict-freshness.test.jsx` 因硬编码 `2026-12-02T01:00:00Z` 在当天晚些时候失败；属于时间相关测试，不是功能回归 | 时间相关测试 |
 | X9 | 验证数字过期 | 11-22 文档写前端 85 文件/1491 用例、后端 419/419 等 | 后续文档已达 151/152 文件、约 2782 用例、后端 1913/1919 等；数字随新增测试变化 | 时间性 |

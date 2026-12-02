@@ -90,6 +90,10 @@ function asOptionalFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+function asOptionalBoolean(value) {
+  return value === true ? true : value === false ? false : null;
+}
+
 function asStringArray(value, fallback = []) {
   if (!Array.isArray(value)) return fallback;
   return value.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean);
@@ -390,6 +394,15 @@ export function normalizeRestorePreviewResponse(raw) {
   const coverageSummary = describeRestoreCoverage(coverage);
   const notIncluded = asStringArray(raw.not_included);
   const deviceRelation = normalizeDeviceRelation(raw.device_relation);
+  const rawCapacity = isPlainObject(raw.capacity) ? raw.capacity : {};
+  const requiredBytes = asOptionalFiniteNumber(rawCapacity.required_bytes);
+  const freeBytes = asOptionalFiniteNumber(rawCapacity.free_bytes);
+  const shortfallBytes = requiredBytes != null && freeBytes != null && freeBytes < requiredBytes
+    ? requiredBytes - freeBytes
+    : null;
+  const rawVersions = isPlainObject(raw.versions) ? raw.versions : {};
+  const rawCredentials = isPlainObject(raw.credentials) ? raw.credentials : {};
+  const credentialScope = asOptionalString(rawCredentials.scope);
 
   return {
     formatVersion: asOptionalFiniteNumber(raw.format_version) ?? 1,
@@ -415,6 +428,32 @@ export function normalizeRestorePreviewResponse(raw) {
     coverage,
     coverageIncluded: coverageSummary.included,
     coverageExcluded: coverageSummary.excluded,
+    capacity: {
+      requiredBytes,
+      freeBytes,
+      shortfallBytes,
+      isSufficient: requiredBytes != null && freeBytes != null ? freeBytes >= requiredBytes : null,
+    },
+    versions: {
+      archivedAppVersion: asOptionalString(rawVersions.archived_app_version),
+      providedAppVersion: asOptionalString(rawVersions.provided_app_version),
+      archivedSchema: asOptionalString(rawVersions.archived_schema),
+      archivedMigrationHead: asOptionalString(rawVersions.archived_migration_head),
+      candidateMigrationHead: asOptionalString(rawVersions.candidate_migration_head),
+      sourceFingerprintsMatch: asOptionalBoolean(rawVersions.source_fingerprints_match),
+      mysqlBinaryMatches: asOptionalBoolean(rawVersions.mysql_binary_matches),
+      appVersionMatches: asOptionalBoolean(rawVersions.app_version_matches),
+      isolatedUpgradeRequired: asOptionalBoolean(rawVersions.isolated_upgrade_required),
+      manifestNeverRewritten: asOptionalBoolean(rawVersions.manifest_never_rewritten),
+    },
+    credentials: {
+      scope: credentialScope,
+      scopeLabel: credentialScope ? formatCredentialScope(credentialScope) : null,
+      sameWindowsUser: asOptionalBoolean(rawCredentials.same_windows_user),
+      decrypted: rawCredentials.decrypted === true,
+      crossUserAutomaticRestoreSupported: rawCredentials.cross_user_automatic_restore_supported === true,
+      action: asOptionalString(rawCredentials.action) ?? "",
+    },
     deviceRelation,
     isSamePhysicalDisk: deviceRelation?.samePhysicalDisk === true,
     isPhysicalDiskUnknown: deviceRelation != null && deviceRelation.samePhysicalDisk === null,
