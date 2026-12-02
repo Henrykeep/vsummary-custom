@@ -6,6 +6,7 @@ import { useWorkspaceNavigationGuard } from "../shared/useWorkspaceNavigationGua
 import { practiceIssueActions, practiceIssueReasonError } from "../../model/practiceIssues";
 import { WorkspaceDisclosure } from "../shared/WorkspaceDisclosure";
 import { WorkspaceMarkdownMessage } from "../shared/WorkspaceMarkdownMessage";
+import { SavedSourceSnapshotProjection } from "./SavedSourceSnapshotProjection";
 
 const TARGET_LABELS = { question: "题目表达", reference: "参考回答", grading: "评阅意见" };
 const STATE_LABELS = { pending: "待核对", confirmed: "本人已确认", dismissed: "本人暂不采纳" };
@@ -49,7 +50,14 @@ function PracticeIssueSnapshot({ issue }) {
       {saved.reference_visible && reference ? <div className="mt-4"><h5 className="text-[13px] font-medium text-subtle">当时的参考回答</h5><div className="mt-1.5 text-[15px] leading-relaxed text-body"><WorkspaceMarkdownMessage content={reference} /></div></div> : null}
       <CompleteSnapshot label="完整原题快照" value={saved.question} />
       {saved.reference_visible && result ? <CompleteSnapshot label="完整原始批改记录（不作为当前成绩）" value={result} /> : null}
-      {saved.reference_visible && saved.source_snapshot ? <CompleteSnapshot label="完整来源快照" value={saved.source_snapshot} /> : null}
+      {saved.reference_visible && saved.source_snapshot ? (
+        <SavedSourceSnapshotProjection
+          label="完整来源快照"
+          sourceSnapshot={saved.source_snapshot}
+          referenceVisible={saved.reference_visible}
+          practiceTitle={saved.practice.title}
+        />
+      ) : null}
     </div> : null}
   </WorkspaceDisclosure>;
 }
