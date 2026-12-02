@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -116,6 +117,50 @@ class VisualFramePoolTests(unittest.TestCase):
         derivative = prepare_model_input_image(source)
         with Image.open(derivative) as image:
             self.assertEqual(image.size, (720, 480))
+
+    def test_model_input_temp_write_survives_real_attempt_hierarchy_path_length(self):
+        grids = (self.root / "attempts" / "01M8TVXKT2ME2PQTX11E5AAKVG"
+            / "TdLD32KEXj6SS2Xlk9u7vA48v5VGk0R9dFRgVjY9GQ0" / "jobs"
+            / "01M7N9SDTT0WWZ3G0ZVSBN0HME" / "visual_frame_pool" / "grid-v2-20" / "grids")
+        grids.mkdir(parents=True)
+        source = grids / "grid-01.jpg"
+        image = Image.new("RGB", (3840, 2244), (230, 225, 210))
+        ImageDraw.Draw(image).rectangle((0, 0, 99, 99), fill=(240, 20, 20))
+        image.save(source, quality=95)
+        source_bytes = source.read_bytes()
+        source_mtime = source.stat().st_mtime_ns
+
+        cache_dir = grids / "model-inputs-v1"
+        cache_dir.mkdir()
+        old_temporary = cache_dir / f".grid-01-{'a' * 20}-{'b' * 32}.tmp.jpg"
+        if os.name == "nt":
+            self.assertGreaterEqual(len(str(old_temporary)), 260)
+
+        temporary_paths = []
+        real_save = Image.Image.save
+
+        def save_and_assert_parent(image, fp, *args, **kwargs):
+            temporary_path = Path(fp)
+            self.assertTrue(temporary_path.parent.is_dir(), "temporary parent must exist before save")
+            self.assertEqual(temporary_path.parent, cache_dir)
+            temporary_paths.append(temporary_path)
+            return real_save(image, fp, *args, **kwargs)
+
+        with patch.object(Image.Image, "save", new=save_and_assert_parent):
+            derivative = prepare_model_input_image(source)
+
+        self.assertEqual(len(temporary_paths), 1)
+        self.assertTrue(temporary_paths[0].parent.is_dir())
+        self.assertLess(len(str(temporary_paths[0])), 260)
+        self.assertEqual(derivative.parent, cache_dir)
+        self.assertTrue(derivative.is_file())
+        self.assertEqual(list(cache_dir.glob("*.tmp.jpg")), [])
+        self.assertEqual(source.read_bytes(), source_bytes)
+        self.assertEqual(source.stat().st_mtime_ns, source_mtime)
+        with Image.open(derivative) as saved:
+            self.assertEqual(saved.format, "JPEG")
+            self.assertEqual(saved.size, (2560, 1496))
+            saved.verify()
 
     def test_model_input_cache_refuses_the_system_drive(self):
         source = Path("C:/never-create-model-input-cache.jpg")

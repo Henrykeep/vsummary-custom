@@ -132,12 +132,14 @@
 
 - 本次新增测试：13 passed, 8 subtests passed（`tests/test_ai_summary_pipeline.py`、`tests/test_classroom_notes_contract.py`）
 - 核心回归 10 个模块：133 passed, 138 subtests passed（提交后 HEAD 重跑）
-- 后端全量 pytest（最终工作区，含本轮新增的成对质量测试 7 项与并行任务既有用例）：1926 passed, 4 warnings, 2700 subtests passed, 0 failures / 0 errors，耗时 1847.28 秒（30:47）。
+- 后端全量 pytest（最终工作区，含本轮新增的成对质量测试与视觉帧长路径回归）：1927 passed, 4 warnings, 2700 subtests passed, 0 failures / 0 errors，耗时 1887.24 秒（31:27）；日志 `.cache/pytest-logs/full-real-fix-20261202.clean.log`。
+- 模型输入缓存长路径回归：`tests/test_visual_frame_pool.py` 17 passed, 5 subtests passed；新增用例使用真实 `attempts/.../grid-v2-20/grids/model-inputs-v1` 层级，Windows 下旧式临时路径长度 ≥260 字符，新式临时路径 <260 字符，并在真实 JPEG 写入时断言临时文件父目录存在。
+- 真实课程 `class_notes` 端到端（job `01M8TZ6WNM3CD1ME0XBCGH62Q8`，checkpoint 自引用、非历史任务复用）：summary 287.131 秒、mindmap 83.391 秒、knowledge_cards 383.402 秒，总计 753.961 秒（12:33）；3/3 阶段 succeeded，结构化摘要 11403 字符、思维导图 JSON 16137 字符、知识卡片 24 张。`job-final.json` 与 `status-final.json` 的 `results`、`stages` 逐项相等。证据目录 `.cache/quality-tests/class-notes-real-20261202/`。
 - 前端定向测试：3 files / 28 tests passed（`tests/frontend/ai-summary-pipeline-contract.test.jsx`、`tests/frontend/workspace-ai-summary-pipeline-and-resume.test.jsx`、`tests/frontend/workspace-summary-modes.test.jsx`），其中新增契约测试 4 项。
 - 全量 Vitest：149 files / 2764 tests；本轮两次运行分别为 2754 passed / 10 failed 与 2759 passed / 5 failed（其它 agent 并行改动期间结果有波动），失败均来自 `workspace-location-sharing`、`workspace-reading-*`、`workspace-saved-content-navigation`、`workspace-summary-style-scope` 等在途页面/布局用例，不涉及 `aiSummaryPipeline.js` 及本次新增用例。
 - 前端构建：`npm run build` 成功；`http://127.0.0.1:4173/` 返回 HTTP 200，并引用本次构建的 `index-VsxJ0X-L.js`。
 - 截图：`docs/ai-summary-pipeline-progress-20261202.png`、`docs/ai-summary-pipeline-retry-20261202.png`。
-- 覆盖：阶段顺序与结果持久化、跨进程续跑、失败阶段重试、取消后续跑、统一状态 payload、`class_notes` prompt/结构化内容/迁移、摘要持久化与读取、发布工作流、Markdown 导出、图片合同等。
+- 覆盖：阶段顺序与结果持久化、跨进程续跑、失败阶段重试、取消后续跑、统一状态 payload、`class_notes` prompt/结构化内容/迁移、摘要持久化与读取、发布工作流、Markdown 导出、图片合同、Windows 260 字符临时路径等。
 
 ## 前端合同
 
@@ -152,8 +154,8 @@
 
 ## 未覆盖项
 
-- 全量后端 pytest 已执行并清零（最终工作区）：1926 passed, 2700 subtests passed, 4 warnings, 0 failures / 0 errors，耗时 1847.28 秒（30:47）；`tests/test_learning_evidence_timeline.py` 等长跑模块已纳入，不再存在“全量未跑”项。
-- 未验证真实模型供应商网络调用；测试使用离线/模拟 gateway，全量测试使用 SQLite 等隔离存储，未做真实 MySQL 生产库压力测试。
+- 全量后端 pytest 已执行并清零（最终工作区）：1927 passed, 2700 subtests passed, 4 warnings, 0 failures / 0 errors，耗时 1887.24 秒（31:27）；`tests/test_learning_evidence_timeline.py` 等长跑模块已纳入，不再存在“全量未跑”项。
+- 真实模型供应商网络调用已完成一次单课程 `class_notes` 验收（summary/mindmap/knowledge_cards 均成功）；仍未验证真实 MySQL 生产库、并发生产负载、强制终止进程后的续跑恢复，也不代表其它模板、供应商或模型路由的生成质量。
 - 前端本轮没有重跑全量 Vitest；此前定向 AI 概括测试为绿，但页面布局/导航/阅读选区仍有并行改动，不能把后端全量绿写成前端全量通过。
 - 截图使用临时未提交的浏览器渲染 harness（真实 `WorkspacePipelineProgressBar` 组件），主应用预览已在 `127.0.0.1:4173` 验证 HTTP 200。
 
@@ -161,4 +163,4 @@
 
 - `workspaceContentActions.onRetryPipelineStage` 仍位于其它 agent 负责的 UI 控制器范围内，当前只识别 `ai_summary | mindmap | knowledge_cards`；若后续把新 `summary` 阶段直接接到该回调，需要在控制器中补一个 `summary` 分支（本次按边界未改该文件）。
 - `GET /api/jobs/{job_id}` 的流水线 `pipeline.results` 现已与 `/ai-summary/pipeline/status` 共用 `load_pipeline_stage_results`，后者有路由测试保证两个 payload 的阶段结果逐项相等；后续若增加阶段，只需扩展该共享适配器，不要再按入口复制结果解析。
-- 仍需在受控环境补一次真实模型 + 真实 MySQL + 真实进程中断后的续跑验收；当前提交的绿灯证明离线合同、持久化和路由语义，不证明供应商生成质量或生产负载下的故障恢复。
+- 仍需在受控环境补真实 MySQL、并发生产负载和强制进程中断后的续跑验收；真实供应商单课程绿灯不能替代生产库与故障恢复验证。

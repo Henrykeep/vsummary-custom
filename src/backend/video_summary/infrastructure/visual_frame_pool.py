@@ -88,8 +88,9 @@ def prepare_model_input_image(image_path: Path) -> Path:
     if _valid_model_input_image(cache_path, expected_size):
         return cache_path
 
-    temporary = cache_dir / f".{cache_path.stem}-{uuid4().hex}.tmp.jpg"
-    require_cache_path(source.parent, temporary)
+    temporary = cache_dir / f".{uuid4().hex[:16]}.tmp.jpg"
+    temporary.parent.mkdir(parents=True, exist_ok=True)
+    temporary = require_cache_path(source.parent, temporary)
     try:
         with Image.open(source) as image:
             image.load()
