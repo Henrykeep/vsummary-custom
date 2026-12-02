@@ -269,8 +269,8 @@ function OutlineList({ label, items, activeItemId, progress = null, onSelect, sc
             {showProgress ? <span className="font-mono text-[11px] font-medium tabular-nums text-subtle">{progress}%</span> : null}
           </div>
           {showProgress ? (
-            <div className="mt-2 h-px w-full overflow-hidden bg-line-soft" aria-hidden="true">
-              <div className="h-full bg-accent transition-[width] duration-[120ms] ease-out" style={{ width: `${progress}%` }} />
+            <div className="mt-2 h-[2px] w-full overflow-hidden rounded-full bg-softer" aria-hidden="true">
+              <div className="h-full rounded-full bg-accent transition-[width] duration-[120ms] ease-out" style={{ width: `${progress}%` }} />
             </div>
           ) : null}
         </div>

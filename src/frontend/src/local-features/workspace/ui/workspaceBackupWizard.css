@@ -245,7 +245,7 @@
 
 .workspace-backup-metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -315,12 +315,18 @@
   font-size: 13px;
   font-weight: 500;
   line-height: 1.5;
-  word-break: break-all;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .workspace-backup-fact-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.workspace-backup-fact-wide {
+  grid-column: 1 / -1;
 }
 
 .workspace-backup-check-list {
@@ -591,6 +597,12 @@
 
 @media (max-width: 640px) {
   .workspace-backup-steps {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .workspace-backup-metric-grid {
     grid-template-columns: 1fr;
   }
 }

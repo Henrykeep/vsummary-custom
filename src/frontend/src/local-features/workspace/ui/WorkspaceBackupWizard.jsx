@@ -838,7 +838,7 @@ export function WorkspaceBackupWizard({
                         : ""}
                     </span>
                   </div>
-                  <div className="workspace-backup-fact" data-testid="restore-credential-facts">
+                  <div className="workspace-backup-fact workspace-backup-fact-wide" data-testid="restore-credential-facts">
                     <span className="workspace-backup-fact-label">凭据作用域与恢复边界</span>
                     <span className="workspace-backup-fact-value">
                       {restorePreview.credentials.scopeLabel || "未取得凭据作用域"}

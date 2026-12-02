@@ -684,15 +684,33 @@
   border-bottom: 1px solid rgb(var(--line-soft));
   padding: 0.68rem 0.85rem;
   text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .markdown-body th {
   border-bottom: 1px solid rgb(var(--line));
-  background: transparent;
+  background: rgb(var(--sunken) / 0.65);
   font-size: 0.82em;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: rgb(var(--subtle));
+  word-break: keep-all;
+}
+
+.markdown-body td:first-child {
+  min-width: 5.5em;
+  font-weight: 500;
+  color: rgb(var(--strong));
+  word-break: keep-all;
+}
+
+.markdown-body tbody tr {
+  transition: background-color 120ms ease-out;
+}
+
+.markdown-body tbody tr:hover {
+  background: rgb(var(--sunken) / 0.45);
 }
 
 .mindmap-selected > circle {

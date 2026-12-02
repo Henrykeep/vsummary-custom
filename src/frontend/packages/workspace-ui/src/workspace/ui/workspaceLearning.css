@@ -934,19 +934,25 @@
   }
 
   .workspace-learning-tabs:not(.workspace-learning-rail) {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 0;
-    margin-top: 8px;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 2px;
+    margin-top: 6px;
+    padding-right: 16px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
   }
 
   .workspace-learning-tabs:not(.workspace-learning-rail) button {
-    width: 100%;
+    width: auto;
+    flex: 0 0 auto;
     min-width: 0;
     min-height: 36px;
     justify-content: center;
-    padding-inline: 3px;
-    font-size: 12px;
+    padding-inline: 10px;
+    font-size: 12.5px;
   }
 
   .workspace-learning-tabs:not(.workspace-learning-rail) button svg {

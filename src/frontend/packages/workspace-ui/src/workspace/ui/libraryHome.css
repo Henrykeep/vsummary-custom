@@ -198,8 +198,13 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0) 68%);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.36) 0%, rgba(0, 0, 0, 0) 58%);
   pointer-events: none;
+}
+
+.dark .workspace-library-home .bookshelf-resume-thumb::after,
+.dark .workspace-library-home .collection-book::after {
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0) 68%);
 }
 
 .workspace-library-home .bookshelf-resume-thumb img,
@@ -909,6 +914,21 @@
 
   .workspace-library-home .collection-card-body {
     padding: 16px;
+  }
+}
+
+@media (max-width: 479px) {
+  .workspace-library-home .bookshelf-navigation nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 8px;
+  }
+
+  .workspace-library-home .bookshelf-navigation button {
+    white-space: nowrap;
+  }
+
+  .workspace-library-home .bookshelf-navigation button:nth-child(5):last-child {
+    grid-column: span 2;
   }
 }
 
