@@ -40,6 +40,7 @@ from backend.video_summary.library.models import (
 from backend.video_summary.library.usecases.ai_summary_pipeline import (
     PIPELINE_STAGE_ORDER,
     GenerateVideoAiSummaryPipeline,
+    _mindmap_node_count,
 )
 
 
@@ -70,6 +71,28 @@ def _mindmap_result() -> SimpleNamespace:
 
 def _cards_result() -> SimpleNamespace:
     return SimpleNamespace(title="特征值知识卡片", cards=[object(), object()])
+
+
+class MindmapNodeCountTests(unittest.TestCase):
+    def test_counts_root_object_with_direct_children(self):
+        payload = {
+            "id": "root",
+            "title": "ROS 2 应用与进阶",
+            "children": [
+                {"title": "子节点 A", "children": [{"title": "孙节点 A1"}]},
+                {"title": "子节点 B"},
+            ],
+        }
+
+        self.assertEqual(_mindmap_node_count(payload), 4)
+
+    def test_keeps_wrapped_root_and_nodes_list_shapes(self):
+        self.assertEqual(
+            _mindmap_node_count({"root": {"title": "根", "children": [{"title": "子"}]}}),
+            2,
+        )
+        self.assertEqual(_mindmap_node_count({"nodes": [{"id": "root"}]}), 1)
+        self.assertEqual(_mindmap_node_count({}), 0)
 
 
 class AiSummaryPipelineTests(unittest.IsolatedAsyncioTestCase):

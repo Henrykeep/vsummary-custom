@@ -447,6 +447,8 @@ def _mindmap_node_count(payload: dict[str, Any]) -> int:
     if isinstance(nodes, list):
         return len(nodes)
     root = payload.get("root")
+    if not isinstance(root, dict) and isinstance(payload.get("children"), list):
+        root = payload
     if not isinstance(root, dict):
         return 1 if payload else 0
 
