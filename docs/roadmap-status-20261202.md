@@ -52,7 +52,7 @@
 | D2-4 | P2 阅读舒适度（字号/行距/行宽/默认/账号独立 SQL） | 已完成 | `reader_preferences` 路由与仓库、`readerPreferencesApi.js:1`、`WorkspaceReaderPreferencesControls.jsx:5-46` |
 | D2-5 | P1 安全备份与恢复（非系统目标/设备检查/版本/凭据指引） | 已完成（实现与只读预检）；真实异机演练未开始 | `backup_preflight.py:381-415`、`WorkspaceBackupWizard.jsx` |
 | D2-6 | 不做的捷径（5 条） | 非交付（原则）；抽查无明显违背 | — |
-| D2-7 | 盘符与资料范围 | 已完成（摘录/设置走 SQL，学习包在 D 盘）；备份默认盘符有冲突，见 X3 | `study_pack_exports.py`、`reader_preference_repository.py` |
+| D2-7 | 盘符与资料范围 | 已完成（摘录/设置走 SQL，学习包在 D 盘）；备份默认盘符冲突已由 452f66a 修复，见 X3 | `study_pack_exports.py`、`reader_preference_repository.py` |
 | D2-8 | 验收清单 10 项 | 9 项已完成、1 项（综合全量）为历史证据；当前未重跑 | 见 D2-8 明细 |
 | D2-9 | 仍需继续 #1：P0 人工金标准 | 进行中（并行 agent 起草 5 对成对样本；`user_review_status=not_reviewed_by_user`） | `docs/practice-paired-gold-20261202.md`（未提交） |
 | D2-10 | 仍需继续 #2：显示具体复核差异及前提 | 已完成 | `efc1c6b`、`practice/service.py` 的 `_review_differences`、`PracticeRubricFeedback.jsx` |
@@ -190,7 +190,7 @@
 ### D2-6 ~ D2-8 原则、路径与验收清单
 
 - **不做的捷径**：抽查未发现为省成本截断原文、删除替代答案、用关键词黑名单代替语义判断、新增排行榜/勋章，或把私人阅读设置写进机器配置/localStorage。阅读设置走 SQL、学习包走服务端 D 盘目录，与文档一致。
-- **盘符与资料范围**：学习包输出由服务端确定在 `data/exports/study-packs`，不接受客户端任意路径；阅读设置与重放标识在 SQL；测试临时目录使用项目 `.cache`。唯一冲突是备份向导默认盘符，见 X3。
+- **盘符与资料范围**：学习包输出由服务端确定在 `data/exports/study-packs`，不接受客户端任意路径；阅读设置与重放标识在 SQL；测试临时目录使用项目 `.cache`。备份向导默认盘符冲突已由 452f66a 修复，见 X3。
 - **验收清单 10 项**：
   1. 旧基准 provenance / 新报告区分风险：已完成（`docs/practice-quality-benchmark.md`、`tools/practice_semantic_review.py`）。
   2. 两阶段完整上下文、取消/lease、幂等、历史不重评、替代解法、否定/矛盾与双方同错：已完成（`practice_generator.py`、`practice/service.py`、`tests/test_practice_grounding.py`）。
@@ -201,7 +201,7 @@
   7. 阅读体验多宽度/zoom/深色/选文/锚点：已完成（11-22 历史浏览器证据；本次未重跑；菜单 200% 文档自述未测）。
   8. 恢复非系统目标/设备关系/版本/DPAPI 提示：已完成（实现层面；见 D2-5）。
   9. schema27 冷备 + 27→28、42 表/Blob 保全：已完成（历史迁移/冷备证据；本次只读无法重验）。
-  10. 综合全量前端/后端/Edge/MySQL/HTTP：已完成（历史证据；当前 HEAD 有并行改动，本次未重跑全量）。注意：两次同日文档记录了 `workspace-review-conflict-freshness.test.jsx` 的固定日期断言失败，属于时间相关测试问题，见 X8。
+  10. 综合全量前端/后端/Edge/MySQL/HTTP：已完成（历史证据；当前 HEAD 有并行改动，本次未重跑全量）。注意：两次同日文档记录了 `workspace-review-conflict-freshness.test.jsx` 的固定日期断言失败，属于时间相关测试问题，已由 45ed9b7 修复，见 X8。
 
 ### D2-9 ~ D2-13 「仍需继续的优先项」
 
@@ -223,12 +223,12 @@
 | --- | --- | --- | --- | --- |
 | X1 | 路线图 P1/P2 多项已落地，文档仍写「还没有/下一步/设计缺口」 | `cookie-practice-issues-and-roadmap-20261122.md` 的 P1 清单、URL 导航、备份向导、P2 投影/性能条目 | 见 D1-3~D1-7；对应提交 `1f058b7`、`ac6c24e`、`2dfbeee`、`ce8b760`、`c8e9af8`、`7a67a3e`、`08a5222`、`937a7c7` | 时间性 |
 | X2 | 跨题清单「现状：还没有跨题私有待核对入口」 | 同文档第 51 行 | `GET /api/practice/issues` + `WorkspacePracticeIssueInbox.jsx` 已接入菜单与 URL | 时间性 |
-| X3 | 备份向导默认盘符与「不擅自选新盘符」冲突 | `cookie-continuation-20261122.md` 第 13 行；`workspace-recovery-guide.md` 第 11 行「工具不自动选择 E／F」 | `backupWizardContract.js:106-132` 硬编码默认 `E:\cookie-backups\...` 并提供 E/F/D 预设；后端本身不选盘，但前端默认值可能指向不存在的盘 | 真实冲突/体验风险 |
+| X3 | 备份向导默认盘符与「不擅自选新盘符」冲突 | `cookie-continuation-20261122.md` 第 13 行；`workspace-recovery-guide.md` 第 11 行「工具不自动选择 E／F」 | `backupWizardContract.js:106-132` 硬编码默认 `E:\cookie-backups\...` 并提供 E/F/D 预设；后端本身不选盘，但前端默认值可能指向不存在的盘 | 已修复（452f66a：默认目标为空串、移除 E/F/D 预设与样式，并清理失败态） |
 | X4 | 备份测试数量 | `backup-wizard-preflight-20261202.md:85` 写「共 18 项」 | `tests/test_backup_preflight.py` 实际 20 个 `test_` 方法 | 计数过时 |
 | X5 | 备份 preflight 文档称前端未接入 | `backup-wizard-preflight-20261202.md:112` | `WorkspaceBackupWizard.jsx` 已调用 `/api/backup/preflight` 与 `/api/backup/restore-preview`（`backupWizardApi.js:66-100`） | 时间性/错误陈述 |
 | X6 | 恢复预览前端丢弃结构化字段 | 已修复（2026-12-02） | normalizer 保留 `capacity`/`versions`/`credentials` 并在预览显示；缺失字段按未知处理，不伪造通过。见 `docs/restore-preview-facts-20261202.md` | 实现缺口 → 已修复 |
 | X7 | 首屏性能证据过期 | 文档写主入口 839.36 kB、gzip 244.56 kB、有 >500 kB 告警 | 当前 `dist/index.html → index-B2nIteY8.js` 为 406,053 B，无 >500 kB 分块；`docs/first-screen-performance-20261202.md:108-120` | 时间性 |
-| X8 | 全量测试「已验」与当前已知失败 | `cookie-continuation-20261122.md` 验收清单 [x] | `docs/saved-source-projection-20261202.md:106` 与 `docs/practice-review-diff-20261202.md:36` 均记录 `workspace-review-conflict-freshness.test.jsx` 因硬编码 `2026-12-02T01:00:00Z` 在当天晚些时候失败；属于时间相关测试，不是功能回归 | 时间相关测试 |
+| X8 | 全量测试「已验」与当前已知失败 | `cookie-continuation-20261122.md` 验收清单 [x] | `docs/saved-source-projection-20261202.md:106` 与 `docs/practice-review-diff-20261202.md:36` 均记录 `workspace-review-conflict-freshness.test.jsx` 因硬编码 `2026-12-02T01:00:00Z` 在当天晚些时候失败；属于时间相关测试，不是功能回归 | 已修复（45ed9b7：审查冲突用例改用确定性时间，不再依赖当天时钟） |
 | X9 | 验证数字过期 | 11-22 文档写前端 85 文件/1491 用例、后端 419/419 等 | 后续文档已达 151/152 文件、约 2782 用例、后端 1913/1919 等；数字随新增测试变化 | 时间性 |
 | X10 | 「11 个语义风险已修复」容易被误读 | `cookie-continuation-20261122.md` 表头「把 11 个合成语义风险映射到真实发布路径」 | 基准文档明确仍存在 11 个单响应隔离门缺口、2 个短题生成负控、7 个双方同错假响应；是「已映射/已覆盖」，不是「已根治」 | 表述歧义 |
 | X11 | 后端功能文档称前端未接入 | `practice-issue-inbox-backend-20261202.md:44`、`learning-evidence-timeline-20261202.md:111` | 两个前端视图、菜单入口、URL 位置均已接入（`WorkspaceToolbar.jsx:136-141`、`WorkspacePage.jsx:1741-1747`） | 时间性 |
