@@ -342,5 +342,19 @@ Markdown 与结构化数据都是 4 层：`##`（L2）/`###`（L3）/`####`（L4
 
 - **能跑通**：真实模型 + `class_notes` 完整流水线成功（915 s，三阶段 323.9/63.3/527.7 s，结构化内容完整）。
 - **续跑语义正确**：summary/mindmap 被跳过，checkpoint 时间戳保留，事件流与 `pipeline.json` 可互相印证；恢复期并发提交返回 409。
-- **续跑体验被 F2 阻断**：knowledge_cards 的同步帧池重建 + 120 s 租约 heartbeat 饥饿，导致真实中断后卡片阶段反复 `lease_lost`，无法完成。
-- **待修复清单优先级**：F2（高，阻断续跑）> F1（高，已有并发修复，需运行时复验）> F3（中，元数据）> F4（低，caption）。
+- **续跑体验初验时被 F2 阻断**：knowledge_cards 的同步帧池重建 + 120 s 租约 heartbeat 饥饿，导致真实中断后卡片阶段反复 `lease_lost`，无法完成；后续修复与复验见第 11、12 节。
+- **待修复清单优先级（初验时）**：F2（高，阻断续跑）> F1（高，已有并发修复，需运行时复验）> F3（中，元数据）> F4（低，caption）。
+
+## 11. F2 续跑复验（2026-12-02 22:42）
+
+F2 的 knowledge_cards 路径已修复并通过真实模型续跑复验：job `01M8VJG8RDH1GYNC2QFRVFPBE9` 复用 video21 的 summary/mindmap checkpoint，knowledge_cards 单 attempt 运行 855.6 s 后成功，事件流 0 次 `lease_lost`，生成 23 张知识卡；summary/mindmap 的 checkpoint 时间戳未变。修复与证据见 `docs/f2-resume-fix-20261202.md`。本次复验当时仍确认 F3 存在（`node_count=1`，实际 71 个节点），随后已修复。
+
+## 12. F2 全流水线复验与 F3 修复（2026-12-02 23:35）
+
+summary 与 mindmap 的同步帧池/图片物化路径也已线程化。视频20旧 job `01M8VM4E8A32C7A5FXFMQG0VRJ` 的 summary 阶段连续 3 次在建池期间 `lease_lost`；修复后新 job `01M8VNBS2JGMTCESNFCT7EM4RY` 自身 attempt `1`，复用旧 job 的 checkpoint，从 summary 重新执行，3/3 阶段成功：
+
+- job `started_at → finished_at` 为 **1049.0 s**；summary **418.9 s**、mindmap **53.4 s**、knowledge_cards **576.6 s**（合计约 1048.9 s）。monitor 从首次轮询起算为 953.3 s，比 job 实际起点晚约 96 s。
+- 事件流 68 个 progress 事件，**0 次 `lease_lost`**、**0 次 `ai_note_image_prepare_failed`**。
+- 知识卡接口返回 22 张；`/mindmap` 实际树节点数 37，checkpoint `node_count=37`。
+
+F3 已修复：`_mindmap_node_count()` 现在识别“payload 自身是根节点且直接带 `children`”的形态并递归计数。本次真实工件 37/37 一致；证据位于 `.cache/verify-20261202/final-full2-video20.json`、`final-pipeline-full2-video20.json`、`events-full2-video20.sse`、`polls-full2-video20.jsonl`、`backend-full2-video20.log`。

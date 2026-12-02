@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 
@@ -89,7 +90,8 @@ class GenerateVideoMindmapFromLibrary:
         source = self._workspace.get_video_source(series_id, video_id) if visual_input == "frames" else None
         visual_frame_paths = []
         try:
-            visual_frame_paths = _visual_frame_pool_paths(
+            visual_frame_paths = await asyncio.to_thread(
+                _visual_frame_pool_paths,
                 source,
                 visual_input=visual_input,
                 max_visual_input_images=max_visual_input_images, frame_pool_builder=self._frame_pool_builder,

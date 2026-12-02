@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Protocol, Callable
 
 from backend.core.errors import UserVisibleError
@@ -76,26 +77,17 @@ class GenerateVideoAiSummary:
         self._note_frame_materializer = note_frame_materializer
 
     def run(self, series_id: str, video_id: str, *, template: str = "general") -> VideoAiSummaryDTO | None:
-        workflow = self._generation_requests(series_id, video_id, template=template)
-        request = next(workflow)
+        request, context = self._prepare(series_id, video_id, template=template)
         generated = self._generator.run_ai_summary(**request)
-        try:
-            workflow.send(generated)
-        except StopIteration as completed:
-            return completed.value
-        raise AssertionError('AI summary workflow must finish after generation.')
+        return self._finalize(series_id, video_id, request, context, generated)
 
     async def arun(self, series_id: str, video_id: str, *, template: str = "general") -> VideoAiSummaryDTO | None:
-        workflow = self._generation_requests(series_id, video_id, template=template)
-        request = next(workflow)
+        request, context = await asyncio.to_thread(self._prepare, series_id, video_id, template=template)
         generated = await self._generator.arun_ai_summary(**request)
-        try:
-            workflow.send(generated)
-        except StopIteration as completed:
-            return completed.value
-        raise AssertionError('AI summary workflow must finish after generation.')
+        return await asyncio.to_thread(self._finalize, series_id, video_id, request, context, generated)
 
-    def _generation_requests(self, series_id: str, video_id: str, *, template: str):
+    def _prepare(self, series_id: str, video_id: str, *, template: str):
+        """Read settings, sources, transcript, and build the visual frame pool."""
         multimodal_enabled = self._multimodal_policy() if self._multimodal_policy is not None else self._multimodal_enabled
         image_limit = self._visual_input_limit_policy() if self._visual_input_limit_policy is not None else self._max_visual_input_images
         source = self._workspace.get_video_source(series_id, video_id) if multimodal_enabled else None
@@ -108,7 +100,20 @@ class GenerateVideoAiSummary:
             visual_context = self._saved_visual_context(series_id, video_id)
         if source is not None and multimodal_enabled and image_limit is not None and self._frame_pool_builder is not None:
             visual_context = _build_frame_pool_context(source, visual_context, image_limit, self._frame_pool_builder)
-        generated = yield dict(transcript=transcript, summary=None, visual_context=visual_context, template=template)
+        request = dict(transcript=transcript, summary=None, visual_context=visual_context, template=template)
+        return request, {
+            "multimodal_enabled": multimodal_enabled,
+            "template": template,
+            "source": source,
+        }
+
+    def _finalize(self, series_id: str, video_id: str, request: dict, context: dict, generated) -> VideoAiSummaryDTO | None:
+        """Materialize images, save the note, and refresh the index."""
+        transcript = request["transcript"]
+        visual_context = request["visual_context"]
+        template = context["template"]
+        multimodal_enabled = context["multimodal_enabled"]
+        source = context["source"]
         title, content = _split_note_title(generated.content, fallback=transcript.title)
         content = constrain_ai_note_image_markers(
             content,

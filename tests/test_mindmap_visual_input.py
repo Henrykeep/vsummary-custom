@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+import threading
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -37,6 +38,26 @@ class MindmapVisualInputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(arguments["visual_frame_paths"], frames)
         self.assertEqual(arguments["visual_evidence_text"], "屏幕可确认的公式与变量")
         self.assertEqual(pool.call_args.kwargs["max_input_images"], 20)
+
+    async def test_slow_frame_pool_runs_off_the_event_loop(self):
+        started = threading.Event()
+        release = threading.Event()
+        timed_out = threading.Event()
+
+        def blocking_pool(**_kwargs):
+            started.set()
+            if not release.wait(2.0):
+                timed_out.set()
+            return SimpleNamespace(image_paths=[Path("D:/event/vsummary/.cache/frame.jpg")])
+
+        task = asyncio.create_task(self.usecase(pool=blocking_pool).run("series", "video"))
+        self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+        await asyncio.wait_for(asyncio.sleep(0), 0.5)
+        release.set()
+        await asyncio.wait_for(task, 2.0)
+
+        self.assertFalse(timed_out.is_set())
+        self.generator.run.assert_awaited_once()
 
     async def test_extraction_failure_or_empty_pool_uses_saved_images_and_notices(self):
         saved_frame = Mock(is_file=Mock(return_value=True))

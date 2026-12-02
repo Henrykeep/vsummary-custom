@@ -188,6 +188,14 @@ class _VisualInput:
     base64_bytes: int
 
 
+def _advance_workflow(workflow) -> tuple[bool, object]:
+    """Advance one workflow step without leaking StopIteration through a Future."""
+    try:
+        return False, next(workflow)
+    except StopIteration as completed:
+        return True, completed.value
+
+
 class LiteLLMNoteGenerator:
     """把已有视频转写整理为一篇 Markdown 笔记。"""
 
@@ -286,7 +294,9 @@ class LiteLLMNoteGenerator:
             except (KeyError, ValueError, TypeError, UserVisibleError):
                 pass
         workflow = self._ai_summary_requests(**kwargs)
-        messages = next(workflow)
+        completed, messages = await asyncio.to_thread(_advance_workflow, workflow)
+        if completed:
+            return messages
         steps = _note_steps_from_checkpoint(cached)
         accepted_steps = []
         ordinal = 0
@@ -402,7 +412,9 @@ class LiteLLMNoteGenerator:
                     store_checkpoint("ai-summary", identity, _note_steps_checkpoint(steps))
                 workflow.close()
                 workflow = self._ai_summary_requests(**kwargs)
-                messages = next(workflow)
+                completed, messages = await asyncio.to_thread(_advance_workflow, workflow)
+                if completed:
+                    return messages
                 accepted_steps = []
                 ordinal = 0
                 continue

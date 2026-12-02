@@ -1,11 +1,13 @@
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from backend.video_summary.infrastructure.llm.prompts.notes import NOTE_TEMPLATES, build_ai_note_prompt, build_ai_note_part_prompt
 from backend.video_summary.infrastructure.llm.litellm_note_generator import AiSummaryPayload, LiteLLMNoteGenerator, _NoteSource
-from backend.video_summary.library.models import VideoAiNoteVisualContextDTO, VideoTranscriptDTO, TranscriptSegmentDTO
+from backend.video_summary.library.models import GeneratedVideoAiNoteDTO, VideoAiNoteVisualContextDTO, VideoTranscriptDTO, TranscriptSegmentDTO
 from backend.video_summary.library.usecases.ai_summary import GenerateVideoAiSummary
 from backend.video_summary.generation.prompts.summary import DOCUMENT_SUMMARY_PROMPT_TEMPLATE, TRANSCRIPT_DOCUMENT_SUMMARY_PROMPT_TEMPLATE
 from backend.video_summary.generation.schemas import SummaryPayload
@@ -105,20 +107,151 @@ class SummaryStyleContractTests(unittest.TestCase):
         pool = Mock(return_value=SimpleNamespace(image_paths=[], timestamps_by_image=[]))
         usecase = GenerateVideoAiSummary(workspace, Mock(), max_visual_input_images=10,
             multimodal_policy=lambda: settings["enabled"], visual_input_limit_policy=lambda: settings["limit"], frame_pool_builder=pool)
-        first = usecase._generation_requests("series", "video", template="detailed")
-        self.assertEqual(next(first)["template"], "detailed")
-        first.close()
+        first, _ = usecase._prepare("series", "video", template="detailed")
+        self.assertEqual(first["template"], "detailed")
         self.assertEqual(pool.call_args.kwargs["max_input_images"], 10)
         settings["limit"] = 20
-        second = usecase._generation_requests("series", "video", template="tutorial")
-        self.assertEqual(next(second)["template"], "tutorial")
-        second.close()
+        second, _ = usecase._prepare("series", "video", template="tutorial")
+        self.assertEqual(second["template"], "tutorial")
         self.assertEqual(pool.call_args.kwargs["max_input_images"], 20)
         settings["enabled"] = False
-        third = usecase._generation_requests("series", "video", template="general")
-        self.assertFalse(next(third)["visual_context"].frames)
-        third.close()
+        third, _ = usecase._prepare("series", "video", template="general")
+        self.assertFalse(third["visual_context"].frames)
         self.assertEqual(pool.call_count, 2)
+
+
+class SummaryEventLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_initial_workflow_can_finish_without_yielding(self):
+        generated = GeneratedVideoAiNoteDTO(
+            content="# 课程\n\n正文",
+            note_visual_mode="off",
+            note_max_images=0,
+            note_image_min_gap_seconds=0,
+        )
+
+        class Generator(LiteLLMNoteGenerator):
+            def _ai_summary_requests(self, **_kwargs):
+                if False:
+                    yield None
+                return generated
+
+        with patch(
+            "backend.video_summary.infrastructure.llm.litellm_note_generator.checkpoint_enabled",
+            return_value=False,
+        ):
+            result = await asyncio.wait_for(
+                Generator(Mock()).arun_ai_summary(),
+                2.0,
+            )
+
+        self.assertIs(result, generated)
+
+    async def test_initial_workflow_preparation_runs_off_the_event_loop(self):
+        started = threading.Event()
+        release = threading.Event()
+        timed_out = threading.Event()
+
+        class Generator(LiteLLMNoteGenerator):
+            def _ai_summary_requests(self, **_kwargs):
+                started.set()
+                if not release.wait(2.0):
+                    timed_out.set()
+                yield [{"role": "user", "content": "unused"}]
+                return GeneratedVideoAiNoteDTO(
+                    content="# 课程\n\n正文",
+                    note_visual_mode="off",
+                    note_max_images=0,
+                    note_image_min_gap_seconds=0,
+                )
+
+            async def _acomplete_note_request(self, _request):
+                return AiSummaryPayload(
+                    markdown="# 课程\n\n正文",
+                    visual_evidence=[],
+                    citations=[],
+                )
+
+        with patch(
+            "backend.video_summary.infrastructure.llm.litellm_note_generator.checkpoint_enabled",
+            return_value=False,
+        ):
+            generator = Generator(Mock())
+            task = asyncio.create_task(generator.arun_ai_summary())
+
+            self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+            await asyncio.wait_for(asyncio.sleep(0), 0.5)
+            release.set()
+            result = await asyncio.wait_for(task, 2.0)
+
+        self.assertFalse(timed_out.is_set())
+        self.assertEqual(result.content, "# 课程\n\n正文")
+
+    async def test_slow_frame_pool_and_finalize_run_off_the_event_loop(self):
+        workspace = Mock()
+        workspace.get_video_transcript.return_value = VideoTranscriptDTO(
+            "series", "video", "课程", 120,
+            [TranscriptSegmentDTO(0, 120, "完整的课程正文。")],
+        )
+        workspace.get_video_source.return_value = SimpleNamespace(
+            source_path=Path("D:/video.mp4"),
+            output_dir=Path("D:/course"),
+        )
+        workspace.save_video_ai_summary.return_value = SimpleNamespace(title="课程", content="正文")
+
+        pool_started = threading.Event()
+        pool_release = threading.Event()
+        pool_timed_out = threading.Event()
+        materialize_started = threading.Event()
+        materialize_release = threading.Event()
+        materialize_timed_out = threading.Event()
+
+        def blocking_frame_pool(**_kwargs):
+            pool_started.set()
+            if not pool_release.wait(2.0):
+                pool_timed_out.set()
+            return SimpleNamespace(
+                image_paths=[Path("D:/frame.jpg")],
+                timestamps_by_image=[[0.0]],
+            )
+
+        def blocking_materializer(**_kwargs):
+            materialize_started.set()
+            if not materialize_release.wait(2.0):
+                materialize_timed_out.set()
+
+        generated = GeneratedVideoAiNoteDTO(
+            content="# 课程\n\n正文 [[IMG:0.000]]",
+            note_visual_mode="screenshots",
+            note_max_images=10,
+            note_image_min_gap_seconds=0,
+        )
+
+        class Generator:
+            async def arun_ai_summary(self, **_kwargs):
+                return generated
+
+        usecase = GenerateVideoAiSummary(
+            workspace,
+            Generator(),
+            max_visual_input_images=3,
+            frame_pool_builder=blocking_frame_pool,
+            note_frame_materializer=blocking_materializer,
+        )
+        task = asyncio.create_task(usecase.arun("series", "video"))
+
+        self.assertTrue(await asyncio.to_thread(pool_started.wait, 1.0))
+        await asyncio.wait_for(asyncio.sleep(0), 0.5)
+        pool_release.set()
+
+        self.assertTrue(await asyncio.to_thread(materialize_started.wait, 1.0))
+        await asyncio.wait_for(asyncio.sleep(0), 0.5)
+        materialize_release.set()
+
+        result = await asyncio.wait_for(task, 2.0)
+        self.assertFalse(pool_timed_out.is_set())
+        self.assertFalse(materialize_timed_out.is_set())
+        self.assertIs(result, workspace.save_video_ai_summary.return_value)
+        workspace.save_video_ai_summary.assert_called_once()
 
 
 if __name__ == "__main__":
