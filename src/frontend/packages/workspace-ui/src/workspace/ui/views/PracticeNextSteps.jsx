@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { BookOpen, CalendarClock, RefreshCw, Sparkles } from "lucide-react";
 import { useWorkspaceRuntime } from "../../../runtime/WorkspaceProvider";
 import { readerScopeKey } from "../../model/readerPreferencesApi";
-import { PracticeRetentionActions } from "./PracticeRetentionActions";
-import { PracticeReviewActions } from "./PracticeReviewActions";
+
+const PracticeRetentionActions = lazy(() => import("./PracticeRetentionActions").then((module) => ({ default: module.PracticeRetentionActions })));
+const PracticeReviewActions = lazy(() => import("./PracticeReviewActions").then((module) => ({ default: module.PracticeReviewActions })));
 
 const PRIMARY = "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-inverse px-4 py-2 text-[13px] font-medium text-on-inverse transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 focus-visible:ring-offset-2 disabled:opacity-50";
 const SECONDARY = "inline-flex min-h-10 items-center gap-2 px-1 py-2 text-[13px] text-subtle transition hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 disabled:opacity-50";
@@ -42,7 +43,7 @@ export function PracticeNextSteps({ seriesId, videoId, practiceSet, attempt, rev
           <button type="button" disabled={disabled} className={SECONDARY} onClick={onNewSet}>换一组题</button>
         </div>
     </div>
-    {current.seen.remediation ? <div hidden={current.panel !== "remediation"}><PracticeReviewActions seriesId={seriesId} videoId={videoId} practiceSet={practiceSet} attempt={attempt} disabled={disabled} onGenerateVariant={onGenerateVariant} /></div> : null}
-    {current.seen.retention ? <div hidden={current.panel !== "retention"}><PracticeRetentionActions seriesId={seriesId} videoId={videoId} practiceSet={practiceSet} attempt={attempt} /></div> : null}
+    {current.seen.remediation ? <div hidden={current.panel !== "remediation"}><Suspense fallback={<p role="status" className="mt-3 text-xs text-subtle">正在载入巩固选项…</p>}><PracticeReviewActions seriesId={seriesId} videoId={videoId} practiceSet={practiceSet} attempt={attempt} disabled={disabled} onGenerateVariant={onGenerateVariant} /></Suspense></div> : null}
+    {current.seen.retention ? <div hidden={current.panel !== "retention"}><Suspense fallback={<p role="status" className="mt-3 text-xs text-subtle">正在载入复习安排…</p>}><PracticeRetentionActions seriesId={seriesId} videoId={videoId} practiceSet={practiceSet} attempt={attempt} /></Suspense></div> : null}
   </section>;
 }

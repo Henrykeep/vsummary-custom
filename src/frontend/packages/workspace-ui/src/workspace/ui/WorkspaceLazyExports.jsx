@@ -20,6 +20,11 @@ const LazyReaderPreferencesControls = lazy(() =>
     default: module.WorkspaceReaderPreferencesControls,
   })),
 );
+const LazyChatDrawer = lazy(() =>
+  import("./ChatDrawer").then((module) => ({
+    default: module.ChatDrawer,
+  })),
+);
 
 /**
  * These renderers are exported for hosts that render them outside the workspace
@@ -54,6 +59,14 @@ export function WorkspaceReaderPreferencesControls(props) {
   return (
     <Suspense fallback={<div className="py-4 text-xs text-subtle" aria-busy="true">正在加载阅读偏好…</div>}>
       <LazyReaderPreferencesControls {...props} />
+    </Suspense>
+  );
+}
+
+export function ChatDrawer(props) {
+  return (
+    <Suspense fallback={null}>
+      <LazyChatDrawer {...props} />
     </Suspense>
   );
 }

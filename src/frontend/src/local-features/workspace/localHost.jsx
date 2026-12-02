@@ -2,7 +2,7 @@ import {createBrowserTransport,createWorkspaceApi,createScopedStorage} from '@al
 import {createLocalWorkspaceApi} from '../api/localWorkspaceApi';
 import {createLocalWorkspaceEffects} from './model/LocalWorkspaceEffects';
 // localImportActions is loaded on demand when import/media actions run.
-import {createWorkspaceSettingsActions} from './model/workspaceSettingsActions';
+// workspaceSettingsActions is loaded on demand when settings/model actions run.
 import {defaultLocalUiSettings} from './model/localUiSettings';
 import {LocalSettingsPanel,LocalUsagePanel,LocalImportPanel} from './ui/LocalPanels';
 import {LocalVersionBadge} from './ui/LocalVersionBadge';
@@ -34,8 +34,35 @@ export function createLocalHost() {
         name,
         (...args) => loadImport().then((m) => m.createLocalImportActions({ ...context, api })[name](...args)),
       ]));
+      const settingsActionNames = [
+        'onCheckApplicationUpdate','onScheduleApplicationUpdate','onChangeSetting',
+        'onSaveProviderSettings','onSelectProviderModel','onDiscoverProviderModels','onSaveApiKey',
+        'onSaveAsrSettings','onSaveWebSearchSettings','onRevealAsrApiKey','onTestAsrConnection',
+        'onRevealOpenaiApiKey','onTestProviderConnection','onResetSettings',
+        'onDownloadFasterWhisperModel','onCancelFasterWhisperModelDownload',
+        'onDownloadRagModel','onCancelRagModelDownload',
+      ];
+      let settingsModule = null;
+      const loadSettingsActions = () => (settingsModule ??= import('./model/workspaceSettingsActions'));
+      const lazySettingsActions = Object.fromEntries(settingsActionNames.map((name) => [
+        name,
+        (...args) => loadSettingsActions().then((m) => m.createWorkspaceSettingsActions({ ...context, api })[name](...args)),
+      ]));
       return {
-        ...createWorkspaceSettingsActions({...context,api}),
+        onToggleSettingsPanel: () => context.dispatch({ type: 'settings_panel_toggled' }),
+        onOpenSettingsPanel: (initialTab = 'general') => context.dispatch({ type: 'settings_panel_opened', initialTab }),
+        onCloseSettingsPanel: () => context.dispatch({ type: 'settings_panel_closed' }),
+        onOpenUsagePage: () => context.dispatch({ type: 'usage_page_opened' }),
+        onCloseUsagePage: () => context.dispatch({ type: 'usage_page_closed' }),
+        onChangeProviderUsageRange: (range) => context.dispatch({ type: 'provider_usage_range_changed', range }),
+        onSelectLegacyMigrationSource: api.selectLegacyMigrationSource,
+        onInspectLegacyMigration: api.inspectLegacyMigration,
+        onCreateLegacyMigrationRun: api.createLegacyMigrationRun,
+        onStartLegacyMigrationRun: api.startLegacyMigrationRun,
+        onLoadLegacyMigrationRun: api.loadLegacyMigrationRun,
+        onLoadLatestLegacyMigrationRun: api.loadLatestLegacyMigrationRun,
+        onCancelLegacyMigrationRun: api.cancelLegacyMigrationRun,
+        ...lazySettingsActions,
         ...lazyImportActions,
       };
     },

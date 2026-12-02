@@ -1,4 +1,8 @@
-import { fetchEventSource } from '@microsoft/fetch-event-source';
+let eventSourceModulePromise = null;
+function loadFetchEventSource() {
+  eventSourceModulePromise ??= import('@microsoft/fetch-event-source');
+  return eventSourceModulePromise;
+}
 
 export function createScopedStorage(namespace, storage = window.localStorage) {
   if (!namespace) throw new Error('A workspace storage namespace is required.');
@@ -32,7 +36,9 @@ export function createBrowserTransport({ baseUrl = '', headers = () => ({}), res
       },
       close() { connection.readyState = 2; controller.abort(); },
     };
-    fetchEventSource(address(path), {
+    void loadFetchEventSource().then(({ fetchEventSource }) => {
+      if (controller.signal.aborted || scope.signal.aborted) return;
+      return fetchEventSource(address(path), {
       fetch: (_url, options) => request(path, options),
       signal: AbortSignal.any([scope.signal, controller.signal]),
       openWhenHidden: true,
@@ -60,6 +66,7 @@ export function createBrowserTransport({ baseUrl = '', headers = () => ({}), res
         if (connection.readyState === 2) throw error;
         connection.readyState = 0;
       },
+    });
     }).catch(error => {
       if (!controller.signal.aborted && !scope.signal.aborted) connection.onerror?.(error);
     });

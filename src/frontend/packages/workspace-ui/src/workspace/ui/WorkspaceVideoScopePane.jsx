@@ -1,4 +1,8 @@
-import { WorkspaceReadingPane } from "./WorkspaceReadingPane";
+import { lazy, Suspense } from "react";
+
+const WorkspaceReadingPane = lazy(() =>
+  import("./WorkspaceReadingPane").then((module) => ({ default: module.WorkspaceReadingPane })),
+);
 
 export function WorkspaceVideoScopePane({
   page,
@@ -50,6 +54,7 @@ export function WorkspaceVideoScopePane({
   }
 
   return (
+    <Suspense fallback={<div className="flex h-full items-center justify-center p-6 text-xs text-subtle" aria-busy="true">正在载入学习内容…</div>}>
     <WorkspaceReadingPane
       ui={shell.ui}
       learning={learning}
@@ -177,5 +182,6 @@ export function WorkspaceVideoScopePane({
       onRestoreAutomaticTranscript={actions.restoreAutomaticTranscript}
       onOpenCitationReference={openReference}
     />
+    </Suspense>
   );
 }

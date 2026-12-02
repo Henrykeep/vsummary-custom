@@ -5,7 +5,7 @@ import { usePracticeIssues } from "../../model/usePracticeIssues";
 import { useWorkspaceNavigationGuard } from "../shared/useWorkspaceNavigationGuard";
 import { practiceIssueActions, practiceIssueReasonError } from "../../model/practiceIssues";
 import { WorkspaceDisclosure } from "../shared/WorkspaceDisclosure";
-import { WorkspaceMarkdownMessage } from "../shared/WorkspaceMarkdownMessage";
+import { WorkspaceMarkdownMessage } from "../shared/WorkspaceLazyMarkdownMessage";
 import { SavedSourceSnapshotProjection } from "./SavedSourceSnapshotProjection";
 
 const TARGET_LABELS = { question: "题目表达", reference: "参考回答", grading: "评阅意见" };

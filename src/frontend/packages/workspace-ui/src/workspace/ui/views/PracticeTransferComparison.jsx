@@ -2,7 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import { useWorkspaceRuntime } from "../../../runtime/WorkspaceProvider";
 import { usePracticeTransferComparison } from "../../model/usePracticeTransferComparison";
 import { WorkspaceDisclosure } from "../shared/WorkspaceDisclosure";
-import { WorkspaceMarkdownMessage } from "../shared/WorkspaceMarkdownMessage";
+import { WorkspaceMarkdownMessage } from "../shared/WorkspaceLazyMarkdownMessage";
 import "./practiceTransferComparison.css";
 
 const ANSWER_STATUS_LABELS = {

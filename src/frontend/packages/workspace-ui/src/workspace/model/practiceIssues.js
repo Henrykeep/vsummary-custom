@@ -1,4 +1,11 @@
-const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+import {
+  normalizePracticeIssueBinding,
+  normalizePracticeIssueId,
+  normalizePracticeIssueScope,
+} from "./practiceIssueIdentity";
+
+export { normalizePracticeIssueBinding, normalizePracticeIssueId, normalizePracticeIssueScope };
+
 const STATES = new Set(["pending", "confirmed", "dismissed"]);
 const TARGETS = new Set(["question", "reference", "grading"]);
 const ACTIONS = new Set(["comment", "confirm", "dismiss", "reopen"]);
@@ -23,30 +30,6 @@ function invalid(message = "核对记录格式或关联不完整，请重新读�
 
 function exactKeys(value, keys) {
   return record(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
-}
-
-export function normalizePracticeIssueId(value) {
-  if (typeof value !== "string" || !UUID.test(value)) invalid("核对记录缺少有效的唯一编号，请重新读取。");
-  return value.toLowerCase();
-}
-
-export function normalizePracticeIssueScope(value, expected = null) {
-  if (!exactKeys(value, ["workspace_id", "actor_id"]) || !identityText(value.workspace_id, 26) || !identityText(value.actor_id, 128)) {
-    invalid("无法确认核对记录所属的账号和工作区，请重新确认身份。");
-  }
-  const scope = { workspace_id: value.workspace_id, actor_id: value.actor_id };
-  if (expected && (scope.workspace_id !== expected.workspace_id || scope.actor_id !== expected.actor_id)) {
-    invalid("账号或工作区已变化，请重新确认身份后打开记录。", "practice_issue_scope_changed");
-  }
-  return scope;
-}
-
-export function normalizePracticeIssueBinding(value) {
-  const scope = normalizePracticeIssueScope(value?.scope);
-  if (!identityText(value.series_id, 26) || !identityText(value.video_id, 26) || !integer(value.source_version)) invalid();
-  return { scope, series_id: value.series_id, video_id: value.video_id, set_id: normalizePracticeIssueId(value.set_id),
-    question_id: normalizePracticeIssueId(value.question_id), attempt_id: value.attempt_id === null ? null : normalizePracticeIssueId(value.attempt_id),
-    source_version: value.source_version };
 }
 
 export function getPracticeIssueApiIdentity(api) {

@@ -3,7 +3,7 @@ export {useWorkspaceController} from "./workspace/model/useWorkspaceController";
 export {createWorkspaceApi} from "./workspace/model/workspaceApi";
 export {isBilibiliInboxSeries} from "./workspace/model/workspaceControllerConstants";
 export {AI_SUMMARY_TEMPLATES,DEFAULT_AI_SUMMARY_TEMPLATE} from "./workspace/model/aiSummaryTemplates";
-export {ChatDrawer} from "./workspace/ui/ChatDrawer";
+export {ChatDrawer} from "./workspace/ui/WorkspaceLazyExports";
 export {WorkspaceConfirmDialog} from "./workspace/ui/shared/WorkspaceConfirmDialog";
 export {WorkspaceExpandableSelect} from "./workspace/ui/shared/WorkspaceExpandableSelect";
 export {WorkspaceRenameDialog} from "./workspace/ui/shared/WorkspaceRenameDialog";

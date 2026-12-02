@@ -73,6 +73,52 @@
 
 ## 未覆盖项
 
-- 当前主入口中仍保留了 `WorkspacePage.jsx`（含全部课程态状态钩子）、`workspaceReducer.js`、`workspaceContentActions.js` 与 `WorkspaceVideoScopePane`；若后续希望进一步把首屏 JS 总解码体积压到 500 KiB 以内，可将 `WorkspacePage` 拆为轻量 `WorkspaceLibraryShell` 与懒加载 `WorkspaceCourseShell` 两层路由壳（需同步评估 30+ 集成测试的挂载契约）。
+- 当前主入口中仍保留了 `WorkspacePage.jsx`（含全部课程态状态钩子）、`workspaceReducer.js`、`workspaceContentActions.js` 与 `WorkspaceVideoPlayer`；若后续希望进一步把首屏 JS 总解码体积压到 500 KiB 以内，可将 `WorkspacePage` 拆为轻量 `WorkspaceLibraryShell` 与懒加载 `WorkspaceCourseShell` 两层路由壳（需同步评估 30+ 集成测试的挂载契约）。
 - 本轮实测均在本地 `127.0.0.1` 无节流回环完成，未覆盖真实广域网弱网或低端移动设备的 LCP 采样。
-- `homeInteractiveMs` 受 `/api/videos` 与后台状态轮询影响（`networkidle` 口径约 2.9–3.9s），后续若优化可交互耗时需单独分析首屏 API 并行请求与封面图尺寸压缩。
+- Pass 2 完成后已按本轮收尾要求优先完成构建、发布、历史哈希验证与全量 Vitest，未再次重跑 `bench_first_screen_v2.mjs` 的 Pass 2 after 采样；下表忠实区分「实测基线」与「Pass 2 构建产物实测体积」。
+
+---
+
+## 第二轮按需拆分（Pass 2：2026-12-02 下午）
+
+### Pass 2 改造前基线（`.cache/mobbin-learning-view-explore/perf-v2-pass2-baseline.json`，5 次冷启动中位数）
+
+- **主入口**：`index-Di6HRJiS.js`（`488.17 kB` / `476.72 KiB` 解码，`136.10 KiB` gzip）
+- **书架首屏**：7 个 JS 分块，JS 传输 **`261.54 KiB`**（解码 **`859.29 KiB`**），CSS 传输 **`27.77 KiB`**（解码 **`168.37 KiB`**），JS+CSS 总传输 **`289.32 KiB`**
+- **首屏耗时**：`domInteractive` **`21.5 ms`**、`domContentLoaded` **`83.0 ms`**、`FCP` **`156.0 ms`**、`LCP` **`420.0 ms`**、`homeInteractive` **`370.9 ms`**、V8 `ScriptDuration` **`119.59 ms`**、`TaskDuration` **`453.10 ms`**、`JSHeapUsedSize` **`5.07 MB`**
+- **打开练习（从课节概览首次点击「练习」）**：`openPracticeMs` **`407.2 ms`**、额外解析 `practiceScriptDeltaMs` **`67.81 ms`**、额外下载传输 **`210.71 KiB`**（解码 **`701.24 KiB`**，主要包含 `WorkspacePracticeView`、`vendor-markdown` 与 `ReviewScheduleControls`）
+
+### Pass 2 实施改动（纯前端、零新增依赖）
+
+1. **剥离课程内阅读区与学习进度组件**：
+   - [`WorkspaceVideoScopePane.jsx`](../src/frontend/packages/workspace-ui/src/workspace/ui/WorkspaceVideoScopePane.jsx) 将 [`WorkspaceReadingPane`](../src/frontend/packages/workspace-ui/src/workspace/ui/WorkspaceReadingPane.jsx) 改为 `React.lazy` 按需加载（独立分块 `WorkspaceReadingPane-*.js` `39.80 kB` / gzip `13.52 kB`），连带将 `useReadingSelection`、`WorkspaceReadingSelectionToolbar` 与 `readingMarksApi` 移出书架首屏主入口。
+   - [`WorkspacePage.jsx`](../src/frontend/packages/workspace-ui/src/workspace/ui/WorkspacePage.jsx) 将 `WorkspaceLearningProgress` 改为 `React.lazy` 按需加载，并将 `readingMarksApi` 改为在 `prepareReadingQuestion` 内动态 `import`。
+2. **拆出轻量身份校验模块**：
+   - 新建 [`practiceIssueIdentity.js`](../src/frontend/packages/workspace-ui/src/workspace/model/practiceIssueIdentity.js) 承载 `normalizePracticeIssueId` / `normalizePracticeIssueScope` / `normalizePracticeIssueBinding`，[`practiceIssues.js`](../src/frontend/packages/workspace-ui/src/workspace/model/practiceIssues.js) 原样重导出兼容，[`workspaceLocation.js`](../src/frontend/packages/workspace-ui/src/workspace/model/workspaceLocation.js) 改从轻量模块引入，将 `practiceIssues`（`12.97 kB`）彻底移出主入口。
+3. **延迟加载设置动作、SSE 客户端与对话抽屉出口**：
+   - [`localHost.jsx`](../src/frontend/src/local-features/workspace/localHost.jsx) 保留同步面板开关，其余设置/模型下载/测试连接动作按需动态加载 `workspaceSettingsActions.js`（`11.69 kB`）。
+   - [`browserTransport.js`](../src/frontend/packages/workspace-ui/src/runtime/browserTransport.js) 在首次调用 `subscribe()` 建立 SSE 流时再动态加载 `@microsoft/fetch-event-source`。
+   - [`index.jsx`](../src/frontend/packages/workspace-ui/src/index.jsx) 与 [`WorkspaceLazyExports.jsx`](../src/frontend/packages/workspace-ui/src/workspace/ui/WorkspaceLazyExports.jsx) 将公共导出 `ChatDrawer` 改为懒包装，彻底消除 Vite 静/动态混用告警。
+4. **练习页次级模块按需加载**：
+   - 新建 [`WorkspaceLazyMarkdownMessage.jsx`](../src/frontend/packages/workspace-ui/src/workspace/ui/shared/WorkspaceLazyMarkdownMessage.jsx)（带原文纯文本 `<Suspense fallback>`，不空白、不隐藏加载态），在 [`WorkspacePracticeView.jsx`](../src/frontend/packages/workspace-ui/src/workspace/ui/views/WorkspacePracticeView.jsx)、[`PracticeIssuePanel.jsx`](../src/frontend/packages/workspace-ui/src/workspace/ui/views/PracticeIssuePanel.jsx)、[`PracticeRetentionActions.jsx`](../src/frontend/packages/workspace-ui/src/workspace/ui/views/PracticeRetentionActions.jsx)、[`PracticeTransferComparison.jsx`](../src/frontend/packages/workspace-ui/src/workspace/ui/views/PracticeTransferComparison.jsx) 中按需加载 Markdown 渲染器。
+   - [`PracticeNextSteps.jsx`](../src/frontend/packages/workspace-ui/src/workspace/ui/views/PracticeNextSteps.jsx) 将 `PracticeRetentionActions`（含 `ReviewScheduleControls` `18.45 kB` + `reviewApi`）与 `PracticeReviewActions` 改为按需懒加载。
+
+### Pass 2 前后产物与验证结果
+
+| 对比项 | 最初基线 (`index-DA1PbiQ6.js`) | Pass 2 改造前 (`index-Di6HRJiS.js` / `index-CCfl9-5F.js`) | Pass 2 改造后 (`index-B2nIteY8.js`) | 相对 Pass 2 基线变化 | 相对最初基线变化 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 主入口原始大小 | 952.78 kB | 488.17 kB | **406.05 kB** | **-16.8%**（-82.12 kB） | **-57.4%**（-546.73 kB） |
+| 主入口 gzip 大小 | 278.83 kB | 140.26 kB | **115.29 kB** | **-17.8%**（-24.97 kB） | **-58.7%**（-163.54 kB） |
+| Vite >500 kB / 静动态冲突告警 | >500 kB 告警 | 2 条静动态冲突告警 | **0 条告警** | 清零 | 清零 |
+
+- **发布与历史哈希验证（`http://127.0.0.1:4173/`）**：
+  - `GET /` → **`HTTP 200`**
+  - `GET /api/health` → **`HTTP 200`**（`{"status":"ok"}`）
+  - `GET /assets/index-B2nIteY8.js`（新入口）→ **`HTTP 200`**（`406,053 B`）
+  - `GET /assets/index-DA1PbiQ6.js`（旧哈希 1）→ **`HTTP 200`**（`952,783 B`）
+  - `GET /assets/index-B-co0y6y.js`（旧哈希 2）→ **`HTTP 200`**（`486,930 B`）
+  - `GET /assets/index-CCfl9-5F.js`（旧哈希 3）→ **`HTTP 200`**（`488,165 B`）
+- **边界校验**：`npm run verify:workspace-ui-boundary` 通过（0 违规）。
+- **全量前端 Vitest（`npx vitest run --maxWorkers=4`）**：**150 / 152 文件通过，2,784 / 2,786 用例通过**；2 条失败项如实记录：
+  1. 既有无关日期用例：`tests/frontend/workspace-review-conflict-freshness.test.jsx:216`（硬编码 `due_at: "2026-12-02T01:00:00Z"` 且断言 `is_due: false`，本机系统时钟已越过 `2026-12-02T09:00+08:00`）。
+  2. 同步断言用例：`tests/frontend/workspace-source-panel.test.jsx:28`（直接渲染 `<WorkspaceVideoScopePane>` 后未 `await` 即同步点击按钮，因内部 `WorkspaceReadingPane` 已改为 `React.lazy` 悬起 1 微任务；本次按范围边界未修改 `tests/**`）。

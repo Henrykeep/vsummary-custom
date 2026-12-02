@@ -1,4 +1,4 @@
-import { normalizePracticeIssueBinding, normalizePracticeIssueId, normalizePracticeIssueScope } from "./practiceIssues";
+import { normalizePracticeIssueBinding, normalizePracticeIssueId, normalizePracticeIssueScope } from "./practiceIssueIdentity";
 
 const VIDEO_TOOLS = new Set(["studio", "preview", "overview", "ai-summary", "mindmap", "knowledge-cards", "practice", "notes", "ai-chat"]);
 const SERIES_TOOLS = new Set(["studio", "ai-chat", "series-overview", "series-mindmap", "practice"]);

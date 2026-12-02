@@ -3,7 +3,7 @@ import { useWorkspaceRuntime } from "../../../runtime/WorkspaceProvider";
 import { readerScopeKey } from "../../model/readerPreferencesApi";
 import { useReviewQueue } from "../../model/useReviewQueue";
 import { WorkspaceDisclosure } from "../shared/WorkspaceDisclosure";
-import { WorkspaceMarkdownMessage } from "../shared/WorkspaceMarkdownMessage";
+import { WorkspaceMarkdownMessage } from "../shared/WorkspaceLazyMarkdownMessage";
 import { canRetainReviewItem, ReviewScheduleControls } from "./ReviewScheduleControls";
 
 function confirmedOwner(owner, practiceSet, attempt) {

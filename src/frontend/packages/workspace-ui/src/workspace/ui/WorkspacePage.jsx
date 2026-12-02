@@ -28,10 +28,10 @@ import { buildWorkspaceToolExportActions } from "./workspaceToolExports";
 import { resolveToolMeta } from "./workspaceToolMeta";
 import { isPlaygroundSeries } from "../model/workspaceControllerConstants";
 import { useLearningProgress } from "../model/useLearningProgress";
-import { WorkspaceLearningProgress } from "./shared/WorkspaceLearningProgress";
+// WorkspaceLearningProgress is lazy-loaded below.
 import { WorkspaceDialog } from "./shared/WorkspaceDialog";
 import { findSavedNavigationTarget, savedReadingMarkNavigation, savedSearchNavigation, savedTaskNavigation } from "../model/savedContentNavigation";
-import { createReadingMarksApi } from "../model/readingMarksApi";
+// readingMarksApi is imported dynamically on demand in prepareReadingQuestion.
 import { readingQuestionDraft } from "../model/readingQuestionDraft";
 import { buildShareableWorkspaceLocation, normalizeStrictPracticeEntry } from "../model/workspaceLocation";
 import { useWorkspaceLocationNavigation } from "../model/useWorkspaceLocationNavigation";
@@ -52,6 +52,7 @@ const ChatDrawer = lazy(() => import("./ChatDrawer").then(module => ({ default: 
 const WorkspaceChatPanel = lazy(() => import("./WorkspaceChatPanel").then(module => ({ default: module.WorkspaceChatPanel })));
 const WorkspaceLibraryPanel = lazy(() => import("./WorkspaceLibraryPanel").then(module => ({ default: module.WorkspaceLibraryPanel })));
 const WorkspaceNativeSubtitleSettings = lazy(() => import("./WorkspaceNativeSubtitleSettings").then(module => ({ default: module.WorkspaceNativeSubtitleSettings })));
+const WorkspaceLearningProgress = lazy(() => import("./shared/WorkspaceLearningProgress").then(module => ({ default: module.WorkspaceLearningProgress })));
 
 const LIBRARY_SHORTCUTS = [
   { dialog: "search", method: "searchWorkspace", label: "搜索全文", icon: Search },
@@ -437,6 +438,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
       || typeof initial.chat.openDrawer !== "function") throw new Error("选段不属于当前课节或对话，请重新选择；没有发送给 AI。");
     if (initial.chat.pending || initial.chat.recoveryLoading || initial.chat.recoveryError || initial.chat.directoryError)
       throw new Error("当前对话仍在处理或恢复，请确认对话就绪后再准备问题。");
+    const { createReadingMarksApi } = await import("../model/readingMarksApi");
     const confirmed = await createReadingMarksApi(initial.api).source(selection.seriesId, selection.videoId, selection.sourceKind, selection.noteId,
       selection.sourceKind === "transcript" ? { startSeconds: selection.startSeconds, endSeconds: selection.endSeconds } : {});
     const current = readingQuestionScopeRef.current;
@@ -1530,7 +1532,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                 mode={presentation.mode} toolId={activeTool} panelId={focusPanelId}
                 progress={selectedContextType === "video"
                   && !readingFooterHasProgress
-                  ? <WorkspaceLearningProgress variant="inline" learning={learning.current} onReloadContent={actions.retryVideoContent} />
+                  ? <Suspense fallback={null}><WorkspaceLearningProgress variant="inline" learning={learning.current} onReloadContent={actions.retryVideoContent} /></Suspense>
                   : null}
                 layoutControl={focusMode ? <WorkspaceReadingLayoutSwitcher value={readingLayout} onChange={setReadingLayout} /> : null}
                 readingLayout={focusMode ? readingLayout : "compact"}

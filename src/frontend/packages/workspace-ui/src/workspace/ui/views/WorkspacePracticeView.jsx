@@ -5,7 +5,7 @@ import { useVideoPractice } from "../../model/useVideoPractice";
 import { usePracticeIssues } from "../../model/usePracticeIssues";
 import { normalizePracticeCitations } from "../../model/practiceCitations";
 import { WorkspaceConfirmDialog } from "../shared/WorkspaceConfirmDialog";
-import { WorkspaceMarkdownMessage } from "../shared/WorkspaceMarkdownMessage";
+import { WorkspaceMarkdownMessage } from "../shared/WorkspaceLazyMarkdownMessage";
 import { WorkspaceStateBlock } from "../shared/WorkspaceStateBlock";
 import { WorkspaceDisclosure } from "../shared/WorkspaceDisclosure";
 import { hasPendingWorkspaceEdits, hasUnsavedWorkspaceEdits, useWorkspaceNavigationGuard } from "../shared/useWorkspaceNavigationGuard";
