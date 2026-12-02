@@ -132,6 +132,7 @@
 
 - 本次新增测试：13 passed, 8 subtests passed（`tests/test_ai_summary_pipeline.py`、`tests/test_classroom_notes_contract.py`）
 - 核心回归 10 个模块：133 passed, 138 subtests passed（提交后 HEAD 重跑）
+- 后端全量 pytest（最终工作区，含并行任务新增的 6 个练习用例）：1919 passed, 4 warnings, 2690 subtests passed, 0 failures / 0 errors，耗时 1782.33 秒（29:42）；日志 `.cache/pytest-logs/full-final-20261202.log`。
 - 前端定向测试：3 files / 28 tests passed（`tests/frontend/ai-summary-pipeline-contract.test.jsx`、`tests/frontend/workspace-ai-summary-pipeline-and-resume.test.jsx`、`tests/frontend/workspace-summary-modes.test.jsx`），其中新增契约测试 4 项。
 - 全量 Vitest：149 files / 2764 tests；本轮两次运行分别为 2754 passed / 10 failed 与 2759 passed / 5 failed（其它 agent 并行改动期间结果有波动），失败均来自 `workspace-location-sharing`、`workspace-reading-*`、`workspace-saved-content-navigation`、`workspace-summary-style-scope` 等在途页面/布局用例，不涉及 `aiSummaryPipeline.js` 及本次新增用例。
 - 前端构建：`npm run build` 成功；`http://127.0.0.1:4173/` 返回 HTTP 200，并引用本次构建的 `index-VsxJ0X-L.js`。
@@ -151,12 +152,12 @@
 
 ## 未覆盖项
 
-- 后端未执行全量 pytest：`tests/test_learning_evidence_timeline.py` 等无关长跑测试不在本次改动域，且全量运行会因无关测试长时间挂起而未纳入。
-- 未验证真实模型供应商网络调用；测试使用离线/模拟 gateway。
+- 全量后端 pytest 已执行并清零（最终工作区，含并行任务新增的 6 个练习用例）：1919 passed, 2690 subtests passed, 4 warnings, 0 failures / 0 errors，耗时 1782.33 秒（29:42）；本任务提交树自身基线为 1913 项（1913 passed, 1793.80 秒）；`tests/test_learning_evidence_timeline.py` 等长跑模块已纳入，不再存在“全量未跑”项。
+- 未验证真实模型供应商网络调用；测试使用离线/模拟 gateway，全量测试使用 SQLite 等隔离存储，未做真实 MySQL 生产库压力测试。
 - 全量 Vitest 的失败用例来自其它 agent 当前在途的页面布局/导航/阅读选区改动，且随并行修改波动；本次定向 AI 概括测试为绿。
 - 截图使用临时未提交的浏览器渲染 harness（真实 `WorkspacePipelineProgressBar` 组件），主应用预览已在 `127.0.0.1:4173` 验证 HTTP 200。
 
 ## 后续需要
 
 - `workspaceContentActions.onRetryPipelineStage` 仍位于其它 agent 负责的 UI 控制器范围内，当前只识别 `ai_summary | mindmap | knowledge_cards`；若后续把新 `summary` 阶段直接接到该回调，需要在控制器中补一个 `summary` 分支（本次按边界未改该文件）。
-- `/api/jobs/{job_id}` 的流水线 `pipeline.results` 为空，前端若要一次性拿全部阶段结果应使用 `/ai-summary/pipeline/status`。
+- `GET /api/jobs/{job_id}` 的流水线 `pipeline.results` 已与 `/ai-summary/pipeline/status` 共用 `load_pipeline_stage_results`，返回 `summary`（含 `structured_content`）、`mindmap`、`knowledge_cards` 的同源完整产物；前端可改为直接使用该字段，无需再维护两套结果解析。

@@ -717,6 +717,8 @@ class SqlJobRepository:
             payload = dict(row.request_payload or {})
             return {
                 "checkpoint_job_id": str(payload.get("_checkpoint_job_id") or row.id),
+                "series_id": payload.get("series_id"),
+                "video_id": payload.get("video_id"),
                 "template": payload.get("template"),
                 "include_artifacts": payload.get("include_artifacts", True) is not False,
             }

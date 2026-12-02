@@ -543,6 +543,14 @@ class AiSummaryPipelineTests(unittest.IsolatedAsyncioTestCase):
             set(job_payload.json()["pipeline"]["stages"]),
             set(PIPELINE_STAGE_ORDER),
         )
+        job_pipeline = job_payload.json()["pipeline"]
+        self.assertEqual(job_pipeline["results"], payload["results"])
+        for name in PIPELINE_STAGE_ORDER:
+            self.assertEqual(job_pipeline["stages"][name]["result"], payload["stages"][name]["result"])
+        self.assertEqual(
+            job_pipeline["results"]["summary"]["structured_content"]["mode"],
+            "class_notes",
+        )
 
 
 if __name__ == "__main__":

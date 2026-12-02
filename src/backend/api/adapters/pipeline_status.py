@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from backend.api.schemas.responses import VideoAiSummaryResponse, VideoKnowledgeCardsResponse
 from backend.video_summary.library.usecases.ai_summary_pipeline import (
     PIPELINE_STAGE_LABELS,
     PIPELINE_STAGE_ORDER,
@@ -13,6 +14,55 @@ from backend.video_summary.library.usecases.ai_summary_pipeline import (
 
 
 _JOB_ACTIVE_STATUSES = {"queued", "retrying", "running", "cancelling", "waiting_children"}
+
+
+def load_pipeline_stage_results(
+    container,
+    *,
+    series_id: str,
+    video_id: str,
+    state: dict[str, Any] | None,
+    job_status: str,
+) -> dict[str, Any]:
+    """Load the same completed artifacts used by the pipeline status endpoint.
+
+    Both the video status route and the durable job route must call this helper
+    so a completed stage can never have different meanings at the two entries.
+    """
+
+    stages = (state or {}).get("stages") if isinstance(state, dict) else None
+
+    def stage_succeeded(name: str) -> bool:
+        if job_status == "succeeded":
+            return True
+        return bool(
+            isinstance(stages, dict)
+            and isinstance(stages.get(name), dict)
+            and stages[name].get("status") == "succeeded"
+        )
+
+    results: dict[str, Any] = {"summary": None, "mindmap": None, "knowledge_cards": None}
+    if stage_succeeded("summary"):
+        use_case = getattr(container, "get_video_ai_summary", None)
+        summary = use_case.run(series_id, video_id) if use_case is not None else None
+        if summary is not None:
+            results["summary"] = VideoAiSummaryResponse.from_model(summary).model_dump(mode="json")
+    if stage_succeeded("mindmap"):
+        use_case = getattr(container, "get_video_mindmap", None)
+        mindmap = use_case.run(series_id, video_id) if use_case is not None else None
+        if mindmap is not None:
+            results["mindmap"] = {
+                "series_id": mindmap.series_id,
+                "video_id": mindmap.video_id,
+                "title": mindmap.title,
+                "mindmap": mindmap.mindmap,
+            }
+    if stage_succeeded("knowledge_cards"):
+        use_case = getattr(container, "get_video_cards", None)
+        cards = use_case.run(series_id, video_id) if use_case is not None else None
+        if cards is not None:
+            results["knowledge_cards"] = VideoKnowledgeCardsResponse.from_model(cards).model_dump(mode="json")
+    return results
 
 
 def build_pipeline_status_payload(
