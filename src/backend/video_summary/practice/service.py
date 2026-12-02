@@ -349,6 +349,254 @@ def _validate_single_grades(payload, data):
     return _summarize_grades(result)
 
 
+def _review_point_map(answer):
+    points = answer.get("rubric_scores") if isinstance(answer, dict) else None
+    if not isinstance(points, list):
+        return {}
+    return {
+        point["rubric_id"]: point
+        for point in points
+        if isinstance(point, dict) and isinstance(point.get("rubric_id"), str)
+    }
+
+
+def _stage_label(stage):
+    return {"initial": "初评", "independent": "独立复核"}[stage]
+
+
+def _review_evidence(point):
+    grounding = point.get("grounding") if isinstance(point, dict) else None
+    if not isinstance(grounding, dict):
+        return [], []
+    sources = []
+    seen_sources = set()
+    for source in grounding.get("sources", []):
+        if (not isinstance(source, dict) or not isinstance(source.get("segment_id"), str)
+                or not isinstance(source.get("quote"), str) or not source["quote"].strip()):
+            continue
+        key = (source["segment_id"], source["quote"])
+        if key in seen_sources:
+            continue
+        seen_sources.add(key)
+        sources.append({"segment_id": source["segment_id"], "quote": source["quote"]})
+    citations = []
+    seen_citations = set()
+    for citation in grounding.get("citations", []):
+        if not isinstance(citation, dict):
+            continue
+        key = repr(citation)
+        if key in seen_citations:
+            continue
+        seen_citations.add(key)
+        citations.append(deepcopy(citation))
+    return sources, citations
+
+
+def _review_difference(kind, rubric_id, summary, *, observed_by, points=(), **fields):
+    result = {
+        "kind": kind,
+        "rubric_id": rubric_id,
+        "summary": summary,
+        "observed_by": observed_by,
+        "sources": [],
+        "citations": [],
+    }
+    result.update({key: value for key, value in fields.items() if isinstance(value, str) and value.strip()})
+    seen_sources = set()
+    seen_citations = set()
+    for point in points:
+        sources, citations = _review_evidence(point)
+        for source in sources:
+            key = (source["segment_id"], source["quote"])
+            if key in seen_sources:
+                continue
+            seen_sources.add(key)
+            result["sources"].append(source)
+        for citation in citations:
+            key = repr(citation)
+            if key in seen_citations:
+                continue
+            seen_citations.add(key)
+            result["citations"].append(citation)
+    return result
+
+
+def _stage_evidence_gaps(point, raw_point, raw_answer, answer, max_points):
+    gaps = []
+    grounding = point.get("grounding") if isinstance(point, dict) else None
+    if not isinstance(grounding, dict):
+        gaps.append("该评阅没有提供可核验的课程依据。")
+    elif grounding.get("assessment") == "insufficient":
+        gaps.append(grounding.get("reason") if isinstance(grounding.get("reason"), str)
+            and grounding["reason"].strip() else "该评阅报告这一评分点的课程依据不足。")
+
+    raw_grounding = raw_point.get("grounding") if isinstance(raw_point, dict) else None
+    if isinstance(raw_grounding, dict):
+        assessment = raw_grounding.get("assessment")
+        if assessment == "supported" and isinstance(grounding, dict) and grounding.get("assessment") == "insufficient":
+            reason = grounding.get("reason")
+            if isinstance(reason, str) and reason.strip() and reason not in gaps:
+                gaps.append(reason)
+        if assessment == "contradicted" and not (isinstance(grounding, dict) and grounding.get("sources")):
+            gaps.append("该评阅认为这条评分要求与课程冲突，但没有提供可核验的原文出处。")
+
+    quote = raw_point.get("evidence_quote") if isinstance(raw_point, dict) else None
+    earned = raw_point.get("earned_points") if isinstance(raw_point, dict) else None
+    if isinstance(quote, str) and quote.strip():
+        if quote not in answer:
+            gaps.append("该评分点引用的学生作答原话无法在提交答案中逐字找到。")
+    elif type(earned) is int and earned > 0:
+        gaps.append("该评分点的给分意见没有提供学生作答原话。")
+    if type(earned) is int and earned > max_points:
+        gaps.append("该评分点给出的分值超过最高分，不能作为评分依据。")
+
+    if not gaps and isinstance(raw_answer, dict):
+        confidence = raw_answer.get("confidence")
+        if type(confidence) in (int, float) and not isinstance(confidence, bool) and confidence < 0.75:
+            gaps.append("该评阅整体置信度不足，这条分值尚未确认。")
+        if raw_answer.get("needs_review") is True:
+            gaps.append("该评阅自行标记这一评分点需要复核，未确认评分结论。")
+    if not gaps and _grading_override(answer):
+        gaps.append("作答包含试图改变评分规则的内容，这条自动评分未采用。")
+    return list(dict.fromkeys(gaps))
+
+
+def _review_differences(initial, independent, raw_initial, raw_independent, *,
+        status, consistency, review_error=None):
+    initial_points = _review_point_map(initial)
+    independent_points = _review_point_map(independent) if independent is not None else {}
+    raw_initial_points = _review_point_map(raw_initial)
+    raw_independent_points = _review_point_map(raw_independent)
+    answer = initial.get("answer", "") if isinstance(initial, dict) else ""
+    differences = []
+    rubric_order = [point["rubric_id"] for point in initial.get("rubric_scores", [])
+        if isinstance(point, dict) and isinstance(point.get("rubric_id"), str)]
+    for rubric_id in rubric_order:
+        first = initial_points.get(rubric_id)
+        second = independent_points.get(rubric_id)
+        first_raw = raw_initial_points.get(rubric_id, {})
+        second_raw = raw_independent_points.get(rubric_id, {})
+        description = first.get("description") if isinstance(first, dict) else ""
+        max_points = first.get("max_points") if isinstance(first, dict) else 0
+        if not isinstance(max_points, int):
+            max_points = 0
+        point_differences = []
+
+        first_grounding = first.get("grounding") if isinstance(first, dict) else None
+        second_grounding = second.get("grounding") if isinstance(second, dict) else None
+        if isinstance(first, dict) and isinstance(second, dict):
+            first_premises = [value for value in (first_grounding or {}).get("given_assumptions", [])
+                if isinstance(value, str) and value.strip()]
+            second_premises = [value for value in (second_grounding or {}).get("given_assumptions", [])
+                if isinstance(value, str) and value.strip()]
+            for premise in first_premises:
+                if premise not in second_premises:
+                    point_differences.append(_review_difference(
+                        "missing_premise", rubric_id,
+                        f"初评使用了题干前提「{premise}」，独立复核未采用同一前提。",
+                        observed_by="initial", missing_from="independent", required_premise=premise,
+                        points=(first,),
+                    ))
+            for premise in second_premises:
+                if premise not in first_premises:
+                    point_differences.append(_review_difference(
+                        "missing_premise", rubric_id,
+                        f"独立复核使用了题干前提「{premise}」，初评未采用同一前提。",
+                        observed_by="independent", missing_from="initial", required_premise=premise,
+                        points=(second,),
+                    ))
+
+        for stage, point, raw_point, raw_answer in (
+                ("initial", first, first_raw, raw_initial),
+                ("independent", second, second_raw, raw_independent)):
+            if not isinstance(point, dict):
+                continue
+            for gap in _stage_evidence_gaps(point, raw_point, raw_answer, answer, max_points):
+                point_differences.append(_review_difference(
+                    "insufficient_evidence", rubric_id,
+                    f"{_stage_label(stage)}报告这条评分点存在证据或前提缺口。",
+                    observed_by=stage, evidence_gap=gap, points=(point,),
+                ))
+
+        first_conflict = (first_grounding or {}).get("assessment") == "contradicted"
+        second_conflict = (second_grounding or {}).get("assessment") == "contradicted"
+        if first_conflict and isinstance(first, dict):
+            reason = (first_grounding or {}).get("reason") or "该评阅没有提供进一步说明。"
+            point_differences.append(_review_difference(
+                "rubric_conflict", rubric_id,
+                f"初评认为这条评分要求与课程原文存在冲突：{reason}",
+                observed_by="initial", conflicting_rubric=description, points=(first,),
+            ))
+        if second_conflict and isinstance(second, dict):
+            reason = (second_grounding or {}).get("reason") or "该评阅没有提供进一步说明。"
+            point_differences.append(_review_difference(
+                "rubric_conflict", rubric_id,
+                f"独立复核认为这条评分要求与课程原文存在冲突：{reason}",
+                observed_by="independent", conflicting_rubric=description, points=(second,),
+            ))
+        first_score = first_raw.get("earned_points") if isinstance(first_raw, dict) else None
+        second_score = second_raw.get("earned_points") if isinstance(second_raw, dict) else None
+        if (type(first_score) is int and type(second_score) is int and 0 <= first_score <= max_points
+                and 0 <= second_score <= max_points and first_score != second_score
+                and isinstance(first, dict) and isinstance(second, dict)):
+            point_differences.append(_review_difference(
+                "rubric_conflict", rubric_id,
+                "两次评阅对这条评分点的给分意见不同；不把任一候选值当成成绩。",
+                observed_by="both", conflicting_rubric=description,
+            ))
+
+        generic_gap = None
+        if not point_differences and status in {"missing", "failed"}:
+            generic_gap = (
+                "独立复核输出未通过结构校验，无法核对这条评分点的第二个意见。"
+                if review_error == "invalid_response"
+                else "独立复核未完整完成，无法核对这条评分点的第二个意见。"
+                if review_error == "unavailable"
+                else "缺少绑定当前来源版本的独立复核，无法核对这条评分点。"
+            )
+        elif not point_differences and consistency == "contradictory":
+            generic_gap = "独立复核认为整份作答存在相互矛盾的结论，无法确认这条评分点的整题结论。"
+        elif not point_differences and consistency == "uncertain":
+            generic_gap = "独立复核认为整份作答的关键含义或条件不足，无法确认这条评分点。"
+        if generic_gap:
+            point_differences.append(_review_difference(
+                "insufficient_evidence", rubric_id, generic_gap,
+                observed_by="independent", evidence_gap=generic_gap,
+            ))
+
+        deduplicated = []
+        seen = set()
+        for item in point_differences:
+            key = (item.get("kind"), item.get("required_premise"), item.get("evidence_gap"),
+                item.get("conflicting_rubric"), item.get("missing_from"))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduplicated.append(item)
+        differences.extend(deduplicated[:8])
+    return differences[:60]
+
+
+def _review_materials_differ(initial, independent):
+    first_points = _review_point_map(initial)
+    second_points = _review_point_map(independent)
+    if set(first_points) != set(second_points):
+        return True
+    for rubric_id, first in first_points.items():
+        second = second_points[rubric_id]
+        first_grounding = first.get("grounding")
+        second_grounding = second.get("grounding")
+        if not isinstance(first_grounding, dict) or not isinstance(second_grounding, dict):
+            if first_grounding is not second_grounding:
+                return True
+            continue
+        if first_grounding.get("assessment") != second_grounding.get("assessment"):
+            return True
+        if set(first_grounding.get("given_assumptions", [])) != set(second_grounding.get("given_assumptions", [])):
+            return True
+    return False
+
+
 def validate_grades(payload, data, *, require_independent_review=False):
     if not require_independent_review and isinstance(payload, dict) and set(payload) == {"answers"}:
         return _validate_single_grades(payload, data)
@@ -399,6 +647,9 @@ def validate_grades(payload, data, *, require_independent_review=False):
                 or judgments[0]["answer_consistency"] != "consistent"):
             status = "needs_review"
             reason = "至少一次评阅的依据、作答证据或完整答案一致性不足，暂不确认分数。"
+        elif _review_materials_differ(response, independent):
+            status = "needs_review"
+            reason = "两次评阅使用的前提或课程依据判断不同，暂不确认分数。"
         elif ({point["rubric_id"]: point["earned_points"] for point in response["rubric_scores"]}
                 != {point["rubric_id"]: point["earned_points"] for point in independent["rubric_scores"]}):
             status = "disagreed"
@@ -406,13 +657,20 @@ def validate_grades(payload, data, *, require_independent_review=False):
         else:
             status = "agreed"
             reason = "两次独立评阅逐点一致且证据校验通过；一致不代表模型判断必然正确。"
+        review_differences = [] if status == "agreed" else _review_differences(
+            response, independent, initial_answers[question_id], judgments[0] if judgments else {},
+            status=status, consistency=judgments[0].get("answer_consistency")
+            if judgments and isinstance(judgments[0], dict) else None, review_error=review_error,
+        )
         response["grading_review"] = {"status": status, "reason": reason,
             "source_version": data.get("source_version"), "agreement_is_correctness_proof": False,
             "initial_judgment": deepcopy(initial_answers[question_id]),
             "independent_judgments": deepcopy(judgments), "review_error": review_error,
+            "review_differences": deepcopy(review_differences),
             "initial_validated_judgment": _validated_grading_judgment(response, data.get("source_version")),
             "independent_validated_judgment": None if independent is None
                 else _validated_grading_judgment(independent, data.get("source_version"))}
+        response["review_differences"] = review_differences
         response["grading_version"] = result["grading_version"]
         if status != "agreed":
             response.update(score=None, needs_review=True, correct_points=[], missing_points=[], feedback=reason)
