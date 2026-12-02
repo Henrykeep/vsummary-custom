@@ -307,6 +307,69 @@ describe("WorkspaceBackupWizard", () => {
     expect(errorBox).toHaveTextContent("后端预检接口尚未就绪");
   });
 
+  it("does not pre-fill or preset E:/F: drives by default and requires an explicit user path in both backup and restore modes", () => {
+    render(<WorkspaceBackupWizard api={{ fetchPreflight: vi.fn(), fetchRestorePreview: vi.fn() }} />);
+
+    const destinationInput = screen.getByRole("textbox", { name: /备份目标目录/ });
+    expect(destinationInput).toHaveValue("");
+    expect(screen.getByRole("button", { name: "运行预检（只读）" })).toBeDisabled();
+    expect(screen.getByTestId("backup-explicit-drive-notice")).toHaveTextContent("不会自动选择盘符");
+    expect(screen.queryByRole("button", { name: /外接\/独立盘 E:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /外接\/独立盘 F:/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "恢复演练预览" }));
+    const archiveInput = screen.getByRole("textbox", { name: /完整备份归档目录/ });
+    expect(archiveInput).toHaveValue("");
+    expect(screen.getByRole("button", { name: "预览独立演练方案" })).toBeDisabled();
+  });
+
+  it("clears stale restore preview state when a subsequent restore preview request fails", async () => {
+    const unavailableError = Object.assign(new Error("后端恢复演练预览接口尚未就绪"), { backendUnavailable: true });
+    const fetchRestorePreview = vi
+      .fn()
+      .mockResolvedValueOnce(makeRestorePreviewFixture())
+      .mockRejectedValueOnce(unavailableError);
+
+    render(
+      <WorkspaceBackupWizard
+        api={{ fetchPreflight: vi.fn(), fetchRestorePreview }}
+        initialMode="restore"
+        initialBackupPath={"E:\\cookie-backups\\cookie-backup-20261202"}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "预览独立演练方案" }));
+    await waitFor(() => expect(screen.getByTestId("restore-preview-verdict")).toHaveTextContent("独立演练方案已就绪"));
+    expect(screen.getByTestId("restore-capacity-facts")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "预览独立演练方案" }));
+    await waitFor(() => expect(screen.getByTestId("restore-preview-error")).toHaveTextContent("后端恢复演练预览接口尚未就绪"));
+    expect(screen.queryByTestId("restore-preview-verdict")).toBeNull();
+    expect(screen.queryByTestId("restore-capacity-facts")).toBeNull();
+  });
+
+  it("clears stale preflight state and returns to Step 1 when re-running preflight from Step 2 fails", async () => {
+    const fetchPreflight = vi
+      .fn()
+      .mockResolvedValueOnce(makePreflightFixture())
+      .mockRejectedValueOnce(new Error("目标磁盘连接已断开"));
+
+    render(
+      <WorkspaceBackupWizard
+        api={{ fetchPreflight, fetchRestorePreview: vi.fn() }}
+        initialDestination={"D:\\cookie-backups\\cookie-backup-20261202"}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "运行预检（只读）" }));
+    await waitFor(() => expect(screen.getByTestId("backup-preflight-verdict")).toBeVisible());
+
+    fireEvent.click(screen.getByRole("button", { name: "重新预检" }));
+    await waitFor(() => expect(screen.getByTestId("backup-preflight-error")).toHaveTextContent("目标磁盘连接已断开"));
+    expect(screen.queryByTestId("backup-preflight-verdict")).toBeNull();
+    expect(screen.getByRole("textbox", { name: /备份目标目录/ })).toBeVisible();
+  });
+
   it("wires cleanly into WorkspaceSettingsPanel as the '备份与恢复' tab", async () => {
     render(
       <WorkspaceSettingsPanel

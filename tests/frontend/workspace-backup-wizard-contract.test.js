@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   POST_BACKUP_RECORDS_NOTICE,
+  buildBackupDirectoryName,
+  buildColdBackupCliCommands,
   buildDefaultBackupDestination,
   describeRestoreCoverage,
   formatBackupBytes,
@@ -173,9 +175,12 @@ function makeValidRestorePreview(overrides = {}) {
 }
 
 describe("backupWizardContract", () => {
-  it("recommends an independent non-system drive destination by default and detects C: drive paths", () => {
-    const suggested = buildDefaultBackupDestination(new Date("2026-12-02T08:00:00Z"));
-    expect(suggested).toBe("E:\\cookie-backups\\cookie-backup-20261202");
+  it("never auto-selects a drive letter by default, provides a drive-agnostic directory name, and detects C: paths", () => {
+    const suggested = buildDefaultBackupDestination();
+    expect(suggested).toBe("");
+    expect(buildBackupDirectoryName(new Date("2026-12-02T08:00:00Z"))).toBe("cookie-backup-20261202");
+    expect(buildColdBackupCliCommands("")).not.toMatch(/\b[EF]:\\/i);
+    expect(buildColdBackupCliCommands("")).toContain("<非系统盘>:");
     expect(isWindowsSystemDrivePath(suggested)).toBe(false);
     expect(isWindowsSystemDrivePath("C:\\backups\\test")).toBe(true);
     expect(isWindowsSystemDrivePath("c:/Users/zhish/backup")).toBe(true);

@@ -107,32 +107,12 @@ export function formatBackupDateStamp(now = new Date()) {
   return `${year}${month}${day}`;
 }
 
-export function buildDefaultBackupDestination(now = new Date()) {
-  return `E:\\cookie-backups\\cookie-backup-${formatBackupDateStamp(now)}`;
+export function buildBackupDirectoryName(now = new Date()) {
+  return `cookie-backup-${formatBackupDateStamp(now)}`;
 }
 
-export function buildBackupDestinationPresets(now = new Date()) {
-  const stamp = formatBackupDateStamp(now);
-  return [
-    {
-      id: "drive-e",
-      label: "外接/独立盘 E:",
-      path: `E:\\cookie-backups\\cookie-backup-${stamp}`,
-      hint: "推荐：独立物理磁盘或移动硬盘",
-    },
-    {
-      id: "drive-f",
-      label: "外接/独立盘 F:",
-      path: `F:\\cookie-backups\\cookie-backup-${stamp}`,
-      hint: "推荐：另一块独立物理磁盘",
-    },
-    {
-      id: "drive-d",
-      label: "非系统盘 D:",
-      path: `D:\\cookie-backups\\cookie-backup-${stamp}`,
-      hint: "若与源数据同盘，预检会明确提醒不能防坏盘",
-    },
-  ];
+export function buildDefaultBackupDestination() {
+  return "";
 }
 
 export function isWindowsSystemDrivePath(rawPath) {
@@ -471,7 +451,7 @@ function quoteCliArg(value) {
 }
 
 export function buildColdBackupCliCommands(destination) {
-  const target = (destination || "").trim() || buildDefaultBackupDestination();
+  const target = (destination || "").trim() || `<非系统盘>:\\cookie-backups\\${buildBackupDirectoryName()}`;
   const receiptPath = `${target}.receipt.json`;
   return [
     `# 1. 保持源 MySQL 运行，在关闭应用后捕获最终只读 receipt：`,

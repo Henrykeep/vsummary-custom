@@ -19,7 +19,7 @@ import { WorkspaceDisclosure } from "@alpha03123/vsummary-workspace-ui";
 import { defaultBackupWizardApi } from "../api/backupWizardApi";
 import {
   POST_BACKUP_RECORDS_NOTICE,
-  buildBackupDestinationPresets,
+  buildBackupDirectoryName,
   buildColdBackupCliCommands,
   buildDefaultBackupDestination,
   buildRestoreRehearsalCliCommand,
@@ -133,7 +133,7 @@ export function WorkspaceBackupWizard({
   initialDestination = "",
   initialBackupPath = "",
 }) {
-  const presets = useMemo(() => buildBackupDestinationPresets(), []);
+  const suggestedDirName = useMemo(() => buildBackupDirectoryName(), []);
   const [mode, setMode] = useState(initialMode === "restore" ? "restore" : "backup");
 
   // Backup wizard state
@@ -145,7 +145,7 @@ export function WorkspaceBackupWizard({
   const [sameDiskAcknowledged, setSameDiskAcknowledged] = useState(false);
 
   // Restore preview state
-  const [backupArchivePath, setBackupArchivePath] = useState(() => initialBackupPath || buildDefaultBackupDestination());
+  const [backupArchivePath, setBackupArchivePath] = useState(() => initialBackupPath || "");
   const [rehearsalDestination, setRehearsalDestination] = useState("");
   const [restorePreview, setRestorePreview] = useState(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
@@ -168,6 +168,8 @@ export function WorkspaceBackupWizard({
       setPreflight(result);
       setStep("review");
     } catch (error) {
+      setPreflight(null);
+      setStep("select");
       setPreflightError({
         message: error?.message || "读取备份预检失败。",
         backendUnavailable: Boolean(error?.backendUnavailable),
@@ -180,6 +182,7 @@ export function WorkspaceBackupWizard({
   const runRestorePreview = async () => {
     setRestoreBusy(true);
     setRestoreError(null);
+    setRestorePreview(null);
     try {
       const result = await api.fetchRestorePreview({
         backup: backupArchivePath.trim(),
@@ -187,6 +190,7 @@ export function WorkspaceBackupWizard({
       });
       setRestorePreview(result);
     } catch (error) {
+      setRestorePreview(null);
       setRestoreError({
         message: error?.message || "读取恢复演练预览失败。",
         backendUnavailable: Boolean(error?.backendUnavailable),
@@ -288,7 +292,7 @@ export function WorkspaceBackupWizard({
                 <div>
                   <h4 className="workspace-backup-card-title">第 1 步：选择备份目标目录</h4>
                   <p className="workspace-backup-card-desc">
-                    默认推荐独立的非系统盘目录（优先另一块物理硬盘或外接硬盘）。本步骤只做只读检查，不会创建目录或复制数据。
+                    请手动输入本机已连接的非系统盘绝对路径（优先另一块物理硬盘或外接硬盘）。向导不会自动替你选择 E:/F: 等盘符，本步骤只做只读检查，不会创建目录或复制数据。
                   </p>
                 </div>
               </div>
@@ -306,7 +310,7 @@ export function WorkspaceBackupWizard({
                     setDestination(event.target.value);
                     if (preflightError) setPreflightError(null);
                   }}
-                  placeholder="例如 E:\cookie-backups\cookie-backup-20261202"
+                  placeholder={`请输入已连接的非系统盘绝对路径，例如 <独立盘符>:\\cookie-backups\\${suggestedDirName}`}
                   className="workspace-backup-input"
                 />
               </div>
@@ -325,25 +329,18 @@ export function WorkspaceBackupWizard({
                 </div>
               ) : null}
 
-              <div className="workspace-backup-field">
-                <span className="workspace-backup-label">推荐的非系统盘独立目录</span>
-                <div className="workspace-backup-presets">
-                  {presets.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      data-selected={destination.trim() === preset.path}
-                      onClick={() => {
-                        setDestination(preset.path);
-                        setPreflightError(null);
-                      }}
-                      className="workspace-backup-preset"
-                    >
-                      <span className="workspace-backup-preset-title">{preset.label}</span>
-                      <span className="workspace-backup-preset-path">{preset.path}</span>
-                      <span className="workspace-backup-preset-hint">{preset.hint}</span>
-                    </button>
-                  ))}
+              <div role="note" data-testid="backup-explicit-drive-notice" className="workspace-backup-alert">
+                <div className="workspace-backup-alert-head">
+                  <Info size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-subtle" />
+                  <div className="min-w-0 flex-1">
+                    <h4 className="workspace-backup-alert-title text-strong">不会自动选择盘符（需由你明确指定）</h4>
+                    <p className="workspace-backup-alert-body mt-1">
+                      工具不预设或自动选择 E:/F: 等盘符，也不会自动挂载磁盘或创建目录。请确认目标盘已连接并输入完整绝对路径（建议目录名{" "}
+                      <code className="font-mono text-strong">{suggestedDirName}</code>
+                      ）；如需先只读核对本机盘符与物理磁盘映射，可在终端运行{" "}
+                      <code className="font-mono text-strong">python tools/workspace_recovery.py inventory</code>。
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -694,7 +691,7 @@ export function WorkspaceBackupWizard({
                   setBackupArchivePath(event.target.value);
                   if (restoreError) setRestoreError(null);
                 }}
-                placeholder="例如 E:\cookie-backups\cookie-backup-20261202"
+                placeholder="请输入已核验的完整备份归档目录绝对路径"
                 className="workspace-backup-input"
               />
             </div>
