@@ -21,6 +21,11 @@ from backend.video_summary.generation.ports import NoTranscribableAudioError, No
 LOGGER = logging.getLogger(__name__)
 
 
+def _no_window_flags() -> int:
+    """Keep ffmpeg/ffprobe consoles hidden on Windows; no-op elsewhere."""
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 class FfmpegMediaProcessor:
     """对 ffprobe / ffmpeg 命令行的薄封装，配合取消上下文一起使用。"""
 
@@ -53,6 +58,7 @@ class FfmpegMediaProcessor:
             text=True,
             encoding="utf-8",
             errors="replace",
+            creationflags=_no_window_flags(),
         )
         return float(result.stdout.strip())
 
@@ -107,6 +113,7 @@ class FfmpegMediaProcessor:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
+            creationflags=_no_window_flags(),
         )
         stderr = b""
         if cancellation is not None:
@@ -167,6 +174,7 @@ class FfmpegMediaProcessor:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
+            creationflags=_no_window_flags(),
         )
         stderr = b""
         if cancellation is not None:
@@ -227,6 +235,7 @@ class FfmpegMediaProcessor:
                 command,
                 check=False,
                 capture_output=True,
+                creationflags=_no_window_flags(),
             )
             if result.returncode != 0:
                 _raise_ffmpeg_failure(
@@ -269,6 +278,7 @@ class FfmpegMediaProcessor:
             text=True,
             encoding="utf-8",
             errors="replace",
+            creationflags=_no_window_flags(),
         )
         return bool(result.stdout.strip())
 
@@ -292,6 +302,7 @@ class FfmpegMediaProcessor:
             text=True,
             encoding="utf-8",
             errors="replace",
+            creationflags=_no_window_flags(),
         )
         return bool(result.stdout.strip())
 
