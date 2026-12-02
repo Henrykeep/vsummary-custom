@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 
 from backend.core.errors import UserVisibleError
@@ -56,41 +57,30 @@ class GenerateVideoKnowledgeCards:
         self._visual_settings_policy = visual_settings_policy
 
     def run(self, series_id: str, video_id: str):
-        workflow = self._card_requests(series_id, video_id)
-        try:
-            request = next(workflow)
-        except StopIteration as completed:
-            return completed.value
-        cards = self._generator.run(**request)
-        try:
-            workflow.send(cards)
-        except StopIteration as completed:
-            return completed.value
-        raise AssertionError('Knowledge card workflow must finish after generation.')
+        prepared = self._prepare(series_id, video_id)
+        if prepared is None:
+            return None
+        arguments, title = prepared
+        cards = self._generator.run(**arguments)
+        return self._save(series_id, video_id, title, cards)
 
     async def arun(self, series_id: str, video_id: str):
-        workflow = self._card_requests(series_id, video_id)
-        try:
-            request = next(workflow)
-        except StopIteration as completed:
-            return completed.value
-        cards = await self._generator.arun(**request)
-        try:
-            workflow.send(cards)
-        except StopIteration as completed:
-            return completed.value
-        raise AssertionError('Knowledge card workflow must finish after generation.')
+        prepared = await asyncio.to_thread(self._prepare, series_id, video_id)
+        if prepared is None:
+            return None
+        arguments, title = prepared
+        cards = await self._generator.arun(**arguments)
+        return await asyncio.to_thread(self._save, series_id, video_id, title, cards)
 
-    def _card_requests(self, series_id: str, video_id: str) -> VideoKnowledgeCardsDTO | None:
-        """为指定视频生成知识卡并落盘，返回最终制品 DTO。
+    def _prepare(self, series_id: str, video_id: str):
+        """Read the source, transcript, and visual frames without blocking the event loop.
 
         Args:
             series_id: 所属系列 ID。
             video_id: 视频唯一 ID。
 
         Returns:
-            落盘后的 `VideoKnowledgeCardsDTO`；若视频源或总结不存在则返回 `None`，
-            不会抛异常（由调用方决定如何处理"未生成"场景）。
+            `(generator_arguments, title)`；若视频总结不存在则返回 `None`。
         """
         visual_input, max_visual_input_images = self._visual_settings_policy() if self._visual_settings_policy else (self._visual_input, self._max_visual_input_images)
         if visual_input not in {"none", "evidence", "frames"}:
@@ -123,12 +113,14 @@ class GenerateVideoKnowledgeCards:
             arguments["visual_frame_paths"] = visual_frame_paths
         if visual_evidence_text:
             arguments["visual_evidence_text"] = visual_evidence_text
-        cards = yield arguments
+        return arguments, summary.title
+
+    def _save(self, series_id: str, video_id: str, title: str, cards) -> VideoKnowledgeCardsDTO:
         report_artifact_generation_progress("knowledge_cards_save", "全部知识卡片已通过校验，正在保存。")
         self._workspace.save_video_knowledge_cards(
             series_id,
             video_id,
-            title=summary.title,
+            title=title,
             cards=cards,
         )
         if self._index_refresher is not None:

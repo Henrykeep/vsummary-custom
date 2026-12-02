@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -304,6 +305,51 @@ class ActualCardStreamTests(unittest.IsolatedAsyncioTestCase):
                 await usecase.arun("s", "v")
                 self.assertEqual(len(requests), before)
             clear_structured_mode_cache()
+
+class KnowledgeCardEventLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_frame_pool_preparation_runs_off_the_event_loop(self):
+        workspace = Mock()
+        workspace.get_video_summary.return_value = SimpleNamespace(title="完整课程", summary={})
+        workspace.get_video_transcript.return_value = VideoTranscriptDTO(
+            "series", "video", "完整课程", 30,
+            [TranscriptSegmentDTO(0, 30, "完整的操作、参数和实际观察结果。")],
+        )
+        workspace.get_video_source.return_value = SimpleNamespace(
+            source_path=Path("D:/video.mp4"),
+            output_dir=Path("D:/course"),
+        )
+        workspace.save_video_knowledge_cards.return_value = None
+        workspace.get_video_knowledge_cards.return_value = SimpleNamespace(cards=[])
+
+        started = threading.Event()
+        release = threading.Event()
+        timed_out = threading.Event()
+        frame_paths = [Path("D:/frame.jpg")]
+
+        def blocking_frame_pool(**_kwargs):
+            started.set()
+            if not release.wait(2.0):
+                timed_out.set()
+            return SimpleNamespace(image_paths=frame_paths)
+
+        class Generator:
+            async def arun(self, **arguments):
+                return [SimpleNamespace(title="卡片")]
+
+        usecase = GenerateVideoKnowledgeCards(
+            workspace,
+            Generator(),
+            visual_settings_policy=lambda: ("frames", 3),
+            frame_pool_builder=blocking_frame_pool,
+        )
+        task = asyncio.create_task(usecase.arun("series", "video"))
+
+        self.assertTrue(await asyncio.to_thread(started.wait, 1.0))
+        release.set()
+        await asyncio.wait_for(task, 2.0)
+
+        self.assertFalse(timed_out.is_set())
+        workspace.save_video_knowledge_cards.assert_called_once()
 
 
 if __name__ == "__main__":
