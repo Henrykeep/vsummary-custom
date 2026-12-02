@@ -26,7 +26,8 @@ runtime\python.exe tools\release_version.py check
 ```
 
 检查 `VERSION` 与 `updater/installed.json` 的格式和一致性。源码检出可以没有
-`updater/installed.json`；只要存在，就必须和 `VERSION` 完全一致。
+`updater/installed.json`。文件存在但没有 `app_version` 时，`check` 会给出提示，
+下一次 `bump` 会补写；一旦 `app_version` 存在，就必须和 `VERSION` 完全一致。
 
 ## 升级版本号
 

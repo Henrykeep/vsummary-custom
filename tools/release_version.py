@@ -62,6 +62,7 @@ class VersionReport:
     version: str
     installed_app_version: str | None
     problems: tuple[str, ...]
+    notes: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -77,6 +78,8 @@ class BumpResult:
 
 
 def parse_release_version(value: str) -> ReleaseVersion:
+    # The grammar comes from the runtime updater; ordering and rejection are
+    # pinned against it by tests/test_release_version.py.
     match = RELEASE_VERSION_PATTERN.fullmatch(value)
     if match is None:
         raise VersionError(
@@ -137,15 +140,19 @@ def check_version(root: Path = ROOT) -> VersionReport:
         return VersionReport("", None, (str(error),))
 
     problems: list[str] = []
+    notes: list[str] = []
     try:
         parse_release_version(value)
     except VersionError as error:
         problems.append(f"{VERSION_FILENAME}: {error}")
 
+    installed_state_present = (root / INSTALLED_STATE_PATH).is_file()
+    installed_error = False
     try:
         installed = read_installed_app_version(root)
     except VersionError as error:
         installed = None
+        installed_error = True
         problems.append(str(error))
     if installed is not None:
         try:
@@ -157,7 +164,9 @@ def check_version(root: Path = ROOT) -> VersionReport:
                 f"{VERSION_FILENAME} ({value}) and updater/installed.json "
                 f"app_version ({installed}) disagree."
             )
-    return VersionReport(value, installed, tuple(problems))
+    elif installed_state_present and not installed_error:
+        notes.append("updater/installed.json has no app_version; the next bump will add it.")
+    return VersionReport(value, installed, tuple(problems), tuple(notes))
 
 
 def bump_version(root: Path = ROOT, part: str = "patch", *, dry_run: bool = False) -> BumpResult:
@@ -230,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         report = check_version(root)
         print(f"{VERSION_FILENAME}: {report.version or '<missing>'}")
         print(f"updater/installed.json app_version: {report.installed_app_version or '<not present>'}")
+        for note in report.notes:
+            print(f"note: {note}")
         for problem in report.problems:
             print(f"error: {problem}", file=sys.stderr)
         print("status: ok" if report.ok else "status: invalid")

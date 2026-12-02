@@ -67,6 +67,17 @@ class ReleaseVersionToolTests(unittest.TestCase):
         report = release_version.check_version(self.root)
         self.assertTrue(report.ok, report.problems)
         self.assertIsNone(report.installed_app_version)
+        self.assertEqual(report.notes, ())
+
+    def test_check_notes_installed_state_without_app_version(self):
+        self.write_state("v0.6.0")
+        (self.root / "updater" / "installed.json").write_text(
+            json.dumps({"variant": "cpu"}), encoding="utf-8")
+        report = release_version.check_version(self.root)
+        self.assertTrue(report.ok, report.problems)
+        self.assertIsNone(report.installed_app_version)
+        self.assertEqual(report.notes,
+                         ("updater/installed.json has no app_version; the next bump will add it.",))
 
     def test_check_reports_mismatch_and_invalid_grammar(self):
         self.write_state("v0.6.0", "v0.6.1")
@@ -150,6 +161,17 @@ class ReleaseVersionToolTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("status: invalid", stdout.getvalue())
         self.assertIn("disagree", stderr.getvalue())
+
+    def test_cli_check_prints_missing_app_version_note(self):
+        self.write_state("v0.6.0")
+        (self.root / "updater" / "installed.json").write_text(
+            json.dumps({"variant": "cpu"}), encoding="utf-8")
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = release_version.main(["--root", str(self.root), "check"])
+        self.assertEqual(code, 0)
+        self.assertIn("note: updater/installed.json has no app_version", stdout.getvalue())
+        self.assertEqual(stderr.getvalue(), "")
 
 
 if __name__ == "__main__":
