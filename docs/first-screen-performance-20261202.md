@@ -75,7 +75,8 @@
 
 - 当前主入口中仍保留了 `WorkspacePage.jsx`（含全部课程态状态钩子）、`workspaceReducer.js`、`workspaceContentActions.js` 与 `WorkspaceVideoPlayer`；若后续希望进一步把首屏 JS 总解码体积压到 500 KiB 以内，可将 `WorkspacePage` 拆为轻量 `WorkspaceLibraryShell` 与懒加载 `WorkspaceCourseShell` 两层路由壳（需同步评估 30+ 集成测试的挂载契约）。
 - 本轮实测均在本地 `127.0.0.1` 无节流回环完成，未覆盖真实广域网弱网或低端移动设备的 LCP 采样。
-- Pass 2 完成后已按本轮收尾要求优先完成构建、发布、历史哈希验证与全量 Vitest，未再次重跑 `bench_first_screen_v2.mjs` 的 Pass 2 after 采样；下表忠实区分「实测基线」与「Pass 2 构建产物实测体积」。
+- Pass 2 的 after 实测在收尾阶段由同一台设备、同一 `bench_first_screen_v2.mjs`（cold cache、5 次冷启动取中位数 + 3 次打开练习取中位数）补跑了一次，原始日志 `.cache/mobbin-learning-view-explore/perf-v2-pass2-after.json`；结果见下「Pass 2 同条件实测前后对比」。
+- 打开练习（`openPracticeMs`）本轮出现回退（+15.7%），主因是练习页进一步按需拆分后首次进入需要额外拉取并解析 `WorkspacePracticeView` / `vendor-markdown` / `WorkspaceMarkdownMessage` 等分块（懒加载把解析成本从首屏挪到了首次进入练习这一时机），属于「首屏优先」的权衡，尚需后续专项优化，不能算作无代价。
 
 ---
 
@@ -111,6 +112,26 @@
 | 主入口 gzip 大小 | 278.83 kB | 140.26 kB | **115.29 kB** | **-17.8%**（-24.97 kB） | **-58.7%**（-163.54 kB） |
 | Vite >500 kB / 静动态冲突告警 | >500 kB 告警 | 2 条静动态冲突告警 | **0 条告警** | 清零 | 清零 |
 
+### Pass 2 同条件实测前后对比（`bench_first_screen_v2.mjs`，cold cache，5 次冷启动中位数）
+
+原始日志：改造前 `.cache/mobbin-learning-view-explore/perf-v2-pass2-baseline.json`；改造后 `.cache/mobbin-learning-view-explore/perf-v2-pass2-after.json`（两者均对本机 `127.0.0.1:4173` 用 CDP `Network.setCacheDisabled(true)` 冷启动采样，不是包体换算）。
+
+| 指标 | Pass 2 改造前 | Pass 2 改造后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 首屏 JS 传输（transfer） | 261.54 KiB | **237.97 KiB** | **-9.0%** |
+| 首屏 JS 解码（decoded） | 859.29 KiB | **779.40 KiB** | **-9.3%** |
+| 首屏 CSS 传输 / 解码 | 27.77 / 168.37 KiB | **25.33 / 152.09 KiB** | **-8.8% / -9.7%** |
+| 首屏 JS+CSS 总传输 | 289.32 KiB | **263.30 KiB** | **-9.0%** |
+| FCP | 156.0 ms | **116.0 ms** | **-25.6%** |
+| LCP | 420.0 ms | **352.0 ms** | **-16.2%** |
+| `homeInteractive` | 370.9 ms | **291.3 ms** | **-21.5%** |
+| `domContentLoaded` | 83.0 ms | **60.9 ms** | **-26.6%** |
+| V8 `ScriptDuration` | 119.59 ms | **91.81 ms** | **-23.2%** |
+| `TaskDuration` | 453.10 ms | **386.14 ms** | **-14.8%** |
+| 打开练习 `openPracticeMs` | 407.2 ms | **471.1 ms** | **+15.7%（回退）** |
+
+> 结论：首屏（下载/解析/可交互）各项全部下降，主入口 488.17→406.05 kB、gzip 140.26→115.29 kB，首屏 FCP/LCP/homeInteractive 均明显好转；**但打开练习耗时不降反升**：改造前 5 次为 392.6–433.1 ms（中位 407.2 ms），改造后为 377.5–598.5 ms（中位 471.1 ms，离散度也变大）。原因是练习页把 `PracticeRetentionActions`/`Markdown` 等进一步懒加载后，首次进入练习要额外拉取解析这些分块（成本从首屏转移到了首次进入练习），下一轮需针对练习首次打开做预取/并行加载专项优化。
+
 - **发布与历史哈希验证（`http://127.0.0.1:4173/`）**：
   - `GET /` → **`HTTP 200`**
   - `GET /api/health` → **`HTTP 200`**（`{"status":"ok"}`）
@@ -119,6 +140,4 @@
   - `GET /assets/index-B-co0y6y.js`（旧哈希 2）→ **`HTTP 200`**（`486,930 B`）
   - `GET /assets/index-CCfl9-5F.js`（旧哈希 3）→ **`HTTP 200`**（`488,165 B`）
 - **边界校验**：`npm run verify:workspace-ui-boundary` 通过（0 违规）。
-- **全量前端 Vitest（`npx vitest run --maxWorkers=4`）**：**150 / 152 文件通过，2,784 / 2,786 用例通过**；2 条失败项如实记录：
-  1. 既有无关日期用例：`tests/frontend/workspace-review-conflict-freshness.test.jsx:216`（硬编码 `due_at: "2026-12-02T01:00:00Z"` 且断言 `is_due: false`，本机系统时钟已越过 `2026-12-02T09:00+08:00`）。
-  2. 同步断言用例：`tests/frontend/workspace-source-panel.test.jsx:28`（直接渲染 `<WorkspaceVideoScopePane>` 后未 `await` 即同步点击按钮，因内部 `WorkspaceReadingPane` 已改为 `React.lazy` 悬起 1 微任务；本次按范围边界未修改 `tests/**`）。
+- **全量前端 Vitest（`npx vitest run --maxWorkers=4`）**：**151 / 152 文件通过，2,785 / 2,786 用例通过**；唯一失败为既有无关日期用例：`tests/frontend/workspace-review-conflict-freshness.test.jsx:216`（硬编码 `due_at: "2026-12-02T01:00:00Z"` 且断言 `is_due: false`，本机系统时钟已越过 `2026-12-02T09:00+08:00`）。`workspace-source-panel.test.jsx` 因本轮把 `WorkspaceReadingPane` 改为 `React.lazy` 产生的同步断言问题已在该用例内 `await screen.findByRole(...)` 修正（commit `df409e3`），6/6 通过。
