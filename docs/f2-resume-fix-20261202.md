@@ -122,4 +122,4 @@ runtime\python.exe -m unittest tests.test_knowledge_cards_stream_checkpoints tes
 - 这两次复验只覆盖视频20、21，不能替代其它模板、供应商、并发负载或 MySQL 生产数据验证。
 - 全流水线复验是视频20、`class_notes`、本地单 worker 的一次真实模型运行；知识卡续跑是视频21的另一次运行。两者都不覆盖真实 MySQL、多 worker 并发或其它模型路由。
 - 修复只移动阻塞工作的执行线程，没有改变 summary/mindmap/knowledge_cards 的提示词、视觉帧池格式、checkpoint 身份或保存契约。
-- F1（长路径 `image-1` 安全副本）仍按其独立验证项处理，本文不将其视为已完成端到端验收。
+- F1（长路径 `image-1` 安全副本）已由 full2 任务在修复后进程上完成运行时复验，详见 `docs/ai-summary-pipeline-real-model-verification-20261202.md` 的 F1；本文不重复展开。

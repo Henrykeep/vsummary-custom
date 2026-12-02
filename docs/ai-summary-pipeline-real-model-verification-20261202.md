@@ -11,7 +11,7 @@
 1. **完整流水线在真实模型下可以跑通。** 视频「2.ROS2对比ROS1」以 `class_notes` 模板完成概括 → 导图 → 知识卡片，任务 `01M8TW3PV4NA3MMRE5RX2XWM22` 成功，总耗时约 **915 s**；三阶段实际耗时分别为 **323.895 s / 63.289 s / 527.671 s**，产物结构完整（28 个 section、63 个内容块、28 条重点、14 张配图、49 条时间点引用、25 张知识卡片）。
 2. **中断续跑的“跳过已完成阶段”语义已被真实进程击杀证明。** 在知识卡片阶段杀掉后端后重启，租约恢复重新 claim 同一任务，事件流直接出现 `pipeline_knowledge_cards`，**没有重新执行 summary / mindmap**；两阶段的 checkpoint 时间戳保持原值。显式重新提交同一视频也会固定到同一 checkpoint，并直接进入 knowledge_cards。
 3. **但续跑在 knowledge_cards 阶段无法跑完，这是本次发现的真实缺陷。** 每个新 attempt 都会在全新的 per-attempt 目录里同步重建视觉帧池；重建实测 **116–142 s**，与 120 s 租约重叠，同步工作阻塞事件循环导致 heartbeat 无法续租，最终连续三次 `lease_lost`、重试预算耗尽，流水线状态为 `partial`。详见 F2。
-4. **长路径缺陷已被并发提交的 `403a75b` 修复。** 本次 clean2 运行确实曾因 `PATH > 260` 失败；该提交缩短临时文件名并提前创建父目录，新增回归测试在 HEAD 上 17/17 通过。由于后端进程未在提交后重启，本次未对修复后的运行时做二次端到端复跑（见 F1 与第 8 节）。
+4. **长路径缺陷已被并发提交的 `403a75b` 修复，并已完成运行时复验。** 本次 clean2 运行确实曾因 `PATH > 260` 失败；该提交缩短临时文件名并提前创建父目录，新增回归测试在 HEAD 上 17/17 通过。后续 full2 任务 `01M8VNBS2JGMTCESNFCT7EM4RY` 已在修复后启动的进程上走通同一路径层级（见 F1）。
 5. 课堂笔记质量总体可用：标题 4 层结构清晰、重点标注与时间点引用保留、无公式/代码块乱版（本讲没有公式/代码，故该项未能实测）。可见问题主要是 **14/14 配图 caption 为空** 和 **导图 node_count 上报值错误**；审计脚本报出的 80 条中大部分是启发式误报，逐条甄别见第 6 节。
 
 ## 2. 环境与版本
@@ -254,14 +254,14 @@ Markdown 与结构化数据都是 4 层：`##`（L2）/`###`（L3）/`####`（L4
 
 ## 7. 发现清单
 
-### F1（高，已由并发提交修复，待运行时复验）长路径导致 image-1 安全副本准备失败
+### F1（高，已修复并完成运行时复验）长路径导致 image-1 安全副本准备失败
 
 - 现象：clean2 任务 `01M8TVXKT2ME2PQTX11E5AAKVG` 在 summary 阶段失败，`failure_code=ai_note_image_prepare_failed`，`failure_detail="无法准备 image-1 的安全模型输入副本；未裁切画面，也未改用原始大图。"`（`final-clean2.json`）。
 - 现场条件：`LongPathsEnabled=0`；按实际 attempt 目录重建的旧临时路径长 **267 字符**（>260），同一路径在新命名下为 **222 字符**。
 - 修复：`403a75b` 把临时文件名从 `.{stem}-{uuid}.tmp.jpg` 改为 `.{uuid16}.tmp.jpg`，并在写文件前 `mkdir(parents=True, exist_ok=True)`；新增真实文件系统回归测试 `test_model_input_temp_write_survives_real_attempt_hierarchy_path_length`。
 - 验证：HEAD 上 `python tests/test_visual_frame_pool.py` → **17 tests OK**（包含该回归测试）。
-- 未完成：运行中的后端 PID 35304 启动于 17:32:56，早于 17:42:10 的提交，**尚未用修复后代码做端到端复跑**。建议重启后端后重跑 clean2 同视频确认。
-- 证据：`final-clean2.json`、`longpath-test/`、`tests/test_visual_frame_pool.py:121`。
+- 运行时复验：full2 任务 `01M8VNBS2JGMTCESNFCT7EM4RY` 运行于修复后启动的 PID 33232（23:18:06，晚于 17:42:10 的 `403a75b`）。该任务 `model-inputs-v1` 目录完整路径为 **196 字符**，与 clean2 同层级的 `model-inputs-v1` 目录同长；按旧命名 `.{stem}-{32位uuid}.tmp.jpg` 临时路径为 **267 字符**（>260），按新命名 `.{16位uuid}.tmp.jpg` 为 **222 字符**。summary 阶段 418.9 s 成功，目录内生成 **20 个模型输入副本**，`ai_note_image_prepare_failed=0`，整条流水线 3/3 succeeded、68 个事件。
+- 证据：`final-clean2.json`、`longpath-test/`、`tests/test_visual_frame_pool.py:121`；`f1-runtime-recheck.json`、`final-full2-video20.json`、`final-pipeline-full2-video20.json`、`events-full2-video20.sse`、`restart-full2-video20.json`、`.vsummary/cache/attempts/01M8VNBS2JGMTCESNFCT7EM4RY/.../model-inputs-v1/`。
 
 ### F2（高）续跑 knowledge_cards 时同步重建帧池，阻塞 heartbeat，必然 lease_lost
 
@@ -316,7 +316,7 @@ Markdown 与结构化数据都是 4 层：`##`（L2）/`###`（L3）/`####`（L4
 
 1. **公式与代码块排版未验证**：所选课程没有公式/代码块（两者计数均为 0），需要另选素材复测。
 2. **UI 渲染未验证**：本次只验证后端结构化产物与 Markdown；`**`/`==`/`[[IMG:...]]` 在真实前端的最终显示未截图确认。
-3. **长路径修复未做运行时端到端复跑**：`403a75b` 的回归测试通过，但运行中的后端进程加载的是修复前代码（启动于提交前）。建议重启后端后复跑 clean2。
+3. **长路径修复已完成运行时端到端复验**：full2 任务在修复后启动的进程上走通同一路径层级（196 字符基路径、旧命名 267 / 新命名 222），生成 20 个模型输入副本且无 `ai_note_image_prepare_failed`，详见 F1。
 4. **续跑卡片的完整成功未能取得**：受 F2 影响，video21 的 knowledge_cards 在多次 attempt 后仍失败；因此“中断后整条流水线最终完成”这一路径**未被证明**，只证明了跳过 summary/mindmap 的语义。
 5. **并发/负载影响**：验证期间有监控与派生文件 seeding 脚本运行，可能放大了建池耗时；但多次 attempt 均稳定跨过 120 s 租约，且首次建池仅 30 s，说明 F2 的结构性风险独立存在。精确的“干净环境耗时”建议在修复后复测。
 6. **绝对时间口径**：job 记录中的 `created_at` 与 epoch 字段存在 8 小时偏移（历史存储口径），本报告的耗时均取同一来源的差值，阶段先后顺序以事件流/checkpoint 为准。
