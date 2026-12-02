@@ -21,7 +21,7 @@ from backend.video_summary.infrastructure.config.user_preferences import load_ef
 from backend.video_summary.infrastructure.persistence.execution_context import ContentVersionConflictError, JobLeaseLostError
 from backend.video_summary.infrastructure.video_summary_runtime import build_litellm_completion_gateway
 from backend.video_summary.practice.contracts import GeneratedPractice, GradedPractice, IndependentPracticeChoices, IndependentPracticeGrades, ReviewedPracticeChoices, ReviewedPracticeShortAnswers, ReviewedPracticeVariants, build_question_plan
-from backend.video_summary.practice.question_quality import validate_learner_facing_questions
+from backend.video_summary.practice.question_quality import explicit_premise_reason, validate_learner_facing_questions
 from backend.video_summary.practice.service import grounding_is_supported, grounding_is_verified, validate_questions
 
 
@@ -609,14 +609,26 @@ def validate_short_answer_review(payload, questions, source):
         raise ValueError("简答题复核必须唯一覆盖全部题号。")
     for review in reviewed.questions:
         question = expected[review.question_id]
-        if (len(set(review.given_assumptions)) != len(review.given_assumptions)
-                or any(assumption not in question.prompt for assumption in review.given_assumptions)):
+        if len(set(review.given_assumptions)) != len(review.given_assumptions):
             raise ValueError("简答题复核使用了题干没有明确给定的假设。")
+        premise_errors = [
+            explicit_premise_reason(assumption, question.prompt)
+            for assumption in review.given_assumptions
+        ]
+        if any(premise_errors):
+            raise ValueError("简答题复核使用了题干否定、取消或没有明确给定的假设。")
         rubric_ids = [point.rubric_id for point in review.rubric_reviews]
         expected_rubric_ids = {point.id for point in question.rubric}
         if set(rubric_ids) != expected_rubric_ids or len(rubric_ids) != len(expected_rubric_ids):
             raise ValueError("简答题复核必须唯一覆盖本题全部评分点。")
         assessments = [review.prompt_conditions, review.reference_answer, *[point.grounding for point in review.rubric_reviews]]
+        for assessment in assessments:
+            premise_errors = [
+                explicit_premise_reason(assumption, question.prompt)
+                for assumption in assessment.given_assumptions
+            ]
+            if any(premise_errors):
+                raise ValueError("简答题复核使用了题干否定、取消或没有明确给定的假设。")
         if any(not grounding_is_supported(assessment, source, question.prompt,
                     allow_empty_sources=assessment is review.prompt_conditions)
                 or not all(any(assumption == listed or assumption in listed

@@ -28,6 +28,7 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from backend.core.errors import UserVisibleError
+from backend.video_summary.practice.question_quality import explicit_premise_reason
 
 
 class BenchmarkNote(BaseModel):
@@ -229,7 +230,8 @@ def _audit_source_evidence(response, source, prompt=""):
                     diagnostics.append(_diagnostic("invalid_evidence", "Source quotation or segment cannot be verified."))
             if "given_assumptions" in value:
                 assumptions = value["given_assumptions"]
-                if len(set(assumptions)) != len(assumptions) or any(assumption not in prompt for assumption in assumptions):
+                if (len(set(assumptions)) != len(assumptions)
+                        or any(explicit_premise_reason(assumption, prompt) for assumption in assumptions)):
                     diagnostics.append(_diagnostic("invalid_assumption", "The response invents or duplicates a question assumption."))
             for child in value.values():
                 visit(child)

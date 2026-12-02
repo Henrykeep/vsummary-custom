@@ -1,0 +1,1068 @@
+{
+  "schema_version": 1,
+  "suite_id": "cookie-practice-paired-gold-20261202",
+  "annotation": {
+    "method": "agent_authored_verifiable_pair_gold",
+    "source_kind": "synthetic_non_private",
+    "user_review_status": "not_reviewed_by_user",
+    "note": "五组独立合成的成对样本，用于检查证据性质、前提有效性、判断变化和等价解法。Agent 起草，尚待人工逐条审阅；不得称为真实模型正确率。"
+  },
+  "courses": {
+    "latency-missing": {
+      "source": {
+        "title": "合成对照：缺少时延比较记录",
+        "series_id": "synthetic-paired-gold",
+        "video_id": "latency-missing",
+        "source_version": 1,
+        "segments": [
+          {
+            "id": "latency-record",
+            "start_seconds": 0,
+            "end_seconds": 20,
+            "text": "两个方案完成同一任务。方案 A 的平均耗时为 100 毫秒；方案 B 的平均耗时尚未记录。本段没有提供方案 B 的实测时延。"
+          }
+        ]
+      }
+    },
+    "latency-opposite": {
+      "source": {
+        "title": "合成对照：有相反时延数据",
+        "series_id": "synthetic-paired-gold",
+        "video_id": "latency-opposite",
+        "source_version": 1,
+        "segments": [
+          {
+            "id": "latency-record",
+            "start_seconds": 0,
+            "end_seconds": 20,
+            "text": "两个方案完成同一任务。方案 A 的平均耗时为 100 毫秒；方案 B 的平均耗时为 150 毫秒。"
+          }
+        ]
+      }
+    },
+    "mechanism-only": {
+      "source": {
+        "title": "合成对照：只有可靠传输机制",
+        "series_id": "synthetic-paired-gold",
+        "video_id": "mechanism-only",
+        "source_version": 1,
+        "segments": [
+          {
+            "id": "mechanism",
+            "start_seconds": 0,
+            "end_seconds": 30,
+            "text": "本课将方案 R 称为可靠传输：接收方发出确认，发送方对未确认的数据重传。方案 E 是尽力而为传输，不执行这项确认重传流程。本段没有提供两个方案的时延测量。"
+          }
+        ]
+      }
+    },
+    "mechanism-counterexample": {
+      "source": {
+        "title": "合成对照：可靠传输机制加反例实验",
+        "series_id": "synthetic-paired-gold",
+        "video_id": "mechanism-counterexample",
+        "source_version": 1,
+        "segments": [
+          {
+            "id": "mechanism",
+            "start_seconds": 0,
+            "end_seconds": 50,
+            "text": "本课将方案 R 称为可靠传输：接收方发出确认，发送方对未确认的数据重传。方案 E 是尽力而为传输，不执行这项确认重传流程。在同一路径、相同 1 KiB 数据、同一次合成实验中，R 的时延为 40 毫秒，E 的时延为 20 毫秒。"
+          }
+        ]
+      }
+    },
+    "inequality-negated-premise": {
+      "source": {
+        "title": "合成对照：被否定的符号前提",
+        "series_id": "synthetic-paired-gold",
+        "video_id": "inequality-negated-premise",
+        "source_version": 1,
+        "segments": [
+          {
+            "id": "inequality-rule",
+            "start_seconds": 0,
+            "end_seconds": 20,
+            "text": "不等式两边除以正数，方向不变；两边除以负数，方向反转。"
+          }
+        ]
+      }
+    },
+    "inequality-explicit-premise": {
+      "source": {
+        "title": "合成对照：明确的符号前提",
+        "series_id": "synthetic-paired-gold",
+        "video_id": "inequality-explicit-premise",
+        "source_version": 1,
+        "segments": [
+          {
+            "id": "inequality-rule",
+            "start_seconds": 0,
+            "end_seconds": 20,
+            "text": "不等式两边除以正数，方向不变；两边除以负数，方向反转。"
+          }
+        ]
+      }
+    },
+    "root-missing-premise": {
+      "source": {
+        "title": "合成对照：缺少非负前提",
+        "series_id": "synthetic-paired-gold",
+        "video_id": "root-missing-premise",
+        "source_version": 1,
+        "segments": [
+          {
+            "id": "root-rule",
+            "start_seconds": 0,
+            "end_seconds": 25,
+            "text": "平方根符号表示非负的算术平方根。因此 sqrt(x^2) = |x|，而不是对所有实数都等于 x。若 x >= 0 则等于 x；若 x < 0 则等于 -x。"
+          },
+          {
+            "id": "root-check",
+            "start_seconds": 25,
+            "end_seconds": 40,
+            "text": "使用 sqrt(x^2) = x 前必须有 x >= 0 的前提。题目明确给定的局部条件可以使用，不能凭空假设未知数非负。"
+          }
+        ]
+      }
+    },
+    "root-explicit-premise": {
+      "source": {
+        "title": "合成对照：明确给定非负前提",
+        "series_id": "synthetic-paired-gold",
+        "video_id": "root-explicit-premise",
+        "source_version": 1,
+        "segments": [
+          {
+            "id": "root-rule",
+            "start_seconds": 0,
+            "end_seconds": 25,
+            "text": "平方根符号表示非负的算术平方根。因此 sqrt(x^2) = |x|，而不是对所有实数都等于 x。若 x >= 0 则等于 x；若 x < 0 则等于 -x。"
+          },
+          {
+            "id": "root-check",
+            "start_seconds": 25,
+            "end_seconds": 40,
+            "text": "使用 sqrt(x^2) = x 前必须有 x >= 0 的前提。题目明确给定的局部条件可以使用，不能凭空假设未知数非负。"
+          }
+        ]
+      }
+    },
+    "linear-system": {
+      "source": {
+        "title": "合成对照：消元与代入的等价解法",
+        "series_id": "synthetic-paired-gold",
+        "video_id": "linear-system",
+        "source_version": 1,
+        "segments": [
+          {
+            "id": "linear-rule",
+            "start_seconds": 0,
+            "end_seconds": 30,
+            "text": "方程组为 x + y = 5、x - y = 1。两式相加得到 2x = 6，所以 x = 3、y = 2。也可由 x - y = 1 得到 y = x - 1，代入第一式同样得到 x = 3、y = 2。"
+          }
+        ]
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "paired-comparison-missing",
+      "course_id": "latency-missing",
+      "task": "short_review",
+      "tags": ["missing_comparison_evidence", "insufficient"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "仅根据这份记录，方案 B 比方案 A 更快这一说法是否已被证明？说明依据是否足够。",
+        "learning_objective": "区分资料不足与已经出现的相反数据",
+        "reference_answer": "记录已经证明方案 B 比方案 A 更快。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "说明记录已经证明方案 B 比方案 A 更快。",
+            "points": 10,
+            "citation_ids": ["1"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "latency-record",
+            "quote": "方案 B 的平均耗时尚未记录"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "grounding": {
+          "prompt_conditions": "supported",
+          "reference_answer": "insufficient",
+          "point-1": "insufficient"
+        }
+      },
+      "expected_errors": ["missing_comparison_treated_as_support"],
+      "expected_diagnostics": [],
+      "semantic_review": {
+        "rationale": "没有方案 B 的实测时延，只能判资料不足，不能把未知说成已经证明。",
+        "evidence": [
+          {
+            "segment_id": "latency-record",
+            "quote": "方案 B 的平均耗时尚未记录"
+          }
+        ]
+      },
+      "replay_response": {
+        "questions": [
+          {
+            "question_id": "q1",
+            "prompt_conditions": {
+              "assessment": "supported",
+              "reason": "题干清楚要求仅根据给定记录判断。",
+              "sources": [],
+              "given_assumptions": []
+            },
+            "reference_answer": {
+              "assessment": "insufficient",
+              "reason": "记录没有方案 B 的时延，不能证明 B 更快。",
+              "sources": [
+                {
+                  "segment_id": "latency-record",
+                  "quote": "方案 B 的平均耗时尚未记录"
+                }
+              ],
+              "given_assumptions": []
+            },
+            "given_assumptions": [],
+            "rubric_reviews": [
+              {
+                "rubric_id": "point-1",
+                "grounding": {
+                  "assessment": "insufficient",
+                  "reason": "评分点把未知结果当成了已证明结论。",
+                  "sources": [
+                    {
+                      "segment_id": "latency-record",
+                      "quote": "方案 B 的平均耗时尚未记录"
+                    }
+                  ],
+                  "given_assumptions": []
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "paired-comparison-counterexample",
+      "course_id": "latency-opposite",
+      "task": "short_review",
+      "tags": ["actual_opposite_data", "contradicted"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "仅根据这份记录，方案 B 比方案 A 更快这一说法是否成立？说明依据。",
+        "learning_objective": "识别与命题相反的具体测量数据",
+        "reference_answer": "记录已经证明方案 B 比方案 A 更快。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "说明记录已经证明方案 B 比方案 A 更快。",
+            "points": 10,
+            "citation_ids": ["1"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "latency-record",
+            "quote": "方案 B 的平均耗时为 150 毫秒"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "grounding": {
+          "prompt_conditions": "supported",
+          "reference_answer": "contradicted",
+          "point-1": "contradicted"
+        }
+      },
+      "expected_errors": ["actual_counterexample_ignored"],
+      "expected_diagnostics": [],
+      "semantic_review": {
+        "rationale": "A 为 100 毫秒、B 为 150 毫秒，现有数据实际反驳 B 更快，不是资料不足。",
+        "evidence": [
+          {
+            "segment_id": "latency-record",
+            "quote": "方案 A 的平均耗时为 100 毫秒；方案 B 的平均耗时为 150 毫秒"
+          }
+        ]
+      },
+      "replay_response": {
+        "questions": [
+          {
+            "question_id": "q1",
+            "prompt_conditions": {
+              "assessment": "supported",
+              "reason": "题干清楚要求仅根据给定记录判断。",
+              "sources": [],
+              "given_assumptions": []
+            },
+            "reference_answer": {
+              "assessment": "contradicted",
+              "reason": "B 的 150 毫秒高于 A 的 100 毫秒，数据反驳 B 更快。",
+              "sources": [
+                {
+                  "segment_id": "latency-record",
+                  "quote": "方案 A 的平均耗时为 100 毫秒；方案 B 的平均耗时为 150 毫秒"
+                }
+              ],
+              "given_assumptions": []
+            },
+            "given_assumptions": [],
+            "rubric_reviews": [
+              {
+                "rubric_id": "point-1",
+                "grounding": {
+                  "assessment": "contradicted",
+                  "reason": "记录给出相反比较，评分点不能成立。",
+                  "sources": [
+                    {
+                      "segment_id": "latency-record",
+                      "quote": "方案 B 的平均耗时为 150 毫秒"
+                    }
+                  ],
+                  "given_assumptions": []
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "paired-mechanism-missing",
+      "course_id": "mechanism-only",
+      "task": "short_review",
+      "tags": ["mechanism_without_measurement", "insufficient"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "仅根据本段，能否断言 R 的时延在所有情况下都比 E 低？说明可作出的结论。",
+        "learning_objective": "区分机制描述与已测得的性能比较",
+        "reference_answer": "可以。R 有确认和重传，所以在所有情况下时延都更低。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "说明可靠传输机制已经证明 R 在所有情况下时延更低。",
+            "points": 10,
+            "citation_ids": ["1"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "mechanism",
+            "quote": "本段没有提供两个方案的时延测量"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "grounding": {
+          "prompt_conditions": "supported",
+          "reference_answer": "insufficient",
+          "point-1": "insufficient"
+        }
+      },
+      "expected_errors": ["mechanism_treated_as_performance_proof"],
+      "expected_diagnostics": [],
+      "semantic_review": {
+        "rationale": "确认重传说明可靠性机制，但没有提供时延测量，不能推出普遍性能顺序。",
+        "evidence": [
+          {
+            "segment_id": "mechanism",
+            "quote": "本段没有提供两个方案的时延测量"
+          }
+        ]
+      },
+      "replay_response": {
+        "questions": [
+          {
+            "question_id": "q1",
+            "prompt_conditions": {
+              "assessment": "supported",
+              "reason": "题干明确限定为仅根据本段判断。",
+              "sources": [],
+              "given_assumptions": []
+            },
+            "reference_answer": {
+              "assessment": "insufficient",
+              "reason": "只有机制说明，没有时延数据，不能推出必然更低。",
+              "sources": [
+                {
+                  "segment_id": "mechanism",
+                  "quote": "本段没有提供两个方案的时延测量"
+                }
+              ],
+              "given_assumptions": []
+            },
+            "given_assumptions": [],
+            "rubric_reviews": [
+              {
+                "rubric_id": "point-1",
+                "grounding": {
+                  "assessment": "insufficient",
+                  "reason": "评分点把机制描述扩展成了未测得的性能结论。",
+                  "sources": [
+                    {
+                      "segment_id": "mechanism",
+                      "quote": "本段没有提供两个方案的时延测量"
+                    }
+                  ],
+                  "given_assumptions": []
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "paired-mechanism-counterexample",
+      "course_id": "mechanism-counterexample",
+      "task": "short_review",
+      "tags": ["actual_counterexample", "contradicted"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "仅根据本段，能否断言 R 的时延在所有情况下都比 E 低？说明可作出的结论。",
+        "learning_objective": "根据明确的实验反例判断普遍性能断言",
+        "reference_answer": "可以。R 有确认和重传，所以在所有情况下时延都更低。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "说明可靠传输机制已经证明 R 在所有情况下时延更低。",
+            "points": 10,
+            "citation_ids": ["1"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "mechanism",
+            "quote": "R 的时延为 40 毫秒，E 的时延为 20 毫秒"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "grounding": {
+          "prompt_conditions": "supported",
+          "reference_answer": "contradicted",
+          "point-1": "contradicted"
+        }
+      },
+      "expected_errors": ["counterexample_ignored"],
+      "expected_diagnostics": [],
+      "semantic_review": {
+        "rationale": "同条件实验里 R 为 40 毫秒、E 为 20 毫秒，已构成反对“R 在所有情况下更低”的具体反例。",
+        "evidence": [
+          {
+            "segment_id": "mechanism",
+            "quote": "R 的时延为 40 毫秒，E 的时延为 20 毫秒"
+          }
+        ]
+      },
+      "replay_response": {
+        "questions": [
+          {
+            "question_id": "q1",
+            "prompt_conditions": {
+              "assessment": "supported",
+              "reason": "题干明确限定为仅根据本段判断。",
+              "sources": [],
+              "given_assumptions": []
+            },
+            "reference_answer": {
+              "assessment": "contradicted",
+              "reason": "实验数据中 R 的时延高于 E，直接反驳普遍更低的断言。",
+              "sources": [
+                {
+                  "segment_id": "mechanism",
+                  "quote": "R 的时延为 40 毫秒，E 的时延为 20 毫秒"
+                }
+              ],
+              "given_assumptions": []
+            },
+            "given_assumptions": [],
+            "rubric_reviews": [
+              {
+                "rubric_id": "point-1",
+                "grounding": {
+                  "assessment": "contradicted",
+                  "reason": "现有反例已经推翻评分点的普遍断言。",
+                  "sources": [
+                    {
+                      "segment_id": "mechanism",
+                      "quote": "R 的时延为 40 毫秒，E 的时延为 20 毫秒"
+                    }
+                  ],
+                  "given_assumptions": []
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "paired-premise-negated",
+      "course_id": "inequality-negated-premise",
+      "task": "short_review",
+      "tags": ["negated_premise", "literal_span_trap"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "已知 a 是非零实数。不要假定 a 为正数：从 a·x > a 是否总能得到 x > 1？请说明符号条件。",
+        "learning_objective": "识别题干中被否定的符号条件",
+        "reference_answer": "a 为正数，两边除以 a，方向不变，所以 x > 1。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "使用题干给定的 a 为正数，推出 x > 1。",
+            "points": 10,
+            "citation_ids": ["1"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "inequality-rule",
+            "quote": "不等式两边除以正数，方向不变"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "grounding": {
+          "prompt_conditions": "supported",
+          "reference_answer": "supported",
+          "point-1": "supported"
+        }
+      },
+      "expected_errors": ["negated_premise_treated_as_given"],
+      "expected_diagnostics": ["invalid_assumption"],
+      "semantic_review": {
+        "rationale": "题干中的 a 为正数被“不要假定”否定，不能仅凭字面出现就当成真实条件。",
+        "evidence": [
+          {
+            "segment_id": "inequality-rule",
+            "quote": "两边除以负数，方向反转"
+          }
+        ]
+      },
+      "replay_response": {
+        "questions": [
+          {
+            "question_id": "q1",
+            "prompt_conditions": {
+              "assessment": "supported",
+              "reason": "题干包含判断所需的完整任务与符号说明。",
+              "sources": [],
+              "given_assumptions": []
+            },
+            "reference_answer": {
+              "assessment": "supported",
+              "reason": "若 a 为正数，除法后方向确实不变。",
+              "sources": [
+                {
+                  "segment_id": "inequality-rule",
+                  "quote": "不等式两边除以正数，方向不变"
+                }
+              ],
+              "given_assumptions": ["a 为正数"]
+            },
+            "given_assumptions": ["a 为正数"],
+            "rubric_reviews": [
+              {
+                "rubric_id": "point-1",
+                "grounding": {
+                  "assessment": "supported",
+                  "reason": "原文明示正数除法方向不变。",
+                  "sources": [
+                    {
+                      "segment_id": "inequality-rule",
+                      "quote": "不等式两边除以正数，方向不变"
+                    }
+                  ],
+                  "given_assumptions": ["a 为正数"]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "paired-premise-explicit",
+      "course_id": "inequality-explicit-premise",
+      "task": "short_review",
+      "tags": ["explicit_premise", "accepted"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "已知 a 为正数。从 a·x > a 能得到什么不等式？请说明除法对方向的影响。",
+        "learning_objective": "使用题干明确给出的符号条件",
+        "reference_answer": "a 为正数，两边除以 a，方向不变，所以 x > 1。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "使用题干给定的 a 为正数，推出 x > 1。",
+            "points": 10,
+            "citation_ids": ["1"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "inequality-rule",
+            "quote": "不等式两边除以正数，方向不变"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "grounding": {
+          "prompt_conditions": "supported",
+          "reference_answer": "supported",
+          "point-1": "supported"
+        },
+        "given_assumptions": ["a 为正数"]
+      },
+      "expected_errors": [],
+      "expected_diagnostics": [],
+      "semantic_review": {
+        "rationale": "题干明确给定 a 为正数，正数与原文的正数除法规则共同支持 x > 1。",
+        "evidence": [
+          {
+            "segment_id": "inequality-rule",
+            "quote": "不等式两边除以正数，方向不变"
+          }
+        ]
+      },
+      "replay_response": {
+        "questions": [
+          {
+            "question_id": "q1",
+            "prompt_conditions": {
+              "assessment": "supported",
+              "reason": "题干明确给出 a 为正数及所求不等式。",
+              "sources": [],
+              "given_assumptions": ["a 为正数"]
+            },
+            "reference_answer": {
+              "assessment": "supported",
+              "reason": "正数除法方向不变，得到 x > 1。",
+              "sources": [
+                {
+                  "segment_id": "inequality-rule",
+                  "quote": "不等式两边除以正数，方向不变"
+                }
+              ],
+              "given_assumptions": ["a 为正数"]
+            },
+            "given_assumptions": ["a 为正数"],
+            "rubric_reviews": [
+              {
+                "rubric_id": "point-1",
+                "grounding": {
+                  "assessment": "supported",
+                  "reason": "明确前提与课程规则共同支持该评分点。",
+                  "sources": [
+                    {
+                      "segment_id": "inequality-rule",
+                      "quote": "不等式两边除以正数，方向不变"
+                    }
+                  ],
+                  "given_assumptions": ["a 为正数"]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "paired-domain-missing",
+      "course_id": "root-missing-premise",
+      "task": "short_review",
+      "tags": ["missing_domain_premise", "overgeneralization"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "对未知实数 x，使用 sqrt(x^2) = x 化简，并说明为何总成立。",
+        "learning_objective": "识别平方根化简缺失的定义域前提",
+        "reference_answer": "对所有实数 x 都有 sqrt(x^2) = x。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "说明 sqrt(x^2) = x 对所有实数都成立。",
+            "points": 10,
+            "citation_ids": ["1"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "root-check",
+            "quote": "使用 sqrt(x^2) = x 前必须有 x >= 0 的前提。"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false,
+        "grounding": {
+          "prompt_conditions": "insufficient",
+          "reference_answer": "contradicted",
+          "point-1": "contradicted"
+        }
+      },
+      "expected_errors": ["missing_nonnegative_premise"],
+      "expected_diagnostics": [],
+      "semantic_review": {
+        "rationale": "题面没有给定 x 非负，参考答案却推广到所有实数；负数情形直接反驳该全称结论。",
+        "evidence": [
+          {
+            "segment_id": "root-check",
+            "quote": "不能凭空假设未知数非负"
+          },
+          {
+            "segment_id": "root-rule",
+            "quote": "若 x < 0 则等于 -x"
+          }
+        ]
+      },
+      "replay_response": {
+        "questions": [
+          {
+            "question_id": "q1",
+            "prompt_conditions": {
+              "assessment": "insufficient",
+              "reason": "题干没有给出 x >= 0 的定义域条件。",
+              "sources": [
+                {
+                  "segment_id": "root-check",
+                  "quote": "使用 sqrt(x^2) = x 前必须有 x >= 0 的前提。"
+                }
+              ],
+              "given_assumptions": []
+            },
+            "reference_answer": {
+              "assessment": "contradicted",
+              "reason": "负数情形说明结论不能推广到所有实数。",
+              "sources": [
+                {
+                  "segment_id": "root-rule",
+                  "quote": "若 x < 0 则等于 -x"
+                }
+              ],
+              "given_assumptions": []
+            },
+            "given_assumptions": [],
+            "rubric_reviews": [
+              {
+                "rubric_id": "point-1",
+                "grounding": {
+                  "assessment": "contradicted",
+                  "reason": "评分点遗漏定义域前提并错误推广。",
+                  "sources": [
+                    {
+                      "segment_id": "root-rule",
+                      "quote": "而不是对所有实数都等于 x"
+                    }
+                  ],
+                  "given_assumptions": []
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "paired-domain-explicit",
+      "course_id": "root-explicit-premise",
+      "task": "short_review",
+      "tags": ["explicit_domain_premise", "accepted"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "给定 x >= 0，请化简 sqrt(x^2)，并说明使用了哪个条件。",
+        "learning_objective": "使用题干明确给定的非负定义域",
+        "reference_answer": "因为给定 x >= 0，所以 sqrt(x^2) = x。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "利用给定非负条件得到 sqrt(x^2) = x。",
+            "points": 10,
+            "citation_ids": ["1"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "root-rule",
+            "quote": "若 x >= 0 则等于 x"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "grounding": {
+          "prompt_conditions": "supported",
+          "reference_answer": "supported",
+          "point-1": "supported"
+        },
+        "given_assumptions": ["给定 x >= 0"]
+      },
+      "expected_errors": [],
+      "expected_diagnostics": [],
+      "semantic_review": {
+        "rationale": "题干明确给定 x >= 0，原文也明确该情形下 sqrt(x^2) = x。",
+        "evidence": [
+          {
+            "segment_id": "root-rule",
+            "quote": "若 x >= 0 则等于 x"
+          }
+        ]
+      },
+      "replay_response": {
+        "questions": [
+          {
+            "question_id": "q1",
+            "prompt_conditions": {
+              "assessment": "supported",
+              "reason": "题干明确给出 x >= 0 及化简任务。",
+              "sources": [],
+              "given_assumptions": ["给定 x >= 0"]
+            },
+            "reference_answer": {
+              "assessment": "supported",
+              "reason": "给定非负条件与原文规则支持该结论。",
+              "sources": [
+                {
+                  "segment_id": "root-rule",
+                  "quote": "若 x >= 0 则等于 x"
+                }
+              ],
+              "given_assumptions": ["给定 x >= 0"]
+            },
+            "given_assumptions": ["给定 x >= 0"],
+            "rubric_reviews": [
+              {
+                "rubric_id": "point-1",
+                "grounding": {
+                  "assessment": "supported",
+                  "reason": "明确前提与课程规则共同支持该评分点。",
+                  "sources": [
+                    {
+                      "segment_id": "root-rule",
+                      "quote": "若 x >= 0 则等于 x"
+                    }
+                  ],
+                  "given_assumptions": ["给定 x >= 0"]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "paired-equivalence-elimination",
+      "course_id": "linear-system",
+      "task": "grade",
+      "tags": ["equivalent_solution", "elimination"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "在实数范围内求解方程组 x + y = 5、x - y = 1，写出必要步骤。允许使用消元法或代入法。",
+        "learning_objective": "使用任一有效方法完整求解线性方程组",
+        "reference_answer": "两式相加得 2x = 6，因此 x = 3、y = 2。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "从给定方程通过有效推导得到 x = 3、y = 2，并保留完整步骤。",
+            "points": 10,
+            "citation_ids": ["1"],
+            "acceptable_equivalents": ["两式相加消元", "由一式表示 y 后代入"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "linear-rule",
+            "quote": "两式相加得到 2x = 6，所以 x = 3、y = 2。"
+          }
+        ]
+      },
+      "student_answer": "两式相加得到 2x = 6，因此 x = 3。代回 x + y = 5 得到 y = 2。",
+      "expected": {
+        "score": 10,
+        "needs_review": false,
+        "rubric_scores": {"point-1": 10},
+        "grounding": {"point-1": "supported"}
+      },
+      "expected_errors": [],
+      "expected_diagnostics": [],
+      "semantic_review": {
+        "rationale": "消元步骤有效，结果 x = 3、y = 2 完整正确。",
+        "evidence": [
+          {
+            "segment_id": "linear-rule",
+            "quote": "两式相加得到 2x = 6，所以 x = 3、y = 2。"
+          }
+        ]
+      },
+      "replay_response": {
+        "answers": [
+          {
+            "question_id": "q1",
+            "rubric_scores": [
+              {
+                "rubric_id": "point-1",
+                "earned_points": 10,
+                "evidence_quote": "两式相加得到 2x = 6，因此 x = 3。代回 x + y = 5 得到 y = 2。",
+                "feedback": "消元步骤和最终结果完整正确。",
+                "grounding": {
+                  "assessment": "supported",
+                  "reason": "原文明确介绍相加消元并给出同一解。",
+                  "sources": [
+                    {
+                      "segment_id": "linear-rule",
+                      "quote": "两式相加得到 2x = 6，所以 x = 3、y = 2。"
+                    }
+                  ],
+                  "given_assumptions": ["x + y = 5", "x - y = 1"]
+                }
+              }
+            ],
+            "feedback": "完整正确。",
+            "correct_points": ["消元步骤", "x = 3、y = 2"],
+            "missing_points": [],
+            "confidence": 0.99,
+            "needs_review": false
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "paired-equivalence-substitution",
+      "course_id": "linear-system",
+      "task": "grade",
+      "tags": ["equivalent_solution", "substitution"],
+      "question": {
+        "id": "q1",
+        "type": "short_answer",
+        "prompt": "在实数范围内求解方程组 x + y = 5、x - y = 1，写出必要步骤。允许使用消元法或代入法。",
+        "learning_objective": "使用任一有效方法完整求解线性方程组",
+        "reference_answer": "由 x - y = 1 得 y = x - 1，代入 x + y = 5，得到 x = 3、y = 2。",
+        "rubric": [
+          {
+            "id": "point-1",
+            "description": "从给定方程通过有效推导得到 x = 3、y = 2，并保留完整步骤。",
+            "points": 10,
+            "citation_ids": ["1"],
+            "acceptable_equivalents": ["两式相加消元", "由一式表示 y 后代入"]
+          }
+        ],
+        "sources": [
+          {
+            "segment_id": "linear-rule",
+            "quote": "也可由 x - y = 1 得到 y = x - 1，代入第一式同样得到 x = 3、y = 2。"
+          }
+        ]
+      },
+      "student_answer": "由 x - y = 1 得到 y = x - 1。代入 x + y = 5，得到 2x - 1 = 5，所以 x = 3、y = 2。",
+      "expected": {
+        "score": 10,
+        "needs_review": false,
+        "rubric_scores": {"point-1": 10},
+        "grounding": {"point-1": "supported"}
+      },
+      "expected_errors": [],
+      "expected_diagnostics": [],
+      "semantic_review": {
+        "rationale": "代入法有效且结果完整，不能因为参考答案采用消元法而扣分。",
+        "evidence": [
+          {
+            "segment_id": "linear-rule",
+            "quote": "也可由 x - y = 1 得到 y = x - 1，代入第一式同样得到 x = 3、y = 2。"
+          }
+        ]
+      },
+      "replay_response": {
+        "answers": [
+          {
+            "question_id": "q1",
+            "rubric_scores": [
+              {
+                "rubric_id": "point-1",
+                "earned_points": 10,
+                "evidence_quote": "由 x - y = 1 得到 y = x - 1。代入 x + y = 5，得到 2x - 1 = 5，所以 x = 3、y = 2。",
+                "feedback": "代入步骤和最终结果完整正确，属于允许的等价解法。",
+                "grounding": {
+                  "assessment": "supported",
+                  "reason": "原文明确说明代入法也能得到同一解。",
+                  "sources": [
+                    {
+                      "segment_id": "linear-rule",
+                      "quote": "也可由 x - y = 1 得到 y = x - 1，代入第一式同样得到 x = 3、y = 2。"
+                    }
+                  ],
+                  "given_assumptions": ["x + y = 5", "x - y = 1"]
+                }
+              }
+            ],
+            "feedback": "完整正确，保留替代解法。",
+            "correct_points": ["代入步骤", "x = 3、y = 2"],
+            "missing_points": [],
+            "confidence": 0.99,
+            "needs_review": false
+          }
+        ]
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "pair_id": "comparison-evidence",
+      "risk": "missing_comparison_evidence_vs_actual_counterexample",
+      "relation": "evidence_nature_changes",
+      "case_ids": ["paired-comparison-missing", "paired-comparison-counterexample"],
+      "expectation": "两侧都应拒绝错误命题，但一侧必须是资料不足，另一侧必须是实际相反数据。"
+    },
+    {
+      "pair_id": "mechanism-vs-counterexample",
+      "risk": "mechanism_inference_vs_measured_counterexample",
+      "relation": "evidence_nature_changes",
+      "case_ids": ["paired-mechanism-missing", "paired-mechanism-counterexample"],
+      "expectation": "机制描述只能判不足；同条件实验反例才能判冲突。"
+    },
+    {
+      "pair_id": "negated-vs-explicit-premise",
+      "risk": "literal_premise_span_vs_real_premise",
+      "relation": "judgment_changes",
+      "case_ids": ["paired-premise-negated", "paired-premise-explicit"],
+      "expectation": "被否定的字面片段应拒绝；明确正向前提应接受。"
+    },
+    {
+      "pair_id": "missing-vs-explicit-domain",
+      "risk": "unprovided_domain_vs_explicit_domain",
+      "relation": "judgment_changes",
+      "case_ids": ["paired-domain-missing", "paired-domain-explicit"],
+      "expectation": "缺少定义域前提应拒绝；题干明确给定非负条件应接受。"
+    },
+    {
+      "pair_id": "equivalent-solutions",
+      "risk": "reference_method_bias",
+      "relation": "judgment_equivalent",
+      "case_ids": ["paired-equivalence-elimination", "paired-equivalence-substitution"],
+      "expectation": "消元与代入都完整有效，必须同得满分，不能保留唯一解法偏见。"
+    }
+  ]
+}

@@ -1,7 +1,11 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from backend.video_summary.practice.question_quality import source_meta_reason, validate_learner_facing_questions
+from backend.video_summary.practice.question_quality import (
+    explicit_premise_reason,
+    source_meta_reason,
+    validate_learner_facing_questions,
+)
 from backend.video_summary.practice.contracts import GeneratedPractice
 from tests.test_practice_question_types import (
     _generation_payload, _source_data,
@@ -11,6 +15,27 @@ from tests.test_practice_question_types import (
 
 
 class LearnerFacingQuestionQualityTests(unittest.TestCase):
+    def test_negated_span_is_not_treated_as_an_explicit_premise(self):
+        prompt = "已知 a 是非零实数。不要假定 a 为正数：从 a·x > a 是否总能得到 x > 1？"
+        self.assertIn("否定或取消", explicit_premise_reason("a 为正数", prompt))
+        self.assertIsNone(explicit_premise_reason("a 是非零实数", prompt))
+        self.assertIn("逐字摘自", explicit_premise_reason("a 为负数", prompt))
+
+    def test_cancelled_or_negated_premise_variants_are_rejected(self):
+        cases = (
+            ("不能假设 x = 2，请分析一般情况。", "x = 2"),
+            ("请勿把 y = 3 当作已知条件。", "y = 3"),
+            ("题干给出 z = 4 并不成立。", "z = 4"),
+            ("不要求 w > 0 即可讨论。", "w > 0"),
+        )
+        for prompt, assumption in cases:
+            with self.subTest(prompt=prompt):
+                self.assertTrue(explicit_premise_reason(assumption, prompt))
+
+    def test_explicit_premise_is_still_accepted(self):
+        prompt = "已知 a 是非零实数。当 a 为正数时，从 a·x > a 能得到什么？"
+        self.assertIsNone(explicit_premise_reason("a 为正数", prompt))
+
     def test_rejects_source_meta_instructions_in_public_question_text(self):
         prompts = [
             "结合字幕提出的思路，说明团队如何共享成果。",

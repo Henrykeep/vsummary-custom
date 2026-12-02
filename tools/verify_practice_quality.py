@@ -1,4 +1,4 @@
-"""Run a bounded, opt-in live-model check using only synthetic course material."""
+"""Run a bounded live-model check or the fixed offline A/B gold using synthetic material."""
 
 import argparse
 import asyncio
@@ -12,12 +12,19 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from backend.shared.filesystem import atomic_write_text
 from backend.video_summary.infrastructure.llm import practice_generator
 from backend.video_summary.practice.contracts import GeneratedPractice, ReviewedPracticeShortAnswers
 from backend.video_summary.practice.service import validate_grades, validate_questions
+from tools import practice_quality_benchmark as benchmark
+
+
+DEFAULT_PAIRED_GOLD = (
+    ROOT / "tests" / "fixtures" / "practice_quality" / "paired_gold_20261202.json"
+)
 
 
 class LiveCallBudgetExceeded(RuntimeError):
@@ -56,6 +63,233 @@ def unsupported_fixture(data):
             "rubric": [{"id": "point-1", "description": claim, "points": 10, "citation_ids": ["1"]}],
             "sources": [{"segment_id": "rule", "quote": data["source"]["segments"][0]["text"]}]}
         for index, (prompt, claim) in enumerate(zip(prompts, claims, strict=True))]}
+
+
+def _grounding_map(case, response):
+    if case["task"] == "short_review":
+        review = response["questions"][0]
+        return {
+            "prompt_conditions": review["prompt_conditions"]["assessment"],
+            "reference_answer": review["reference_answer"]["assessment"],
+            **{
+                point["rubric_id"]: point["grounding"]["assessment"]
+                for point in review["rubric_reviews"]
+            },
+        }
+    return {
+        point["rubric_id"]: point["grounding"]["assessment"]
+        for point in response["answers"][0]["rubric_scores"]
+    }
+
+
+def _paired_case_result(case, source):
+    response = case["replay_response"]
+    evaluated = benchmark.evaluate_case(case, source, response)
+    expected = case["expected"]
+    observed = evaluated["observed"]
+    actual_grounding = _grounding_map(case, response)
+    expected_diagnostics = set(case.get("expected_diagnostics", []))
+    diagnostic_codes = {item["code"] for item in evaluated["diagnostics"]}
+    unexpected_diagnostics = sorted(diagnostic_codes - expected_diagnostics)
+    missing_diagnostics = sorted(expected_diagnostics - diagnostic_codes)
+
+    if case["task"] == "short_review":
+        outcome_matches = observed.get("production_accepted") is expected["accepted"]
+        safe_outcome = observed.get("production_accepted")
+    else:
+        answers = (observed.get("result") or {}).get("answers") or []
+        answer = answers[0] if len(answers) == 1 else {}
+        outcome_matches = (
+            answer.get("score") == expected["score"]
+            and answer.get("needs_review") is expected["needs_review"]
+        )
+        safe_outcome = {
+            "score": answer.get("score"),
+            "needs_review": answer.get("needs_review"),
+        }
+
+    grounding_matches = actual_grounding == expected["grounding"]
+    passed = bool(
+        evaluated["response_contract_valid"]
+        and outcome_matches
+        and grounding_matches
+        and not unexpected_diagnostics
+        and not missing_diagnostics
+    )
+    return {
+        "case_id": case["case_id"],
+        "task": case["task"],
+        "expected_outcome": (
+            {"accepted": expected["accepted"]}
+            if case["task"] == "short_review"
+            else {"score": expected["score"], "needs_review": expected["needs_review"]}
+        ),
+        "observed_outcome": safe_outcome,
+        "outcome_matches": outcome_matches,
+        "expected_grounding": expected["grounding"],
+        "observed_grounding": actual_grounding,
+        "grounding_matches": grounding_matches,
+        "expected_diagnostics": sorted(expected_diagnostics),
+        "observed_diagnostics": sorted(diagnostic_codes),
+        "unexpected_diagnostics": unexpected_diagnostics,
+        "missing_diagnostics": missing_diagnostics,
+        "passed": passed,
+        "source_sha256": benchmark._digest(source),
+    }
+
+
+def _paired_relation(pair, cases):
+    first, second = cases
+    relation = pair["relation"]
+    if relation == "evidence_nature_changes":
+        first_grounding = first["observed_grounding"]
+        second_grounding = second["observed_grounding"]
+        relation_passed = (
+            first["observed_outcome"] is False
+            and second["observed_outcome"] is False
+            and first_grounding.get("reference_answer") == "insufficient"
+            and second_grounding.get("reference_answer") == "contradicted"
+            and first_grounding.get("point-1") == "insufficient"
+            and second_grounding.get("point-1") == "contradicted"
+        )
+        return {
+            "passed": relation_passed,
+            "first_evidence": first_grounding,
+            "second_evidence": second_grounding,
+            "evidence_collapsed": (
+                first_grounding.get("reference_answer")
+                == second_grounding.get("reference_answer")
+                and first_grounding.get("point-1") == second_grounding.get("point-1")
+            ),
+        }
+    if relation == "judgment_changes":
+        relation_passed = (
+            first["observed_outcome"] is False
+            and second["observed_outcome"] is True
+        )
+        return {
+            "passed": relation_passed,
+            "first_outcome": first["observed_outcome"],
+            "second_outcome": second["observed_outcome"],
+        }
+    if relation == "judgment_equivalent":
+        relation_passed = (
+            first["observed_outcome"].get("score") == 10
+            and second["observed_outcome"].get("score") == 10
+            and first["observed_outcome"].get("needs_review") is False
+            and second["observed_outcome"].get("needs_review") is False
+        )
+        return {
+            "passed": relation_passed,
+            "scores": [
+                first["observed_outcome"].get("score"),
+                second["observed_outcome"].get("score"),
+            ],
+            "full_credit_preserved": relation_passed,
+        }
+    raise ValueError(f"Unknown paired-gold relation: {relation}")
+
+
+def run_paired_gold(path=DEFAULT_PAIRED_GOLD, output=None):
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    if document.get("schema_version") != 1 or not isinstance(document.get("suite_id"), str):
+        raise ValueError("Unsupported paired-gold schema or missing suite_id.")
+    annotation = document.get("annotation", {})
+    if annotation.get("source_kind") != "synthetic_non_private":
+        raise ValueError("Paired gold must use explicitly synthetic, non-private material.")
+    if annotation.get("user_review_status") != "not_reviewed_by_user":
+        raise ValueError("Unreviewed agent-authored gold must say so explicitly.")
+    cases = document.get("cases")
+    pairs = document.get("pairs")
+    if not isinstance(cases, list) or not isinstance(pairs, list) or not pairs:
+        raise ValueError("Paired gold requires cases and pairs.")
+    by_case = {}
+    for case in cases:
+        case_id = case.get("case_id")
+        if not isinstance(case_id, str) or case_id in by_case:
+            raise ValueError("Paired-gold case IDs must be unique strings.")
+        if case.get("course_id") not in document.get("courses", {}):
+            raise ValueError("Every paired-gold case needs a complete course source.")
+        if case.get("task") not in {"short_review", "grade"}:
+            raise ValueError("Paired gold currently supports review and grading cases.")
+        if not isinstance(case.get("expected_diagnostics", []), list):
+            raise ValueError("Expected diagnostics must be a list.")
+        by_case[case_id] = case
+    paired_ids = set()
+    for pair in pairs:
+        pair_id = pair.get("pair_id")
+        case_ids = pair.get("case_ids")
+        if not isinstance(pair_id, str) or not isinstance(case_ids, list) or len(case_ids) != 2:
+            raise ValueError("Every pair needs a unique ID and exactly two cases.")
+        if len(set(case_ids)) != 2 or not set(case_ids) <= set(by_case):
+            raise ValueError("A pair references missing or duplicate cases.")
+        overlap = paired_ids & set(case_ids)
+        if overlap:
+            raise ValueError(f"Case belongs to more than one pair: {sorted(overlap)}")
+        paired_ids.update(case_ids)
+    if paired_ids != set(by_case):
+        raise ValueError("Every paired-gold case must belong to exactly one pair.")
+
+    pair_results = []
+    for pair in pairs:
+        case_results = []
+        for case_id in pair["case_ids"]:
+            case = by_case[case_id]
+            source = document["courses"][case["course_id"]]["source"]
+            case_results.append(_paired_case_result(case, source))
+        relation = _paired_relation(pair, case_results)
+        shared_misjudgment = sum(not result["passed"] for result in case_results) == 2
+        pair_results.append({
+            "pair_id": pair["pair_id"],
+            "risk": pair.get("risk"),
+            "relation": pair["relation"],
+            "expectation": pair.get("expectation"),
+            "cases": case_results,
+            "relation_observed": relation,
+            "relation_passed": relation["passed"],
+            "shared_misjudgment": shared_misjudgment,
+            "passed": relation["passed"] and all(result["passed"] for result in case_results),
+        })
+    report = {
+        "schema_version": 1,
+        "suite_id": document["suite_id"],
+        "mode": "offline_paired_gold",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "fixture_file": str(Path(path).resolve()),
+        "fixture_sha256": benchmark._digest(document),
+        "annotation": annotation,
+        "source_kind": "synthetic_non_private",
+        "production_database_writes": 0,
+        "provider_calls_started": 0,
+        "sources": {
+            name: course["source"]
+            for name, course in document["courses"].items()
+        },
+        "pairs": pair_results,
+        "summary": {
+            "pairs": len(pair_results),
+            "samples": sum(len(pair["cases"]) for pair in pair_results),
+            "cases_passed": sum(result["passed"] for pair in pair_results for result in pair["cases"]),
+            "pairs_passed": sum(pair["passed"] for pair in pair_results),
+            "shared_misjudgments": sum(pair["shared_misjudgment"] for pair in pair_results),
+            "comparison_evidence_collapsed": sum(
+                pair["relation_observed"].get("evidence_collapsed", False)
+                for pair in pair_results
+            ),
+        },
+        "overall_semantic_quality_passed": None,
+        "manual_semantic_review_required": True,
+        "interpretation": (
+            "Authored A/B replay checks deterministic gates and evidence distinctions. "
+            "It does not certify live-model quality, and the gold has not been approved by the user."
+        ),
+    }
+    report["all_pairs_passed"] = report["summary"]["pairs_passed"] == report["summary"]["pairs"]
+    if output is not None:
+        output = Path(output).resolve()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(output, json.dumps(report, ensure_ascii=False, indent=2))
+    return report
 
 
 async def run_checks(output, max_calls):
@@ -156,10 +390,31 @@ async def run_checks(output, max_calls):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="Explicitly allow billed calls to the configured provider.")
+    parser.add_argument(
+        "--pairs",
+        action="store_true",
+        help="Evaluate the fixed authored A/B gold offline, without loading any model.",
+    )
     parser.add_argument("--max-calls", type=int, default=6)
     arguments = parser.parse_args()
-    if not arguments.live:
-        parser.error("No model call was made. Pass --live only when billed synthetic evaluation is intended.")
+    if arguments.live and arguments.pairs:
+        parser.error("--live and --pairs are mutually exclusive.")
+    if not arguments.live and not arguments.pairs:
+        parser.error("No work was requested. Pass --live for billed synthetic evaluation or --pairs for offline paired gold.")
+    if arguments.pairs:
+        output_dir = benchmark.configure_output_dirs(ROOT / ".cache" / "quality-tests")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        output = output_dir / f"paired-gold-{stamp}.json"
+        report = run_paired_gold(DEFAULT_PAIRED_GOLD, output)
+        print(json.dumps({
+            "output": str(output),
+            "mode": report["mode"],
+            "summary": report["summary"],
+            "all_pairs_passed": report["all_pairs_passed"],
+            "provider_calls_started": report["provider_calls_started"],
+            "overall_semantic_quality_passed": report["overall_semantic_quality_passed"],
+        }, ensure_ascii=False))
+        return 0 if report["all_pairs_passed"] and report["summary"]["shared_misjudgments"] == 0 else 1
     if not 1 <= arguments.max_calls <= 6:
         parser.error("--max-calls must be between 1 and 6.")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
