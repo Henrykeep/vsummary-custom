@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useReviewQueue } from "@workspace/workspace/model/useReviewQueue";
 import { WorkspaceReviewQueue } from "@workspace/workspace/ui/views/WorkspaceReviewQueue";
 import { describeReviewDate, localReviewDateTime } from "@workspace/workspace/model/reviewDates";
@@ -25,6 +25,8 @@ const receipt = item => ({ scope: owner, id: item.id, set_id: item.set_id, quest
 let rows;
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-30T00:00:00Z"));
   rows = [{ ...original }];
   runtime.readerPreferences = { scope: owner };
   runtime.api = {
@@ -42,6 +44,10 @@ beforeEach(() => {
     }),
     addReviewItem: vi.fn(), removeReviewItem: vi.fn(), generatePracticeVariants: vi.fn(),
   };
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 async function queueHook() {
