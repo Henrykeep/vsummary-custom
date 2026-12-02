@@ -306,7 +306,10 @@ def _compress_for_upload(audio_path: Path, staging_dir: Path) -> Path:
         "-vn", "-ac", "1", "-c:a", "libopus", "-b:a", "32k", "-application", "voip", str(target),
     ]
     try:
-        subprocess.run(command, check=True, capture_output=True, timeout=600)
+        subprocess.run(
+            command, check=True, capture_output=True, timeout=600,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     except (OSError, subprocess.SubprocessError) as error:
         logger.warning("ASR audio compression failed; uploading the original file: %s", error)
         return audio_path

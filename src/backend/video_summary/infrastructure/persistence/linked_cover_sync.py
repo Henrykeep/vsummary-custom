@@ -55,6 +55,7 @@ def download_cover(url: str, target: Path) -> None:
         ["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-frames:v", "1",
          "-vf", f"scale='min({COVER_WIDTH},iw)':-2", "-q:v", "4", str(target)],
         check=True, capture_output=True, timeout=30,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     raw.unlink(missing_ok=True)
 
