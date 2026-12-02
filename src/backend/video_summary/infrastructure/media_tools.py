@@ -16,14 +16,10 @@ from uuid import uuid4
 
 from backend.video_summary.generation.cancellation import GenerationCancellationContext, ProcessHandle
 from backend.video_summary.generation.ports import NoTranscribableAudioError, NoVideoFramesError
+from backend.shared.subprocess_flags import no_window_flags
 
 
 LOGGER = logging.getLogger(__name__)
-
-
-def _no_window_flags() -> int:
-    """Keep ffmpeg/ffprobe consoles hidden on Windows; no-op elsewhere."""
-    return getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 class FfmpegMediaProcessor:
@@ -58,7 +54,7 @@ class FfmpegMediaProcessor:
             text=True,
             encoding="utf-8",
             errors="replace",
-            creationflags=_no_window_flags(),
+            creationflags=no_window_flags(),
         )
         return float(result.stdout.strip())
 
@@ -113,7 +109,7 @@ class FfmpegMediaProcessor:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            creationflags=_no_window_flags(),
+            creationflags=no_window_flags(),
         )
         stderr = b""
         if cancellation is not None:
@@ -174,7 +170,7 @@ class FfmpegMediaProcessor:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            creationflags=_no_window_flags(),
+            creationflags=no_window_flags(),
         )
         stderr = b""
         if cancellation is not None:
@@ -235,7 +231,7 @@ class FfmpegMediaProcessor:
                 command,
                 check=False,
                 capture_output=True,
-                creationflags=_no_window_flags(),
+                creationflags=no_window_flags(),
             )
             if result.returncode != 0:
                 _raise_ffmpeg_failure(
@@ -278,7 +274,7 @@ class FfmpegMediaProcessor:
             text=True,
             encoding="utf-8",
             errors="replace",
-            creationflags=_no_window_flags(),
+            creationflags=no_window_flags(),
         )
         return bool(result.stdout.strip())
 
@@ -302,7 +298,7 @@ class FfmpegMediaProcessor:
             text=True,
             encoding="utf-8",
             errors="replace",
-            creationflags=_no_window_flags(),
+            creationflags=no_window_flags(),
         )
         return bool(result.stdout.strip())
 

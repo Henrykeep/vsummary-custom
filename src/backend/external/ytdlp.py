@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.shared.subprocess_cancellation import watch_process_cancellation
+from backend.shared.subprocess_flags import no_window_flags
 
 import asyncio
 from collections import deque
@@ -290,6 +291,7 @@ class YtDlpPlatformDownloader:
             text=True,
             encoding="utf-8",
             errors="replace",
+            creationflags=no_window_flags(),
         )
         if process.stdout is None:
             raise RuntimeError("无法读取 yt-dlp 输出。")

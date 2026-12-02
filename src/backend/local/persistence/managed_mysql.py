@@ -28,6 +28,7 @@ else:
     import fcntl
 
 from sqlalchemy import Connection, text
+from backend.shared.subprocess_flags import no_window_flags
 
 from backend.shared.filesystem import atomic_write_text
 from backend.video_summary.infrastructure.persistence.database import (
@@ -299,6 +300,7 @@ class ManagedLocalMySql:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,
+                creationflags=no_window_flags(),
             )
             self._owns_server = True
         except OSError as error:
@@ -411,6 +413,7 @@ class ManagedLocalMySql:
             capture_output=True,
             text=True,
             check=False,
+            creationflags=no_window_flags(),
         )
         if completed.returncode != 0 or not (self._paths.data_dir / "auto.cnf").is_file():
             raise ManagedLocalMySqlError("Managed MySQL data directory initialization failed.")

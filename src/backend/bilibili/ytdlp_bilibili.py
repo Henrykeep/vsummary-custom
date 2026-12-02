@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from backend.shared.subprocess_cancellation import watch_process_cancellation
+from backend.shared.subprocess_flags import no_window_flags
 
 import asyncio
 import json
@@ -440,6 +441,7 @@ class BilibiliDownloader:
                 encoding="utf-8",
                 errors="replace",
                 env=_ytdlp_process_env(),
+                creationflags=no_window_flags(),
             )
             if process.stdout is None:
                 raise RuntimeError("无法读取 yt-dlp 输出。")
@@ -681,6 +683,7 @@ def _validate_media_output(path: Path) -> float:
             text=True,
             timeout=30,
             check=False,
+            creationflags=no_window_flags(),
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RuntimeError(f"无法校验下载文件 {path.name}：{error}") from error

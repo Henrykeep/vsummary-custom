@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from backend.shared.cache_safety import require_unredirected
+from backend.shared.subprocess_flags import no_window_flags
 from backend.video_summary.domain.models import Transcript, TranscriptSegment
 
 _CUDA_DLL_HANDLES: list[object] = []
@@ -201,6 +202,7 @@ def _is_nvidia_gpu_available() -> bool:
             text=True,
             encoding="utf-8",
             errors="replace",
+            creationflags=no_window_flags(),
         )
     except (FileNotFoundError, subprocess.CalledProcessError):
         return False

@@ -15,6 +15,7 @@ from typing import Callable
 import httpx
 from backend.core.concurrency import request_slot
 from backend.core.metering import ResourceUsage, resource_budget_enabled, resource_call
+from backend.shared.subprocess_flags import no_window_flags
 
 from backend.video_summary.domain.models import Transcript, TranscriptSegment
 
@@ -308,7 +309,7 @@ def _compress_for_upload(audio_path: Path, staging_dir: Path) -> Path:
     try:
         subprocess.run(
             command, check=True, capture_output=True, timeout=600,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=no_window_flags(),
         )
     except (OSError, subprocess.SubprocessError) as error:
         logger.warning("ASR audio compression failed; uploading the original file: %s", error)

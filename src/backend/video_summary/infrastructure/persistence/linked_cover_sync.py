@@ -19,6 +19,7 @@ from threading import Lock, Thread
 from sqlalchemy import text
 
 from backend.video_summary.infrastructure.persistence.sql_video_workspace import SqlVideoWorkspace, _linked_video_sources
+from backend.shared.subprocess_flags import no_window_flags
 
 LOGGER = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def download_cover(url: str, target: Path) -> None:
         ["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-frames:v", "1",
          "-vf", f"scale='min({COVER_WIDTH},iw)':-2", "-q:v", "4", str(target)],
         check=True, capture_output=True, timeout=30,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        creationflags=no_window_flags(),
     )
     raw.unlink(missing_ok=True)
 

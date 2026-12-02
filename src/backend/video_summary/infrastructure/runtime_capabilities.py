@@ -7,6 +7,8 @@ from importlib.util import find_spec
 import platform
 import subprocess
 
+from backend.shared.subprocess_flags import no_window_flags
+
 
 @dataclass(frozen=True)
 class RuntimeCapabilities:
@@ -58,6 +60,7 @@ def _is_nvidia_cuda_available() -> bool:
             text=True,
             timeout=2,
             check=False,
+            creationflags=no_window_flags(),
         )
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
         return False
@@ -87,6 +90,7 @@ def _has_amd_display_adapter() -> bool:
             text=True,
             timeout=2,
             check=False,
+            creationflags=no_window_flags(),
         )
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
         return False

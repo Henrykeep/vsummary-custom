@@ -7,6 +7,8 @@ import subprocess
 import sys
 from threading import Lock
 
+from backend.shared.subprocess_flags import no_window_flags
+
 
 _PICKER_LOCK = Lock()
 _FILE_TYPES = [
@@ -78,6 +80,7 @@ end run
         result = subprocess.run(
             ["/usr/bin/osascript", "-e", script, str(initial_directory or ""), str(allow_multiple).lower()],
             capture_output=True, text=True, check=False,
+            creationflags=no_window_flags(),
         )
     if result.returncode != 0:
         raise RuntimeError("macOS 无法打开媒体文件选择框。")

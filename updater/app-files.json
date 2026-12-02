@@ -175,6 +175,7 @@
     "src/backend/shared/observability.py",
     "src/backend/shared/request_pacing.py",
     "src/backend/shared/subprocess_cancellation.py",
+    "src/backend/shared/subprocess_flags.py",
     "src/backend/shared/ytdlp.py",
     "src/backend/video_summary/__init__.py",
     "src/backend/video_summary/agent_adapter.py",

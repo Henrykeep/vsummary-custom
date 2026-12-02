@@ -9,6 +9,7 @@ import subprocess
 from typing import Callable
 
 from backend.core.errors import UserVisibleError
+from backend.shared.subprocess_flags import no_window_flags
 from backend.video_summary.domain.models import Transcript, TranscriptSegment
 
 
@@ -50,7 +51,10 @@ class WhisperCppTranscriber:
         command.extend(["-l", self._language])
         if on_progress is not None:
             on_progress(0.0)
-        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+        completed = subprocess.run(
+            command, capture_output=True, text=True, check=False,
+            creationflags=no_window_flags(),
+        )
         if completed.returncode != 0:
             detail = completed.stderr.strip() or completed.stdout.strip() or f"exit code {completed.returncode}"
             raise RuntimeError(f"whisper.cpp 转写失败：{detail}")

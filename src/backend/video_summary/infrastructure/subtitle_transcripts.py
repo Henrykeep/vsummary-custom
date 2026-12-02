@@ -18,6 +18,7 @@ from backend.shared.bilibili_ytdlp import (
     resolve_yt_dlp_proxy,
 )
 from backend.shared.ytdlp import run_with_cookie_fallback, temporary_cookie_file, requires_cookie, CookieRequiredError
+from backend.shared.subprocess_flags import no_window_flags
 from backend.video_summary.domain.models import ManualTranscriptInput, Transcript, TranscriptSegment
 from backend.video_summary.generation.cancellation import GenerationCancellationContext, ProcessHandle
 
@@ -332,7 +333,7 @@ def _run_subprocess(
         text=True,
         encoding="utf-8",
         errors="replace",
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        creationflags=no_window_flags(),
     )
     handle = ProcessHandle(_proc=process)
     if cancellation is not None:
