@@ -21,11 +21,11 @@ vi.mock("@workspace/workspace/ui/WorkspaceReadingPane", () => ({
 beforeEach(() => { runtime.host.features.mediaPreview = true; });
 
 describe("citation source panel propagation", () => {
-  it("routes explicit transcript playback to the guarded player opener without changing source citations", () => {
+  it("routes explicit transcript playback to the guarded player opener without changing source citations", async () => {
     const openSeek = vi.fn(), openCitation = vi.fn(), externalSeek = vi.fn();
     render(<WorkspaceVideoScopePane sourcePanelId="overview::actual" onOpenSeekReference={openSeek} onExternalSeek={externalSeek}
       page={{ shell: { state: {}, selectedVideo: { id: "video" } }, generation: {}, chat: { openCitationReference: openCitation }, actions: {} }} />);
-    fireEvent.click(screen.getByRole("button", { name: "回听原文" }));
+    fireEvent.click(await screen.findByRole("button", { name: "回听原文" }));
     expect(openSeek).toHaveBeenCalledExactlyOnceWith({ videoId: "video", seconds: 7.94, endSeconds: 11.8, chapterTitle: "原文片段" });
     expect(openCitation).not.toHaveBeenCalled();
     expect(externalSeek).not.toHaveBeenCalled();
@@ -34,19 +34,19 @@ describe("citation source panel propagation", () => {
     expect(openSeek).toHaveBeenCalledTimes(1);
   });
 
-  it("retains embedded-host citation and external playback when no workspace player opener is supplied", () => {
+  it("retains embedded-host citation and external playback when no workspace player opener is supplied", async () => {
     const openCitation = vi.fn(), externalSeek = vi.fn();
     render(<WorkspaceVideoScopePane sourcePanelId="overview::embed" onExternalSeek={externalSeek}
       page={{ shell: { state: {}, selectedVideo: { id: "video" } }, generation: {}, chat: { openCitationReference: openCitation }, actions: {} }} />);
-    fireEvent.click(screen.getByRole("button", { name: "回听原文" }));
+    fireEvent.click(await screen.findByRole("button", { name: "回听原文" }));
     expect(openCitation).toHaveBeenCalledExactlyOnceWith({ videoId: "video", seconds: 7.94, endSeconds: 11.8, chapterTitle: "原文片段", sourcePanelId: "overview::embed" });
     expect(externalSeek).toHaveBeenCalledExactlyOnceWith({ videoId: "video", seconds: 7.94, endSeconds: 11.8, chapterTitle: "原文片段" });
   });
 
-  it("passes the emitting pane identity through the video scope adapter", () => {
+  it("passes the emitting pane identity through the video scope adapter", async () => {
     const focusNode = vi.fn();
     render(<WorkspaceVideoScopePane sourcePanelId="mindmap::actual" page={{ shell: { state: {} }, generation: {}, chat: {}, actions: { focusNode } }} />);
-    fireEvent.click(screen.getByRole("button", { name: "选中节点" }));
+    fireEvent.click(await screen.findByRole("button", { name: "选中节点" }));
     expect(focusNode).toHaveBeenCalledExactlyOnceWith({ id: "node", start_seconds: 42 }, "mindmap::actual");
   });
 
