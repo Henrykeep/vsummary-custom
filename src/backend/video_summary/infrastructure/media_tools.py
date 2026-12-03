@@ -21,6 +21,8 @@ from backend.shared.subprocess_flags import no_window_flags
 
 LOGGER = logging.getLogger(__name__)
 
+_BROWSER_VIDEO_CODECS = frozenset({"h264"})
+
 
 class FfmpegMediaProcessor:
     """对 ffprobe / ffmpeg 命令行的薄封装，配合取消上下文一起使用。"""
@@ -197,14 +199,15 @@ class FfmpegMediaProcessor:
             raise RuntimeError(f"ffmpeg 未生成截图：{output_path.name}")
         return output_path
 
-    def ensure_browser_playable_mp4(self, video_path: Path) -> Path:
-        """将索引位于媒体数据之后的 MP4 无损重封装为可快速起播的文件。
+    def ensure_browser_playable_mp4(self, video_path: Path, *, allow_transcode: bool = False) -> Path:
+        """将 MP4 整理为浏览器可直接播放的文件。
 
-        仅处理 MP4 家族容器；完整 ``moov`` 索引已经位于 ``mdat`` 前且不是
-        碎片化 MP4 的文件直接返回，不重复读写。重封装成功后原子替换库内媒体
-        副本，避免长期占用双份磁盘空间。
+        默认只将尾部索引或碎片化 MP4 无损重封装。派生浏览器预览可显式开启
+        ``allow_transcode``，将 AV1 / HEVC 等编码转换为兼容旧版 Safari 的
+        H.264 + AAC。调用方必须传入独立副本；处理成功后原子替换该副本。
         """
-        if not self.needs_browser_playback_optimization(video_path):
+        transcode = allow_transcode and self.needs_browser_playback_transcode(video_path)
+        if not transcode and not self.needs_browser_playback_optimization(video_path):
             return video_path
 
         temporary_path = video_path.with_name(
@@ -218,10 +221,28 @@ class FfmpegMediaProcessor:
             "-y",
             "-i",
             str(video_path),
-            "-map",
-            "0",
-            "-c",
-            "copy",
+            *(
+                [
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "0:a:0?",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "24",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "128k",
+                ]
+                if transcode
+                else ["-map", "0", "-c", "copy"]
+            ),
             "-movflags",
             "+faststart",
             str(temporary_path),
@@ -253,6 +274,13 @@ class FfmpegMediaProcessor:
         if video_path.suffix.lower() not in {".mp4", ".m4v", ".mov"}:
             return False
         return _is_browser_playable_mp4(video_path) is False
+
+    def needs_browser_playback_transcode(self, video_path: Path) -> bool:
+        """返回媒体是否需要转为 H.264 以兼容旧版 Safari。"""
+        if video_path.suffix.lower() not in {".mp4", ".m4v", ".mov"}:
+            return False
+        codec = _cached_video_codec(video_path)
+        return codec is not None and codec not in _BROWSER_VIDEO_CODECS
 
     @staticmethod
     def _has_audio_stream(video_path: Path) -> bool:
@@ -315,6 +343,42 @@ def _cached_has_video_stream(video_path: Path) -> bool:
 @lru_cache(maxsize=256)
 def _has_video_stream_for_version(path: str, _mtime_ns: int, _size: int) -> bool:
     return FfmpegMediaProcessor._has_video_stream(Path(path))
+
+
+def _cached_video_codec(video_path: Path) -> str | None:
+    # Range requests hit the preview route repeatedly; probe each file version once.
+    try:
+        stat = video_path.stat()
+    except OSError:
+        return None
+    return _video_codec_for_version(str(video_path.resolve()), stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=256)
+def _video_codec_for_version(path: str, _mtime_ns: int, _size: int) -> str | None:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            path,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=no_window_flags(),
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip().lower() or None
 
 
 def _raise_ffmpeg_failure(

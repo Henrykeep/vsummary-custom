@@ -277,13 +277,13 @@ class SqlVideoWorkspace:
         source = self.get_video_source(series_id, video_id)
         if source is None or source.source_path.suffix.lower() in AUDIO_SUFFIXES:
             return source
-        if not self._media_processor.needs_browser_playback_optimization(source.source_path):
+        if not self._needs_preview_rebuild(source.source_path):
             return source
 
         with self._preview_lock(video_id):
             preview_path = self._materialize_browser_preview(video_id)
-            if preview_path is None:
-                preview_path = self._create_browser_preview(video_id, source.source_path)
+            if preview_path is None or self._needs_preview_rebuild(preview_path):
+                preview_path = self._create_browser_preview(video_id, source.source_path, allow_transcode=True)
         return VideoSourceDTO(
             series_id=source.series_id,
             video_id=source.video_id,
@@ -984,21 +984,21 @@ class SqlVideoWorkspace:
             self._create_browser_preview(video_id, source_path)
 
     @contextmanager
-    def _optimized_media_copy(self, video_id: str, source_path: Path) -> Iterator[Path]:
+    def _optimized_media_copy(self, video_id: str, source_path: Path, *, allow_transcode: bool = False) -> Iterator[Path]:
         """Optimize a private copy; never write through a source hard link."""
         staging_dir = self._cache_root / "preview-staging" / video_id
         staging_dir.mkdir(parents=True, exist_ok=True)
         preview_path = staging_dir / f".{uuid4().hex}.preview{source_path.suffix.lower()}"
         try:
             shutil.copyfile(source_path, preview_path)
-            self._media_processor.ensure_browser_playable_mp4(preview_path)
+            self._media_processor.ensure_browser_playable_mp4(preview_path, allow_transcode=allow_transcode)
             yield preview_path
         finally:
             preview_path.unlink(missing_ok=True)
 
-    def _create_browser_preview(self, video_id: str, source_path: Path) -> Path:
+    def _create_browser_preview(self, video_id: str, source_path: Path, *, allow_transcode: bool = False) -> Path:
         """Persist one preview and serve it directly from the object store."""
-        with self._optimized_media_copy(video_id, source_path) as preview_path:
+        with self._optimized_media_copy(video_id, source_path, allow_transcode=allow_transcode) as preview_path:
             reference = self._commit_browser_preview(video_id, preview_path)
         return self._blobs.read_path(reference)
 
@@ -1012,10 +1012,16 @@ class SqlVideoWorkspace:
             )
         reference = self._blobs.commit(
             staged,
-            object_key=f"artifacts/{video_id}/{_BROWSER_PREVIEW_KIND}/preview{preview_path.suffix.lower()}",
+            object_key=f"artifacts/{video_id}/{_BROWSER_PREVIEW_KIND}/{staged.sha256}/preview{preview_path.suffix.lower()}",
         )
         with self._sessions.begin() as session:
             require_execution_lease(session, self._workspace_id)
+            # A codec upgrade must not overwrite an immutable legacy preview.
+            # Content-addressed keys also make retries reuse an existing object.
+            existing = session.execute(text("SELECT id FROM artifacts WHERE blob_key=:key"),
+                {"key": reference.key}).scalar()
+            if existing is not None:
+                return reference
             session.add(
                 Artifact(
                     id=new_ulid(),
@@ -1036,7 +1042,7 @@ class SqlVideoWorkspace:
             row = session.execute(text("""SELECT a.blob_key,a.sha256,a.byte_size,a.media_type FROM artifacts a
                 JOIN videos v ON v.id=a.video_id JOIN series s ON s.id=v.series_id
                 WHERE a.video_id=:video AND a.kind=:kind AND s.workspace_id=:workspace
-                ORDER BY a.created_at DESC LIMIT 1"""), {"video": video_id, "kind": _BROWSER_PREVIEW_KIND, "workspace": self._workspace_id}).mappings().first()
+                ORDER BY a.created_at DESC, a.id DESC LIMIT 1"""), {"video": video_id, "kind": _BROWSER_PREVIEW_KIND, "workspace": self._workspace_id}).mappings().first()
         if row is None:
             return None
         try:
@@ -1060,6 +1066,12 @@ class SqlVideoWorkspace:
     def _preview_lock(self, video_id: str) -> Lock:
         with self._preview_locks_guard:
             return self._preview_locks.setdefault(video_id, Lock())
+
+    def _needs_preview_rebuild(self, source_path: Path) -> bool:
+        """Preview requests also need a rebuild when Safari cannot decode the codec."""
+        if self._media_processor.needs_browser_playback_optimization(source_path):
+            return True
+        return self._media_processor.needs_browser_playback_transcode(source_path)
 
     def get_video_knowledge_cards(self, series_id: str, video_id: str) -> VideoKnowledgeCardsDTO | None:
         with self._sessions() as session:
