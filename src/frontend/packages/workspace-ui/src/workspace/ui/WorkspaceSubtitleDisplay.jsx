@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import "./workspaceVideoPlayer.css";
 
 function activeCueText(track) {
   return Array.from(track?.activeCues ?? [])
@@ -45,9 +46,11 @@ export function WorkspaceSubtitleDisplay({ videoRef, subtitleTrackRef, subtitleS
     const stop = () => { dragOriginRef.current = null; };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
     return () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
     };
   }, [style]);
 
@@ -63,6 +66,10 @@ export function WorkspaceSubtitleDisplay({ videoRef, subtitleTrackRef, subtitleS
     return () => observer.disconnect();
   }, []);
 
+  const compactFrame = containerHeight > 0 && containerHeight < 300;
+  const minFontSize = compactFrame ? 11 : 14;
+  const scaledFontSize = Math.max(minFontSize, containerHeight * ((style.fontScale ?? 4.2) / 100));
+
   return (
     <div ref={containerRef} className="pointer-events-none absolute inset-0 overflow-hidden" aria-live="off">
       {enabled && text ? <button
@@ -73,16 +80,24 @@ export function WorkspaceSubtitleDisplay({ videoRef, subtitleTrackRef, subtitleS
           const height = event.currentTarget.parentElement?.getBoundingClientRect().height ?? 0;
           if (height) dragOriginRef.current = { clientY: event.clientY, height, position: style.position };
         }}
-        className="pointer-events-auto absolute left-1/2 max-w-[78%] -translate-x-1/2 -translate-y-1/2 cursor-ns-resize touch-none rounded px-2.5 py-1 text-center font-semibold leading-relaxed shadow-[0_1px_2px_rgba(0,0,0,0.65)]"
-        style={{
-          top: `${style.position}%`,
-          color: style.color,
-          backgroundColor: style.backgroundColor,
-          fontSize: `${Math.max(14, containerHeight * ((style.fontScale ?? 4.2) / 100))}px`,
-          whiteSpace: "pre-wrap",
-        }}
+        className={`workspace-subtitle-drag-handle pointer-events-auto absolute left-1/2 inline-flex w-max -translate-x-1/2 -translate-y-1/2 cursor-ns-resize touch-none items-center justify-center rounded border-0 bg-transparent p-0 ${
+          compactFrame ? "max-w-[88%]" : "max-w-[78%]"
+        }`}
+        style={{ "--subtitle-position": `${style.position ?? 82}%` }}
       >
-        {text}
+        <span
+          className={`workspace-subtitle-pill block max-w-full rounded text-center font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.65)] ${
+            compactFrame ? "px-2 py-0.5 leading-snug" : "px-2.5 py-1 leading-relaxed"
+          }`}
+          style={{
+            color: style.color,
+            backgroundColor: style.backgroundColor,
+            fontSize: `${scaledFontSize}px`,
+            whiteSpace: "pre-wrap",
+          }}
+        >
+          {text}
+        </span>
       </button> : null}
     </div>
   );

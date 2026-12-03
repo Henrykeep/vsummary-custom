@@ -6,6 +6,12 @@
   --player-control-height: 54px;
 }
 
+@media (max-height: 460px) and (pointer: fine) {
+  .workspace-video-player {
+    --player-control-height: 44px;
+  }
+}
+
 /* Top-align the video inside split-screen panes so it sits cleanly at the top
    instead of floating low in the pane with wasted whitespace above it. */
 .workspace-learning-split .workspace-video-player {
@@ -44,6 +50,20 @@
 .workspace-preview-document .workspace-video-controls-row {
   border-top: 0;
   border-radius: 0 0 8px 8px;
+}
+
+.workspace-subtitle-drag-handle {
+  top: var(--subtitle-position, 82%);
+  border: 0;
+  background: transparent;
+}
+
+@media (pointer: coarse) {
+  .workspace-subtitle-drag-handle {
+    min-width: 44px;
+    min-height: 44px;
+    top: clamp(22px, var(--subtitle-position, 82%), calc(100% - 22px));
+  }
 }
 
 /* Safari < 16.0 (e.g. iPadOS 15.x) lacks container query length units (cqw/cqh);

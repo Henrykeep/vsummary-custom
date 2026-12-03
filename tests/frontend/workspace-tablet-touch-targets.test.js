@@ -106,6 +106,27 @@ describe("tablet touch targets are keyed on pointer type, not viewport width", (
       && rule.declarations.display === "inline-flex");
     expect(reveal, "the <=1023px hide rule must be undone for coarse pointers").toBeDefined();
   });
+
+  it("keeps the compact subtitle drag handle at least 40px tall/wide on coarse pointers without expanding a dark box or clipping at extremes", () => {
+    const root = parse(`${WORKSPACE_UI}/workspaceVideoPlayer.css`);
+    const rules = coarseRules(root);
+    const handle = findCoarse(rules, ".workspace-subtitle-drag-handle");
+    expect(handle, ".workspace-subtitle-drag-handle needs a pointer: coarse rule").toBeDefined();
+    expect(parseInt(handle.declarations["min-height"], 10)).toBeGreaterThanOrEqual(40);
+    expect(parseInt(handle.declarations["min-width"], 10)).toBeGreaterThanOrEqual(40);
+    expect(handle.declarations.top.replace(/\s+/g, "")).toBe("clamp(22px,var(--subtitle-position,82%),calc(100%-22px))");
+
+    let baseBackground = null;
+    let baseTop = null;
+    root.walkRules(".workspace-subtitle-drag-handle", (rule) => {
+      if (rule.parent?.type === "root") {
+        rule.walkDecls("background", (decl) => { baseBackground = decl.value; });
+        rule.walkDecls("top", (decl) => { baseTop = decl.value.replace(/\s+/g, ""); });
+      }
+    });
+    expect(baseBackground).toBe("transparent");
+    expect(baseTop).toBe("var(--subtitle-position,82%)");
+  });
 });
 
 describe("older iPadOS runtime shims", () => {
