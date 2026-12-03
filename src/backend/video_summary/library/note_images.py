@@ -92,9 +92,16 @@ def verified_visual_caption(note: GeneratedVideoAiNoteDTO, timestamp: float) -> 
 def caption_verified_image_markers(note: GeneratedVideoAiNoteDTO, content: str) -> str:
     """仅用已校验画面证据为裸图片标记补写说明。"""
     markers = parse_note_image_markers(content)
+    markers_per_line: dict[int, int] = {}
+    for marker in markers:
+        line_start = content.rfind("\n", 0, marker.start) + 1
+        markers_per_line[line_start] = markers_per_line.get(line_start, 0) + 1
     pieces = []
     cursor = 0
     for marker in markers:
+        line_start = content.rfind("\n", 0, marker.start) + 1
+        if markers_per_line[line_start] > 1:
+            continue
         line_end = content.find("\n", marker.end)
         if line_end == -1:
             line_end = len(content)

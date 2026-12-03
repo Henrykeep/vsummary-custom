@@ -77,6 +77,28 @@ class NoteVisualIllustrationTests(unittest.TestCase):
         self.assertEqual(len(long_caption), IMAGE_CAPTION_MAX_CHARS)
         self.assertTrue(long_caption.endswith("…"))
 
+    def test_multiple_markers_on_one_line_are_left_uncaptioned(self):
+        note = replace(
+            self.make_note(
+                "# 课程\n\n画面展示与后续。[1][2]",
+                citations=[
+                    {"citation_id": 1, "source_type": "visual", "timestamp_seconds": 28.642},
+                    {"citation_id": 2, "source_type": "visual", "timestamp_seconds": 31.2},
+                ],
+                evidence=[
+                    {"timestamp_seconds": 28.642, "text": "上层接口与底层实现分层展示。"},
+                    {"timestamp_seconds": 31.2, "text": "紧邻画面。"},
+                ],
+                gap=0,
+            ),
+            content="# 课程\n\n[[IMG:28.642]] [[IMG:31.2]]",
+        )
+        result = self.finish(note)
+        self.assertEqual(
+            result.content,
+            "# 课程\n\n[[IMG:28.642]] [[IMG:31.2]]",
+        )
+
     def test_mode_and_image_limit_are_respected(self):
         for options in ({"mode": "off"}, {"limit": 0}):
             with self.subTest(options=options):
