@@ -173,6 +173,15 @@
   outline-offset: 3px;
 }
 
+/* markmap sizes each foreignObject from its label's scrollHeight, so a taller
+   line box is what grows the real tap area — padding would only clip. 22px
+   default labels audit at ~23-29px; 40px lands every node at 41-47px. */
+@media (pointer: coarse) {
+  .mindmap-svg .markmap-foreign > div > div {
+    line-height: 40px;
+  }
+}
+
 @container mindmap (max-width: 639px) {
   .workspace-mindmap-toolbar {
     gap: 4px;

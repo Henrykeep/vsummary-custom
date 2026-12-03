@@ -20,6 +20,12 @@
 .workspace-markdown-image-source > button:hover { background: rgb(var(--workspace-accent-color) / .1); }
 .workspace-markdown-image-source > button:focus-visible { outline: 2px solid rgb(var(--workspace-accent-color)); outline-offset: 2px; }
 .workspace-markdown-image-link { display: block; font-size: .75rem; }
+@media (pointer: coarse) {
+  .workspace-markdown-image-source > button {
+    min-height: 40px;
+    padding-inline: 12px;
+  }
+}
 @media (max-width: 480px) {
   .workspace-elevated-panel.workspace-image-preview-dialog { padding: 1rem; }
   .workspace-image-preview-viewport { height: 55dvh; }

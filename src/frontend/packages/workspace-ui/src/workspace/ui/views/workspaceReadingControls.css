@@ -2,6 +2,12 @@
   container: summary-reading / inline-size;
 }
 
+/* Keep summary toolbar and notices above the sticky TOC top curtain at scrollTop = 0. */
+.workspace-summary-view > :not(.workspace-content-outline):not(.is-editing) {
+  position: relative;
+  z-index: 25;
+}
+
 .workspace-summary-controls.is-editing {
   position: sticky;
   top: 0;

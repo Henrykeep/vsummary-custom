@@ -1,6 +1,6 @@
 import {lazy, Suspense, useState} from 'react';
 import {MotionConfig} from 'framer-motion';
-import {WorkspaceProvider,WorkspaceApplication} from '@alpha03123/vsummary-workspace-ui';
+import {WorkspaceErrorBoundary,WorkspaceProvider,WorkspaceApplication} from '@alpha03123/vsummary-workspace-ui';
 import {createLocalHost} from './local-features/workspace/localHost';
 
 const WorkspaceVideoScopeEmbed = lazy(() => import('./local-features/workspace/ui/WorkspaceVideoScopeEmbed')
@@ -19,5 +19,5 @@ export function App(){
    : embedded
      ? <Suspense fallback={<LazyFallback />}><WorkspaceVideoScopeEmbed /></Suspense>
      : <WorkspaceApplication />;
- return <MotionConfig reducedMotion="user"><WorkspaceProvider host={host}>{content}</WorkspaceProvider></MotionConfig>;
+ return <MotionConfig reducedMotion="user"><WorkspaceErrorBoundary title="应用加载遇到问题"><WorkspaceProvider host={host}>{content}</WorkspaceProvider></WorkspaceErrorBoundary></MotionConfig>;
 }

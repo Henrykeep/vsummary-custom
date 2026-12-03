@@ -23,6 +23,7 @@ export {
   MindmapCanvas,
 } from "./workspace/ui/WorkspaceLazyExports";
 export {WorkspacePage} from "./workspace/ui/WorkspacePage";
+export {WorkspaceErrorBoundary} from "./workspace/ui/WorkspaceErrorBoundary";
 export {buildWorkspacePageModel} from "./workspace/ui/workspacePageModel";
 export {WorkspaceVideoScopePane} from "./workspace/ui/WorkspaceVideoScopePane";
 export {staggerContainer} from "./lib/animations";

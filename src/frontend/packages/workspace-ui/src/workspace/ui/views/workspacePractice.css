@@ -19,6 +19,8 @@
 }
 
 .practice-intro-help > .workspace-disclosure-panel {
+  width: min(336px, 100%);
+  max-width: 100%;
   width: min(336px, 100cqw);
   max-width: 100cqw;
 }
@@ -603,3 +605,10 @@
   }
 }
 
+
+@media (pointer: coarse) {
+  .practice-source-notice > .workspace-disclosure-trigger {
+    min-height: 40px;
+    padding-inline: 4px;
+  }
+}

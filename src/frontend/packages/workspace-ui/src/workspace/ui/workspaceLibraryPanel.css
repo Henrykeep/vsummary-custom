@@ -716,6 +716,22 @@
   opacity: 1;
 }
 
+/* Touch devices cannot hover a lesson row, so the bulk selector must be
+   permanently visible and thumb-sized instead of a 26x28 hover affordance. */
+@media (pointer: coarse) {
+  .workspace-course-lesson {
+    grid-template-columns: minmax(0, 1fr) 40px;
+  }
+
+  .workspace-course-select,
+  .workspace-course-directory .workspace-course-select {
+    width: 40px;
+    height: 40px;
+    margin-top: 6px;
+    opacity: 1;
+  }
+}
+
 .workspace-course-directory .workspace-course-footer {
   padding: 16px 20px;
   border-top: 1px solid rgb(var(--line-soft));
@@ -777,6 +793,14 @@
 
   .workspace-course-directory .workspace-course-footer-label > select {
     min-height: 36px;
+  }
+}
+
+@media (pointer: coarse) {
+  .workspace-course-directory .workspace-course-actions-row > button,
+  .workspace-course-directory .workspace-course-actions-row > a,
+  .workspace-course-directory .workspace-course-footer-label > select {
+    min-height: 40px;
   }
 }
 

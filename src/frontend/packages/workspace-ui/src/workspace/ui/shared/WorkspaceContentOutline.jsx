@@ -120,7 +120,7 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
         {!isStudioPortal ? (
           <div ref={menuRef} onKeyDown={closeOnEscape} onBlur={(event) => {
             if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-          }} className={`sticky top-0 z-20 mb-4 bg-surface py-1 ${isImmersive ? "lg:hidden" : "@[820px]:hidden"}`}>
+          }} className={`workspace-content-outline-sticky sticky top-0 z-20 mb-4 bg-surface py-1 ${isImmersive ? "lg:hidden" : "@[820px]:hidden"}`}>
             <button
               ref={triggerRef}
               type="button"

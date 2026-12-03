@@ -1,0 +1,9 @@
+/* Version chip sits in the app toolbar, where touch devices otherwise get a
+   28px-high target. Keep the compact type, grow only the hit area. */
+@media (pointer: coarse) {
+  .local-version-badge {
+    min-height: 40px;
+    height: 40px;
+    padding-inline: 10px;
+  }
+}

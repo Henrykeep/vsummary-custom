@@ -125,12 +125,79 @@
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-rows: minmax(17rem, min(43%, calc(100cqw * 9 / 16 + 8rem))) minmax(16rem, 1fr);
+  grid-template-rows: minmax(15rem, 44%) minmax(16rem, 1fr);
+  grid-template-rows: minmax(15rem, min(44%, calc(100cqw * 9 / 16 + 6.25rem))) minmax(16rem, 1fr);
   overflow-y: auto;
 }
 
 .workspace-mobile-study-panes > :first-child {
   border-bottom: 1px solid rgb(var(--line));
+}
+
+.workspace-learning-split .workspace-reading-pane > div {
+  padding: 8px 12px 6px;
+  gap: 6px;
+}
+
+.workspace-learning-split .workspace-reading-pane:has(.workspace-video-player) > div {
+  padding: 6px 10px;
+}
+
+@media (max-width: 1280px) {
+  .workspace-learning-split .workspace-mosaic .workspace-mosaic-window .mosaic-window-toolbar {
+    min-height: 36px;
+  }
+
+  .workspace-learning-split .workspace-pane-header,
+  .workspace-learning-split .workspace-desktop-pane-header {
+    height: auto;
+    min-height: 36px;
+    flex-wrap: nowrap;
+    padding-inline: 10px;
+    gap: 6px;
+  }
+
+  .workspace-learning-split .workspace-pane-navigation {
+    min-height: 36px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .workspace-learning-split .workspace-pane-breadcrumb-separator,
+  .workspace-learning-split .workspace-pane-drag-handle,
+  .workspace-learning-split .workspace-pane-split-actions {
+    display: none;
+  }
+
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb:not(.workspace-back-button--context-return) {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb:not(.workspace-back-button--context-return) > span {
+    display: none;
+  }
+
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--context-return {
+    height: 32px;
+    padding-inline: 6px;
+    color: rgb(var(--accent));
+    background: rgb(var(--accent) / 0.08);
+  }
+
+  .workspace-learning-split .workspace-studio-surface .workspace-mosaic-action {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+  }
+
+  .workspace-learning-split .workspace-reading-footer {
+    padding-block: 4px;
+    min-height: 36px;
+  }
 }
 
 @container mosaic-tabs (max-width: 479px) {

@@ -2,8 +2,40 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 
+function sameOriginCredentialsHtmlPlugin() {
+  return {
+    name: "same-origin-credentials-html",
+    transformIndexHtml(html) {
+      return html
+        .replace(/<link rel="stylesheet" crossorigin /g, '<link rel="stylesheet" ')
+        .replace(/<script type="module" crossorigin /g, '<script type="module" crossorigin="use-credentials" ');
+    },
+  };
+}
+
+function safariLookbehindCompatPlugin() {
+  const TARGET = "/(?<=^|\\s|\\p{P}|\\p{S})([-.\\w+]+)@([-\\w]+(?:\\.[-\\w]+)+)/gu";
+  const SAFE_EXPR = `(() => { try { return new RegExp("(?<=^|\\\\s|\\\\p{P}|\\\\p{S})([-.\\\\w+]+)@([-\\\\w]+(?:\\\\.[-\\\\w]+)+)", "gu"); } catch { return /([-.\\w+]+)@([-\\w]+(?:\\.[-\\w]+)+)/gu; } })()`;
+  return {
+    name: "safari-lookbehind-compat",
+    enforce: "pre",
+    transform(code, id) {
+      if (!id.includes("mdast-util-gfm-autolink-literal")) {
+        return null;
+      }
+      if (!code.includes(TARGET)) {
+        return null;
+      }
+      return {
+        code: code.replace(TARGET, SAFE_EXPR),
+        map: null,
+      };
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [safariLookbehindCompatPlugin(), react(), sameOriginCredentialsHtmlPlugin()],
   resolve: {
     alias: {
       "@src": path.resolve(__dirname, "src"),
@@ -22,6 +54,15 @@ export default defineConfig({
     },
   },
   build: {
+    target: ["es2020", "safari14"],
+    // Keep all CSS in the entry stylesheet and avoid injecting anonymous modulepreload
+    // links so Basic-Auth tunnel proxies (e.g. iPadOS Safari) never 401 lazy chunks,
+    // while keeping Vite's preload wrapper so vite:preloadError still fires on chunk failure.
+    cssCodeSplit: false,
+    modulePreload: {
+      polyfill: false,
+      resolveDependencies: () => [],
+    },
     rollupOptions: {
       output: {
         manualChunks(id) {

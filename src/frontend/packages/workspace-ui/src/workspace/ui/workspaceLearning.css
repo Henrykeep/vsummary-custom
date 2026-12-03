@@ -319,6 +319,10 @@
   }
 }
 
+.workspace-learning-copy-link {
+  min-width: 28px;
+}
+
 .workspace-learning-tabs button[aria-selected="true"] {
   background: transparent;
   color: rgb(var(--strong));
@@ -765,6 +769,82 @@
   }
 }
 
+@media (max-width: 1280px) {
+  .workspace-app-shell[data-workspace-mode="split"] .workspace-app-toolbar {
+    height: 40px;
+    min-height: 40px;
+    padding-inline: 12px;
+  }
+
+  .workspace-app-shell[data-workspace-mode="split"] .workspace-app-toolbar .local-version-badge {
+    display: none;
+  }
+
+  .workspace-learning-sheet[data-workspace-mode="split"] .workspace-learning-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    min-height: 38px;
+  }
+
+  .workspace-learning-sheet[data-workspace-mode="split"] .workspace-learning-header .workspace-learning-heading {
+    order: 2;
+    flex: 0 0 auto;
+    gap: 6px;
+  }
+
+  .workspace-learning-sheet[data-workspace-mode="split"] .workspace-learning-header .workspace-learning-title-row,
+  .workspace-learning-sheet[data-workspace-mode="split"] .workspace-learning-header .workspace-learning-progress-slot {
+    display: none;
+  }
+
+  .workspace-learning-sheet[data-workspace-mode="split"] .workspace-learning-header .workspace-learning-tabs:not(.workspace-learning-rail) {
+    order: 1;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-top: 0;
+    margin-bottom: -1px;
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding-right: 16px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+  }
+
+  .workspace-learning-sheet[data-workspace-mode="split"] .workspace-learning-header .workspace-learning-tabs:not(.workspace-learning-rail) button {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding-inline: 9px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .workspace-learning-header {
+    padding-inline: 20px;
+  }
+
+  .workspace-learning-tabs:not(.workspace-learning-rail) {
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding-right: 16px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+  }
+
+  .workspace-learning-tabs:not(.workspace-learning-rail) button {
+    flex: 0 0 auto;
+    padding-inline: 9px;
+  }
+}
+
 @media (max-width: 1023px) {
   .workspace-learning-stage {
     flex-direction: column;
@@ -829,6 +909,7 @@
     box-shadow: 0 -6px 20px -12px rgb(24 23 21 / 0.08);
     overflow-x: auto;
     overflow-y: hidden;
+    -webkit-mask-image: linear-gradient(to right, transparent, black 8px, black calc(100% - 12px), transparent);
     mask-image: linear-gradient(to right, transparent, black 8px, black calc(100% - 12px), transparent);
   }
 
@@ -942,6 +1023,7 @@
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
     mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
   }
 
@@ -994,5 +1076,51 @@
 
   .workspace-focus-content .workspace-document > h1 {
     font-size: 22px;
+  }
+}
+
+/* Touch devices keep the icon size but need a thumb-sized hit area. This is
+   deliberately keyed on pointer type, not width: a 1024px iPad in landscape
+   still gets the desktop header layout. */
+@media (pointer: coarse) {
+  .workspace-learning-copy-link {
+    min-height: 40px;
+    height: 40px;
+    padding-inline: 10px;
+  }
+
+  .workspace-learning-modes {
+    height: auto;
+    min-height: 44px;
+  }
+
+  .workspace-learning-modes button {
+    height: auto;
+    min-height: 40px;
+    padding-inline: 12px;
+  }
+
+  .workspace-learning-menu-trigger {
+    width: 40px;
+    height: 40px;
+  }
+
+  .workspace-learning-progress--inline .workspace-learning-completed {
+    min-height: 40px;
+    padding-inline: 8px;
+  }
+
+  .workspace-learning-completed,
+  .workspace-learning-small-action {
+    min-height: 40px;
+    padding-inline: 12px;
+  }
+
+  .workspace-reading-actions > button {
+    min-height: 40px;
+  }
+
+  .workspace-learning-jump-transcript {
+    min-height: 40px;
   }
 }

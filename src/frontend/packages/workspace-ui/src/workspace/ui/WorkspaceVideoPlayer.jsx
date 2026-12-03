@@ -1,5 +1,12 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
+
+const MEDIA_ERROR_LABELS = {
+  1: "视频加载被中断",
+  2: "视频网络请求失败（请检查网络或刷新页面重新认证）",
+  3: "视频解码失败",
+  4: "浏览器暂不支持该视频源或无权访问",
+};
 
 import { DEFAULT_SUBTITLE_STYLE } from "../model/subtitleStyle";
 import { WorkspaceSubtitleDisplay } from "./WorkspaceSubtitleDisplay";
@@ -32,6 +39,7 @@ export function WorkspaceVideoPlayer({
   const stageRef = useRef(null);
   const subtitleTrackRef = useRef(null);
   const resumedVideoSourceRef = useRef(null);
+  const [mediaError, setMediaError] = useState("");
   const isAudioSource = videoSourceType === "audio";
   const nativeControlsVisible = useStableNativeVideoControls(stageRef, {
     enabled: !isAudioSource && Boolean(videoSource),
@@ -47,8 +55,20 @@ export function WorkspaceVideoPlayer({
   });
 
   useEffect(() => {
+    setMediaError("");
     onPlaybackStateChange(false);
   }, [videoSource]);
+
+  function handleMediaError() {
+    const code = videoRef.current?.error?.code;
+    setMediaError(MEDIA_ERROR_LABELS[code] || "视频暂时无法加载，请点击重试或刷新页面。");
+    onPlaybackStateChange(false);
+  }
+
+  function retryMediaLoad() {
+    setMediaError("");
+    videoRef.current?.load?.();
+  }
 
   useLayoutEffect(() => () => {
     videoRef.current?.pause();
@@ -130,6 +150,9 @@ export function WorkspaceVideoPlayer({
               controlsList="nodownload noremoteplayback"
               playsInline
               preload="metadata"
+              onLoadedMetadata={() => setMediaError("")}
+              onCanPlay={() => setMediaError("")}
+              onError={handleMediaError}
               onPlay={() => onPlaybackStateChange(true)}
               onPause={() => onPlaybackStateChange(false)}
               onEnded={() => {
@@ -138,7 +161,7 @@ export function WorkspaceVideoPlayer({
               }}
               onTimeUpdate={(event) => onTimeUpdate?.(event.currentTarget.currentTime)}
             >
-              <source src={videoSource} />
+              <source src={videoSource} onError={handleMediaError} />
               {subtitleSource ? (
                 <track
                   ref={subtitleTrackRef}
@@ -174,6 +197,12 @@ export function WorkspaceVideoPlayer({
           </p>
         </div>
       )}
+      {!isAudioSource && videoSource && mediaError ? (
+        <div role="alert" className="mt-2 flex w-full items-center justify-between gap-3 rounded-lg border border-danger-border/70 bg-danger-subtle px-3 py-2 text-xs text-danger">
+          <span className="min-w-0 flex-1 break-words">{mediaError}</span>
+          <button type="button" onClick={retryMediaLoad} className="shrink-0 rounded-md border border-danger/30 bg-surface px-2.5 py-1 font-medium text-danger hover:bg-soft">重试加载</button>
+        </div>
+      ) : null}
       {!isAudioSource && videoSource ? <WorkspaceVideoControls videoRef={videoRef} mediaSource={videoSource}
         playbackRate={playbackRate} onPlaybackRateChange={onPlaybackRateChange} onSeek={seconds => {
           resumedVideoSourceRef.current = resumeIdentity;

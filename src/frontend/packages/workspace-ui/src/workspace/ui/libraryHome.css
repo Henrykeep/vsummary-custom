@@ -772,13 +772,19 @@
   }
 
   .workspace-library-home .bookshelf-navigation nav {
-    grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px 8px;
   }
 
   .workspace-library-home .bookshelf-navigation button {
     gap: 6px;
-    padding: 6px;
+    padding: 6px 10px;
     font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .workspace-library-home .bookshelf-navigation button:nth-child(5):last-child {
+    grid-column: span 2;
   }
 
   .workspace-library-home .bookshelf-shelf-header {
@@ -796,14 +802,6 @@
   .workspace-library-home .bookshelf-content,
   .workspace-library-home .bookshelf-content.has-library-tools {
     padding-inline: 20px;
-  }
-
-  .workspace-library-home .bookshelf-navigation nav {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .workspace-library-home .bookshelf-navigation button:nth-child(5):last-child {
-    grid-column: span 2;
   }
 
   .workspace-library-home .bookshelf-body {
@@ -921,14 +919,6 @@
   .workspace-library-home .bookshelf-navigation nav {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px 8px;
-  }
-
-  .workspace-library-home .bookshelf-navigation button {
-    white-space: nowrap;
-  }
-
-  .workspace-library-home .bookshelf-navigation button:nth-child(5):last-child {
-    grid-column: span 2;
   }
 }
 

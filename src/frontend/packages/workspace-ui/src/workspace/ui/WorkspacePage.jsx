@@ -18,7 +18,8 @@ import { WorkspaceConfirmDialog } from "./shared/WorkspaceConfirmDialog";
 import { WorkspaceRenameDialog } from "./shared/WorkspaceRenameDialog";
 import { motion, AnimatePresence } from "framer-motion";
 import { useFocusTrap } from "../../shared/lib/useFocusTrap";
-import { matchesNarrowViewport, useNarrowViewport } from "../../shared/lib/useNarrowViewport";
+import { matchesCompactSplitViewport, matchesNarrowViewport, useNarrowViewport, usePhoneViewport } from "../../shared/lib/useNarrowViewport";
+import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
 import { WorkspaceStateBlock } from "./shared/WorkspaceStateBlock";
 import { WorkspaceBackButton } from "./shared/WorkspaceBackButton";
 import { WorkspaceExportMenu } from "./shared/WorkspaceToolHeader";
@@ -132,6 +133,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     setSummaryTemplatesByScope((current) => ({ ...current, [summaryTemplateScope]: template }));
   };
   const isNarrow = useNarrowViewport();
+  const isPhone = usePhoneViewport();
   const learning = useLearningProgress({ api, storage: state.preferenceStorage ?? host.storage, workspaceId: library?.workspace?.id,
     seriesId: selectedContextType === "video" ? activeSeries?.id : null,
     videoId: selectedContextType === "video" ? selectedVideo?.id : null,
@@ -149,9 +151,11 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     return () => setReaderOwner?.(null);
   }, [readerOwner, setReaderOwner]);
   const [resumeNavigationError, setResumeNavigationError] = useState("");
-  // Phones show one pane at a time: the main area first, the sidebar on demand, and picking a
-  // video hands the screen back to the main area.
-  const [isSidebarOpen, setIsSidebarOpen] = useState(() => !matchesNarrowViewport());
+  const [presentation, setPresentation] = useState(() => loadWorkspacePresentation(state.preferenceStorage));
+  // Phones show one pane at a time; on tablets (<=1280px), split-screen auto-hides the
+  // sidebar so the two study panes get the full screen width.
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => !matchesNarrowViewport()
+    && !(loadWorkspacePresentation(state.preferenceStorage).mode === "split" && matchesCompactSplitViewport()));
   useEffect(() => {
     if (isNarrow && selectedVideo) setIsSidebarOpen(false);
   }, [isNarrow, selectedVideo?.id]);
@@ -160,7 +164,6 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     video: loadWorkspaceLayout("video", state.preferenceStorage),
     series: loadWorkspaceLayout("series", state.preferenceStorage),
   }));
-  const [presentation, setPresentation] = useState(() => loadWorkspacePresentation(state.preferenceStorage));
   const readingLayoutStorage = state.preferenceStorage ?? host.storage ?? null;
   const [readingLayout, setReadingLayout] = useReadingLayoutMode(readingLayoutStorage);
   const wideStudioViewport = useWideStudioViewport();
@@ -476,6 +479,30 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     return () => document.removeEventListener("keydown", openSearch);
   }, [api, state.settingsPanelOpen, state.usagePageOpen, importModalState, utilityDialog, chatDrawerOpen]);
 
+  useEffect(() => {
+    if (!isNarrow || !isSidebarOpen) return undefined;
+    const closeSidebarOnEscape = (event) => {
+      if (
+        event.key !== "Escape"
+        || event.defaultPrevented
+        || state.settingsPanelOpen
+        || state.usagePageOpen
+        || chatDrawerOpen
+        || importModalState
+        || utilityDialog
+        || pendingDelete
+        || pendingRename
+        || pendingNavigation
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setIsSidebarOpen(false);
+    };
+    window.addEventListener("keydown", closeSidebarOnEscape);
+    return () => window.removeEventListener("keydown", closeSidebarOnEscape);
+  }, [isNarrow, isSidebarOpen, state.settingsPanelOpen, state.usagePageOpen, chatDrawerOpen, importModalState, utilityDialog, pendingDelete, pendingRename, pendingNavigation]);
+
   function openSavedContent(candidate, { skipGuard = false, isCurrent = null } = {}) {
     const execute = () => {
       if (isCurrent && !isCurrent()) {
@@ -529,6 +556,9 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
           studioLayout: activateStudioPanel(current[scope].studioLayout, targetPanel) ?? targetPanel,
           panelTools: { ...current[scope].panelTools, [targetPanel]: toolId } } }));
         setFocusedPanel(targetPanel);
+        if (matchesCompactSplitViewport()) {
+          setIsSidebarOpen(false);
+        }
       }
       if (target.videoId) actions.selectVideo(target.seriesId, target.videoId);
       else actions.selectSeries(target.seriesId);
@@ -597,6 +627,9 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
             panelTools: existingPanel ? current.panelTools : { ...current.panelTools, [targetPanel]: activeTool } };
         });
         setFocusedPanel(targetPanel);
+        if (matchesCompactSplitViewport()) {
+          setIsSidebarOpen(false);
+        }
       }
       setPresentation((current) => ({ ...current, mode, tools: { ...current.tools, [studioScope]: activeTool } }));
       focusPaneAnchor(targetPanel, "[data-workspace-pane-title]");
@@ -933,6 +966,9 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
           studioLayout: activateStudioPanel(current.video.studioLayout, targetPanel) ?? targetPanel,
           panelTools: { ...current.video.panelTools, [targetPanel]: targetTool } } }));
         setFocusedPanel(targetPanel);
+        if (matchesCompactSplitViewport()) {
+          setIsSidebarOpen(false);
+        }
       }
       actions.selectVideo(record.series_id, record.video_id);
       if (isNarrow) setIsSidebarOpen(false);
@@ -1200,7 +1236,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
             <button
               type="button"
               onClick={() => openChatCitationReference({ seconds: Number.isFinite(playbackTime) ? playbackTime : 0 }, panelId)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-accent transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:bg-accent/15"
+              className="workspace-learning-jump-transcript inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-accent transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:bg-accent/15"
             >
               <Captions size={14} aria-hidden="true" />
               查看当前逐字稿
@@ -1217,7 +1253,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     }
     if (currentSavedContentReturn?.scope === citationScopeKey) {
       const label = { reviews: "复习安排", search: "搜索结果", tasks: "下载与生成任务", marks: "摘录与书签", issues: "练习疑问", evidence: "学习证据" }[currentSavedContentReturn.dialog];
-      return <WorkspaceBackButton onClick={() => requestNavigation(() => openUtilityDialog(currentSavedContentReturn.dialog, true))} label={`返回${label}`} visibleLabel={label} compactLabel={label} variant="breadcrumb" />;
+      return <WorkspaceBackButton onClick={() => requestNavigation(() => openUtilityDialog(currentSavedContentReturn.dialog, true))} label={`返回${label}`} visibleLabel={label} compactLabel={label} variant="breadcrumb" className="workspace-back-button--context-return" />;
     }
     if (citationReturn?.identity === navigationIdentity && citationReturn.scope === citationScopeKey && citationReturn.targetPanelId === panelId
       && citationReturn.targetTool === toolId) {
@@ -1249,7 +1285,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
               && navigationContextRef.current.seriesId === activeSeries?.id && navigationContextRef.current.videoId === selectedVideo?.id });
         }
         setCitationReturn(citationReturn.parent ?? null);
-      })} label={`返回${returnLabel}`} visibleLabel={returnLabel} compactLabel={returnLabel} variant="breadcrumb" />;
+      })} label={`返回${returnLabel}`} visibleLabel={returnLabel} compactLabel={returnLabel} variant="breadcrumb" className="workspace-back-button--context-return" />;
     }
     if (focusMode) return null;
     const parentLabel = studioScope === "series" ? "系列工具" : "视频工具";
@@ -1283,9 +1319,17 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   }
 
   return (
-    <WorkspaceNavigationScope value={navigationScopeId}><div ref={containerRef} data-workspace-navigation-scope={navigationScopeId} className="workspace-app-shell relative flex h-dvh w-full overflow-hidden bg-canvas text-strong transition-colors">
+    <WorkspaceNavigationScope value={navigationScopeId}><div ref={containerRef} data-workspace-navigation-scope={navigationScopeId} data-workspace-mode={presentation.mode} className="workspace-app-shell relative flex h-dvh w-full overflow-hidden bg-canvas text-strong transition-colors">
       {/* Left Sidebar: the open series' videos. The home page is a full-width grid of series instead. */}
       {activeSeries ? (<>
+      {isNarrow && isSidebarOpen ? (
+        <div
+          aria-hidden="true"
+          data-workspace-sidebar-backdrop
+          onClick={() => setIsSidebarOpen(false)}
+          className="fixed inset-0 z-30 bg-black/25 transition-opacity"
+        />
+      ) : null}
       <aside
         style={
           isSidebarOpen && !isNarrow
@@ -1294,7 +1338,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
         }
         className={`workspace-sidebar-surface flex shrink-0 flex-col overflow-hidden bg-canvas ${
           isNarrow
-            ? `absolute inset-0 z-40 w-full transition-transform duration-300 ease-in-out ${isSidebarOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"}`
+            ? `absolute inset-y-0 left-0 z-40 w-full sm:w-[360px] sm:max-w-[85vw] sm:border-r sm:border-line sm:shadow-[0_18px_60px_rgba(0,0,0,0.18)] transition-transform duration-300 ease-in-out ${isSidebarOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"}`
             : `relative z-10 transition-all duration-300 ease-in-out ${isSidebarOpen ? "opacity-100" : "w-0 opacity-0 m-0"}`
         }`}
         inert={!isSidebarOpen || chatDrawerOpen ? true : undefined}
@@ -1525,8 +1569,14 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
             </AnimatePresence>
           ) : isPlaygroundHome ? (
             <div className="flex h-full items-center justify-center p-8"><WorkspaceStateBlock title="选择一个视频开始分析" dashed /></div>
-          ) : <div className="workspace-learning-stage">
-            <div className="workspace-learning-sheet" data-reading-layout={focusMode ? readingLayout : "compact"}>
+          ) : (
+            <WorkspaceErrorBoundary
+              title="课程页面加载遇到问题"
+              resetKey={`${activeSeries.id}:${selectedVideo?.id ?? ""}:${activeTool}`}
+              onReset={() => actions.enterLibraryHome?.()}
+            >
+            <div className="workspace-learning-stage">
+            <div className="workspace-learning-sheet" data-workspace-mode={presentation.mode} data-reading-layout={focusMode ? readingLayout : "compact"}>
               <WorkspaceLearningHeader
                 activeSeries={activeSeries} selectedVideo={selectedVideo} scope={studioScope}
                 mode={presentation.mode} toolId={activeTool} panelId={focusPanelId}
@@ -1550,7 +1600,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                       onClick={() => void copyCurrentLocationLink()}
                       aria-label="复制当前学习位置链接"
                       title="复制当前学习位置链接"
-                      className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-subtle transition-colors duration-150 hover:bg-sunken hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                      className="workspace-learning-copy-link inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-subtle transition-colors duration-150 hover:bg-sunken hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                     >
                       {locationCopied ? <Check size={14} strokeWidth={1.7} aria-hidden="true" /> : <Link2 size={14} strokeWidth={1.7} aria-hidden="true" />}
                       <span>{locationCopied ? "已复制" : "复制链接"}</span>
@@ -1602,7 +1652,9 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
               </div>
               </ReadingLayoutOutlineContext.Provider>
             </div>
-          </div>}
+          </div>
+          </WorkspaceErrorBoundary>
+          )}
 
           {/* Loading Overlay when generating AI Summary */}
           <AnimatePresence>
@@ -1633,71 +1685,71 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
             setPendingNavigation(null);
           }}
         />
-
-        {/* Settings Overlay */}
-        <AnimatePresence>
-          {state.settingsPanelOpen && SettingsPanel && (
-            <motion.div
-              ref={settingsModalRef}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              role="dialog"
-              aria-modal="true"
-              aria-label="界面设置"
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.defaultPrevented && isTopmostSettings()) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  actions.closeSettingsPanel();
-                }
-              }}
-              style={{ zIndex: settingsLayer }}
-              className="absolute inset-0 z-50 bg-black/20 backdrop-blur-md flex justify-center items-center p-4 md:p-8"
-            >
-              <Suspense fallback={<WorkspaceModalLoadingState />}>
-                <SettingsPanel page={page} />
-              </Suspense>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Usage Overlay */}
-        <AnimatePresence>
-          {state.usagePageOpen && UsagePanel && (
-            <motion.div
-              ref={usageModalRef}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              role="dialog"
-              aria-modal="true"
-              aria-label="API 用量统计"
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.defaultPrevented && isTopmostUsage()) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  actions.closeUsagePage();
-                }
-              }}
-              style={{ zIndex: usageLayer }}
-              className="absolute inset-0 z-50 bg-black/20 backdrop-blur-md flex justify-center items-center p-4 md:p-8"
-            >
-              <Suspense fallback={<WorkspaceModalLoadingState />}>
-                <UsagePanel page={page} />
-              </Suspense>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </main>
+
+      {/* Settings Overlay */}
+      <AnimatePresence>
+        {state.settingsPanelOpen && SettingsPanel && (
+          <motion.div
+            ref={settingsModalRef}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="界面设置"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.defaultPrevented && isTopmostSettings()) {
+                event.preventDefault();
+                event.stopPropagation();
+                actions.closeSettingsPanel();
+              }
+            }}
+            style={{ zIndex: settingsLayer }}
+            className="fixed inset-0 z-50 bg-black/20 backdrop-blur-md flex justify-center items-center p-4 md:p-8"
+          >
+            <Suspense fallback={<WorkspaceModalLoadingState />}>
+              <SettingsPanel page={page} />
+            </Suspense>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Usage Overlay */}
+      <AnimatePresence>
+        {state.usagePageOpen && UsagePanel && (
+          <motion.div
+            ref={usageModalRef}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="API 用量统计"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.defaultPrevented && isTopmostUsage()) {
+                event.preventDefault();
+                event.stopPropagation();
+                actions.closeUsagePage();
+              }
+            }}
+            style={{ zIndex: usageLayer }}
+            className="fixed inset-0 z-50 bg-black/20 backdrop-blur-md flex justify-center items-center p-4 md:p-8"
+          >
+            <Suspense fallback={<WorkspaceModalLoadingState />}>
+              <UsagePanel page={page} />
+            </Suspense>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {chatScopeActive && (chatDrawerOpen || chatDrawerMounted) ? <Suspense fallback={null}><ChatDrawer
         isOpen={chat.drawerOpen}
         onClose={chat.closeDrawer}
         restoreFocusRef={chatDrawerTriggerRef}
-        fullWidth={isNarrow}
+        fullWidth={isPhone}
         width={layout.chatDrawerWidth}
         onWidthChange={updateChatDrawerWidth}
         {...chatPanelProps}

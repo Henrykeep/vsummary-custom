@@ -164,7 +164,14 @@
   }
 
   #root {
-    @apply h-dvh flex flex-col relative z-0;
+    height: 100vh;
+    height: 100dvh;
+    @apply flex flex-col relative z-0;
+  }
+
+  .workspace-app-shell {
+    height: 100vh;
+    height: 100dvh;
   }
 
   /* Reset button and input fonts to inherit */
@@ -671,6 +678,16 @@
   background-color: rgb(var(--workspace-accent-color) / 0.14);
   color: rgb(var(--workspace-accent-color));
   box-shadow: inset 0 0 0 1px rgb(var(--workspace-accent-color) / 0.38);
+}
+
+/* Citation markers are inline targets inside running prose. On touch they grow
+   to a 32px box so the hit area roughly triples without reflowing the text
+   around them (the paragraph gains ~3px, not an extra line). */
+@media (pointer: coarse) {
+  .markdown-body a.citation-marker {
+    min-height: 32px;
+    min-width: 32px;
+  }
 }
 
 .markdown-body table {

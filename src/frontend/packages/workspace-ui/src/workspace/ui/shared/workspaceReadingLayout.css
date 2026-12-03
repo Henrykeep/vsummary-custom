@@ -47,6 +47,29 @@
   }
 }
 
+/* Landscape iPads sit at 1024px and get the desktop header, so the segmented
+   switcher stays on screen but its 22px buttons are below a comfortable
+   thumb target. Key on pointer type: a mouse at 1024px keeps the compact row. */
+@media (pointer: coarse) {
+  .workspace-reading-layout-segmented {
+    height: auto;
+    min-height: 40px;
+    padding: 3px;
+  }
+
+  .workspace-reading-layout-segmented button {
+    height: auto;
+    min-height: 34px;
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 1023px) and (pointer: coarse) {
+  .workspace-reading-layout-segmented {
+    display: inline-flex;
+  }
+}
+
 /* 3-card layout selector inside 阅读设置 dialog */
 .workspace-reading-layout-cards {
   display: flex;
@@ -144,7 +167,38 @@
 
 /* Borderless right outline scroll edge fade */
 .workspace-outline-scroll-mask {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 12px, black calc(100% - 20px), transparent);
   mask-image: linear-gradient(to bottom, transparent, black 12px, black calc(100% - 20px), transparent);
+}
+
+/* Cover the scroll container's top padding above the sticky compact TOC bar
+   so scrolled headings never peek through the top gap on tablets/phones. */
+.workspace-content-outline-sticky::before {
+  content: "";
+  position: absolute;
+  inset: -40px 0 100%;
+  background: rgb(var(--surface));
+  pointer-events: none;
+}
+
+@container (max-width: 819px) {
+  .workspace-content-outline .workspace-content-outline-content [data-learning-document],
+  .workspace-content-outline .workspace-content-outline-content .markdown-body :is(h1, h2, h3, h4)[id],
+  .workspace-content-outline .workspace-content-outline-content :is(h1, h2, h3, h4)[id],
+  .workspace-content-outline .workspace-content-outline-content .workspace-overview-section-heading,
+  .workspace-content-outline .workspace-content-outline-content .workspace-overview-chapter,
+  .workspace-content-outline .workspace-content-outline-content .workspace-overview-takeaways {
+    scroll-margin-top: 88px;
+  }
+
+  .workspace-learning-split .workspace-content-outline .workspace-content-outline-content [data-learning-document],
+  .workspace-learning-split .workspace-content-outline .workspace-content-outline-content .markdown-body :is(h1, h2, h3, h4)[id],
+  .workspace-learning-split .workspace-content-outline .workspace-content-outline-content :is(h1, h2, h3, h4)[id],
+  .workspace-learning-split .workspace-content-outline .workspace-content-outline-content .workspace-overview-section-heading,
+  .workspace-learning-split .workspace-content-outline .workspace-content-outline-content .workspace-overview-chapter,
+  .workspace-learning-split .workspace-content-outline .workspace-content-outline-content .workspace-overview-takeaways {
+    scroll-margin-top: 56px;
+  }
 }
 
 /* Immersive mode (B): right-edge monochrome tick minimap & overlay TOC popover */
