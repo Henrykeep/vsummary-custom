@@ -253,7 +253,7 @@ class PipelineCheckpointIdentityTests(unittest.TestCase):
             identities = generator._checkpoint_identities(arguments)
         self.assertEqual(
             current,
-            "0d26f5c36705027d71533d4c29d21ec8cc104c027aeaf606a94cfcf7cd7f2523",
+            "fc7e4796e6bbef2e7ebf2d00146663e84c9a384a2f2db46d48ed7f4efab64787",
         )
         self.assertEqual(
             r26,
@@ -266,7 +266,7 @@ class PipelineCheckpointIdentityTests(unittest.TestCase):
         self.assertNotEqual(r26, R27_R26_COMPATIBLE_IMPLEMENTATION_FINGERPRINT)
         self.assertEqual(
             identities,
-            ("1f9bc6f1f48adff4bfee6be686d0e8d7efca83a63dfc25a0783bad2c4e8b1bd1",),
+            ("9760311577dd7e05e2a664af1254edead798b7b3285c1666cb96540b11bc13d1",),
         )
         self.assertNotIn(R26_SEMANTIC_IMPLEMENTATION_FINGERPRINT, identities)
         self.assertNotIn(R27_R26_COMPATIBLE_IMPLEMENTATION_FINGERPRINT, identities)
@@ -285,6 +285,7 @@ class PipelineCheckpointIdentityTests(unittest.TestCase):
                 "summary.py",
                 "visual_frame_pool.py",
                 "note_images.py",
+                "note_support.py",
             ],
         )
         self.assertEqual(

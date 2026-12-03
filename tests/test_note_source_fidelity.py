@@ -74,6 +74,11 @@ class NoteSourceFidelityTests(unittest.IsolatedAsyncioTestCase):
         log_patch = patch("backend.video_summary.infrastructure.llm.litellm_note_generator.log_llm_event")
         log_patch.start()
         self.addCleanup(log_patch.stop)
+        support_log_patch = patch(
+            "backend.video_summary.infrastructure.llm.note_support.log_llm_event"
+        )
+        support_log_patch.start()
+        self.addCleanup(support_log_patch.stop)
 
     def _assert_short_sources(self, gateway, segments):
         self.assertEqual(len(gateway.prompts), 1)
