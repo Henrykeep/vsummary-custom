@@ -59,15 +59,37 @@ class AccessProxySessionCookieTests(unittest.TestCase):
         # password file. Seed the same state the lifespan would.
         self.app.state.access_password = PASSWORD
         self.app.state.http_client = self.client
+        self.app.state.auth_attempts = {}
+        self.app.state.auth_failure_lock = asyncio.Lock()
+        self.http = TestClient(self.app)
 
     def test_requests_without_credentials_still_get_a_challenge(self):
-        response = TestClient(self.app).get("/api/videos/s/v/preview", headers={"Range": "bytes=0-1023"})
+        response = self.http.get("/api/videos/s/v/preview", headers={"Range": "bytes=0-1023"})
         self.assertEqual(response.status_code, 401)
         self.assertIn("basic", response.headers["www-authenticate"].lower())
         self.assertNotIn(access_proxy.SESSION_COOKIE, response.cookies)
 
+    def test_utf8_basic_credentials_are_rejected_and_counted(self):
+        cases = (
+            ("vsummary", "密码"),
+            ("用户", PASSWORD),
+        )
+        for index, (username, password) in enumerate(cases, start=1):
+            address = f"203.0.113.{30 + index}"
+            with self.subTest(username=username):
+                response = self.http.get(
+                    "/",
+                    headers={
+                        **_basic_header(password, username),
+                        "x-vsummary-client-ip": address,
+                    },
+                )
+                self.assertEqual(response.status_code, 401)
+                tracker = self.app.state.auth_attempts[address]
+                self.assertEqual(len(tracker["failures"]), 1)
+
     def test_basic_auth_issues_a_persistent_signed_cookie(self):
-        response = TestClient(self.app).get("/api/videos/s/v/preview", headers=_basic_header())
+        response = self.http.get("/api/videos/s/v/preview", headers=_basic_header())
         self.assertEqual(response.status_code, 200)
         cookie = response.cookies[access_proxy.SESSION_COOKIE]
         self.assertTrue(cookie.startswith("v1."))
@@ -83,14 +105,14 @@ class AccessProxySessionCookieTests(unittest.TestCase):
         self.assertEqual(response.content, b"video-bytes")
 
     def test_forwarded_https_marks_the_cookie_secure(self):
-        response = TestClient(self.app).get(
+        response = self.http.get(
             "/", headers={**_basic_header(), "x-forwarded-proto": "https"}
         )
         self.assertIn("secure", response.headers["set-cookie"].lower())
 
     def test_signed_cookie_authorizes_media_requests_without_basic_auth(self):
         token = access_proxy._session_token(PASSWORD, int(time.time()) + 600)
-        response = TestClient(self.app).get(
+        response = self.http.get(
             "/api/videos/s/v/preview",
             headers={"Range": "bytes=0-1023"},
             cookies={access_proxy.SESSION_COOKIE: token},
@@ -105,14 +127,14 @@ class AccessProxySessionCookieTests(unittest.TestCase):
         rotated = access_proxy._session_token("a-different-password", now + 600)
         for token in (forged, expired, rotated, "garbage"):
             with self.subTest(token=token):
-                response = TestClient(self.app).get(
+                response = self.http.get(
                     "/api/videos/s/v/preview", cookies={access_proxy.SESSION_COOKIE: token}
                 )
                 self.assertEqual(response.status_code, 401)
 
     def test_oversized_expiry_is_rejected_without_a_server_error(self):
         oversized = f"v1.{'9' * 5000}.{'0' * 64}"
-        response = TestClient(self.app).get(
+        response = self.http.get(
             "/api/videos/s/v/preview", cookies={access_proxy.SESSION_COOKIE: oversized}
         )
         self.assertEqual(response.status_code, 401)
@@ -126,7 +148,7 @@ class AccessProxySessionCookieTests(unittest.TestCase):
 
         client = httpx.AsyncClient(transport=_StubTransport(capture))
         self.app.state.http_client = client
-        response = TestClient(self.app).get("/", headers=_basic_header())
+        response = self.http.get("/", headers=_basic_header())
         asyncio.run(client.aclose())
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(seen["authorization"])
@@ -141,13 +163,149 @@ class AccessProxySessionCookieTests(unittest.TestCase):
         token = access_proxy._session_token(PASSWORD, int(time.time()) + 600)
         client = httpx.AsyncClient(transport=_StubTransport(capture))
         self.app.state.http_client = client
-        response = TestClient(self.app).get(
+        response = self.http.get(
             "/",
             headers={"Cookie": f"theme=dark; {access_proxy.SESSION_COOKIE}={token}"},
         )
         asyncio.run(client.aclose())
         self.assertEqual(response.status_code, 200)
         self.assertEqual(seen["cookie"], "theme=dark")
+
+    def test_unsafe_requests_require_same_origin_browser_metadata(self):
+        accepted = [
+            {"origin": "http://testserver", "sec-fetch-site": "same-origin"},
+            {"referer": "http://testserver/workspace?tab=video"},
+            {"sec-fetch-site": "same-origin"},
+        ]
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            for headers in accepted:
+                with self.subTest(method=method, headers=headers):
+                    response = self.http.request(
+                        method,
+                        "/api/workspace/index/refresh",
+                        headers={**_basic_header(), **headers},
+                    )
+                    self.assertEqual(response.status_code, 200)
+
+        rejected = [
+            {},
+            {"origin": "http://attacker.example", "sec-fetch-site": "cross-site"},
+            {"origin": "http://testserver", "sec-fetch-site": "cross-site"},
+            {"referer": "http://attacker.example/workspace"},
+            {"origin": "null"},
+        ]
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            for headers in rejected:
+                with self.subTest(method=method, headers=headers):
+                    response = self.http.request(
+                        method,
+                        "/api/workspace/index/refresh",
+                        headers={**_basic_header(), **headers},
+                    )
+                    self.assertEqual(response.status_code, 403)
+
+    def test_safe_methods_do_not_require_browser_write_metadata(self):
+        response = self.http.get("/", headers=_basic_header())
+        self.assertEqual(response.status_code, 200)
+
+    def test_repeated_authentication_failures_are_rate_limited_per_client(self):
+        failures = access_proxy.AUTH_FAILURE_LIMIT - 1
+        headers = {"x-vsummary-client-ip": "203.0.113.10"}
+        for attempt in range(failures):
+            with self.subTest(attempt=attempt):
+                response = self.http.get(
+                    "/",
+                    headers={**headers, "x-real-ip": f"192.0.2.{attempt + 1}"},
+                )
+                self.assertEqual(response.status_code, 401)
+        blocked = self.http.get("/", headers=headers)
+        self.assertEqual(blocked.status_code, 429)
+        self.assertGreaterEqual(int(blocked.headers["retry-after"]), 1)
+        self.assertEqual(blocked.headers["cache-control"], "no-store")
+
+        valid_but_blocked = self.http.get(
+            "/",
+            headers={**_basic_header(), **headers},
+        )
+        self.assertEqual(valid_but_blocked.status_code, 429)
+        other_client = self.http.get(
+            "/",
+            headers={**_basic_header(), "x-vsummary-client-ip": "203.0.113.11"},
+        )
+        self.assertEqual(other_client.status_code, 200)
+
+    def test_cloudflare_and_direct_relay_headers_cannot_rotate_buckets(self):
+        failures = access_proxy.AUTH_FAILURE_LIMIT - 1
+        for attempt in range(failures):
+            response = self.http.get(
+                "/",
+                headers={
+                    "cf-connecting-ip": "203.0.113.20",
+                    "x-vsummary-client-ip": f"198.51.100.{attempt + 1}",
+                    "x-real-ip": f"192.0.2.{attempt + 1}",
+                },
+            )
+            self.assertEqual(response.status_code, 401)
+        cloudflare_blocked = self.http.get(
+            "/",
+            headers={
+                "cf-connecting-ip": "203.0.113.20",
+                "x-vsummary-client-ip": "198.51.100.200",
+            },
+        )
+        self.assertEqual(cloudflare_blocked.status_code, 429)
+
+        for attempt in range(failures):
+            response = self.http.get(
+                "/",
+                headers={
+                    "x-vsummary-client-ip": "203.0.113.21",
+                    "x-real-ip": f"192.0.2.{attempt + 101}",
+                },
+            )
+            self.assertEqual(response.status_code, 401)
+        direct_blocked = self.http.get(
+            "/",
+            headers={
+                "x-vsummary-client-ip": "203.0.113.21",
+                "x-real-ip": "192.0.2.250",
+            },
+        )
+        self.assertEqual(direct_blocked.status_code, 429)
+
+    def test_https_forwarded_origin_supports_port_and_tunnel_host(self):
+        for host, origin in (
+            ("116.62.178.124:8443", "https://116.62.178.124:8443"),
+            ("learn.itsllm.com", "https://learn.itsllm.com"),
+        ):
+            with self.subTest(host=host):
+                response = self.http.post(
+                    "/api/workspace/index/refresh",
+                    headers={
+                        **_basic_header(),
+                        "host": host,
+                        "x-forwarded-proto": "https",
+                        "origin": origin,
+                        "sec-fetch-site": "same-origin",
+                    },
+                )
+                self.assertEqual(response.status_code, 200)
+        wrong_schemes = (
+            ("116.62.178.124:8443", "http://116.62.178.124:8443"),
+            ("learn.itsllm.com", "http://learn.itsllm.com:443"),
+        )
+        for host, origin in wrong_schemes:
+            with self.subTest(host=host, origin=origin):
+                response = self.http.post(
+                    "/api/workspace/index/refresh",
+                    headers={
+                        **_basic_header(),
+                        "host": host,
+                        "x-forwarded-proto": "https",
+                        "origin": origin,
+                    },
+                )
+                self.assertEqual(response.status_code, 403)
 
 
 if __name__ == "__main__":

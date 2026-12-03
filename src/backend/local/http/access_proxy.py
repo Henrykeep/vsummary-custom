@@ -9,14 +9,19 @@ browsers that send <video> requests from a separate process.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+from collections import deque
 from contextlib import asynccontextmanager
-import hmac
 import hashlib
+import hmac
+import ipaddress
+import math
 import os
 from pathlib import Path
 import time
 from typing import AsyncIterator
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Request
@@ -30,6 +35,11 @@ UPSTREAM = "http://127.0.0.1:4173"
 AUTH_USERNAME = "vsummary"
 SESSION_COOKIE = "vsummary_access"
 SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
+AUTH_FAILURE_LIMIT = 5
+AUTH_FAILURE_WINDOW_SECONDS = 60
+AUTH_BLOCK_SECONDS = 5 * 60
+MAX_AUTH_TRACKED_CLIENTS = 4096
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 HOP_BY_HOP_HEADERS = {
     "connection",
     "keep-alive",
@@ -87,8 +97,11 @@ def _basic_authorized(request: Request) -> bool:
     username, separator, password = decoded.partition(":")
     return (
         bool(separator)
-        and hmac.compare_digest(username, AUTH_USERNAME)
-        and hmac.compare_digest(password, request.app.state.access_password)
+        and hmac.compare_digest(username.encode("utf-8"), AUTH_USERNAME.encode("utf-8"))
+        and hmac.compare_digest(
+            password.encode("utf-8"),
+            request.app.state.access_password.encode("utf-8"),
+        )
     )
 
 
@@ -106,6 +119,139 @@ def _authorized(request: Request) -> bool:
 def _is_secure_request(request: Request) -> bool:
     forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
     return request.url.scheme == "https" or forwarded == "https"
+
+
+def _external_scheme(request: Request) -> str:
+    return "https" if _is_secure_request(request) else "http"
+
+
+def _url_authority(value: str) -> tuple[str, str, int] | None:
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return None
+        if parsed.username is not None or parsed.password is not None:
+            return None
+        scheme = parsed.scheme
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return scheme, parsed.hostname.lower().rstrip("."), port
+
+
+def _host_authority(value: str, scheme: str) -> tuple[str, str, int] | None:
+    try:
+        parsed = urlsplit(f"//{value}")
+        if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+            return None
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return scheme, parsed.hostname.lower().rstrip("."), port
+
+
+def _same_origin_unsafe_request(request: Request) -> bool:
+    """Reject browser cross-site POSTs even when cached Basic credentials are replayed."""
+    scheme = _external_scheme(request)
+    expected = _host_authority(request.headers.get("host", ""), scheme)
+    if expected is None:
+        return False
+
+    fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if fetch_site and fetch_site != "same-origin":
+        return False
+
+    origin = request.headers.get("origin")
+    if origin is not None:
+        actual = _url_authority(origin.strip())
+        return actual == expected
+
+    referer = request.headers.get("referer")
+    if referer:
+        actual = _url_authority(referer.strip())
+        return actual == expected
+
+    # A browser-authored same-origin Fetch Metadata header is sufficient when
+    # privacy settings omit Origin and Referer. Cross-site scripts cannot forge it.
+    return fetch_site == "same-origin"
+
+
+def _client_address(request: Request) -> str:
+    # Cloudflare overwrites CF-Connecting-IP at its edge. The direct Nginx path
+    # removes that header and overwrites the independent relay header below.
+    # X-Real-IP and client-supplied values on the other path cannot rotate buckets.
+    for name in ("cf-connecting-ip", "x-vsummary-client-ip"):
+        value = request.headers.get(name, "").split(",", 1)[0].strip()
+        if not value:
+            continue
+        try:
+            return str(ipaddress.ip_address(value))
+        except ValueError:
+            continue
+    if request.client and request.client.host:
+        try:
+            return str(ipaddress.ip_address(request.client.host))
+        except ValueError:
+            return request.client.host
+    return "unknown"
+
+
+def _auth_attempt_tracker(app):
+    if not hasattr(app.state, "auth_attempts"):
+        app.state.auth_attempts = {}
+        app.state.auth_failure_lock = asyncio.Lock()
+    return app.state.auth_attempts, app.state.auth_failure_lock
+
+
+async def _authentication_block_seconds(request: Request) -> int:
+    attempts, lock = _auth_attempt_tracker(request.app)
+    now = time.monotonic()
+    key = _client_address(request)
+    async with lock:
+        tracker = attempts.get(key)
+        if tracker is None:
+            return 0
+        blocked_until = tracker["blocked_until"]
+        if blocked_until > now:
+            return max(1, math.ceil(blocked_until - now))
+        if blocked_until:
+            tracker["blocked_until"] = 0.0
+        while tracker["failures"] and now - tracker["failures"][0] > AUTH_FAILURE_WINDOW_SECONDS:
+            tracker["failures"].popleft()
+        if not tracker["failures"]:
+            attempts.pop(key, None)
+        return 0
+
+
+async def _record_authentication_failure(request: Request) -> int:
+    attempts, lock = _auth_attempt_tracker(request.app)
+    now = time.monotonic()
+    key = _client_address(request)
+    async with lock:
+        tracker = attempts.setdefault(
+            key,
+            {"failures": deque(), "blocked_until": 0.0},
+        )
+        while tracker["failures"] and now - tracker["failures"][0] > AUTH_FAILURE_WINDOW_SECONDS:
+            tracker["failures"].popleft()
+        tracker["failures"].append(now)
+        if len(tracker["failures"]) >= AUTH_FAILURE_LIMIT:
+            tracker["blocked_until"] = now + AUTH_BLOCK_SECONDS
+            tracker["failures"].clear()
+        while len(attempts) > MAX_AUTH_TRACKED_CLIENTS:
+            attempts.pop(next(iter(attempts)))
+        blocked_until = tracker["blocked_until"]
+    return max(0, math.ceil(blocked_until - now)) if blocked_until else 0
+
+
+async def _clear_authentication_failures(request: Request) -> None:
+    attempts, lock = _auth_attempt_tracker(request.app)
+    async with lock:
+        attempts.pop(_client_address(request), None)
 
 
 def _issue_session_cookie(request: Request, response: Response) -> Response:
@@ -135,7 +281,21 @@ app = FastAPI(title="VSummary Private Tunnel Gateway")
     methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
 )
 async def proxy(request: Request, path: str) -> Response:
+    retry_after = await _authentication_block_seconds(request)
+    if retry_after:
+        return Response(
+            status_code=429,
+            content="Too many failed authentication attempts.",
+            headers={"Cache-Control": "no-store", "Retry-After": str(retry_after)},
+        )
     if not _authorized(request):
+        retry_after = await _record_authentication_failure(request)
+        if retry_after:
+            return Response(
+                status_code=429,
+                content="Too many failed authentication attempts.",
+                headers={"Cache-Control": "no-store", "Retry-After": str(retry_after)},
+            )
         return Response(
             status_code=401,
             content="VSummary requires the private access password.",
@@ -143,6 +303,13 @@ async def proxy(request: Request, path: str) -> Response:
                 "WWW-Authenticate": 'Basic realm="VSummary", charset="UTF-8"',
                 "Cache-Control": "no-store",
             },
+        )
+    await _clear_authentication_failures(request)
+    if request.method in UNSAFE_METHODS and not _same_origin_unsafe_request(request):
+        return Response(
+            status_code=403,
+            content="Cross-origin writes are not allowed.",
+            headers={"Cache-Control": "no-store"},
         )
 
     headers = {
@@ -201,6 +368,8 @@ async def _lifespan(app: FastAPI):
         raise RuntimeError("The public access password must contain at least 8 characters.")
     app.state.access_password = password
     app.state.http_client = httpx.AsyncClient(timeout=None, follow_redirects=False)
+    app.state.auth_attempts = {}
+    app.state.auth_failure_lock = asyncio.Lock()
     try:
         yield
     finally:
