@@ -211,6 +211,30 @@ def _apply_family_history(groups):
             target["changes_from_predecessor"] = _anchor_diff(predecessor, target) if predecessor is not None else None
 
 
+def _has_evidence(target):
+    return any((target["attempts"], target["issues"], target["read"], target["applied"],
+        target["practice_evidence"], target["stale_evidence"]))
+
+
+def _apply_anchor_peers(groups):
+    peers = {}
+    for target in groups.values():
+        if target["link_status"] != "source" or not _has_evidence(target):
+            continue
+        key = (target["video_id"],
+            tuple((anchor["start"], anchor["end"], anchor["quote"]) for anchor in target["anchors"]))
+        peers.setdefault(key, []).append(target)
+    for members in peers.values():
+        for target in members:
+            related = [other for other in members
+                if other is not target and other["objective"] != target["objective"]]
+            related.sort(key=lambda item: (item["first_seen_at"] or datetime.min.replace(tzinfo=timezone.utc),
+                item["target_id"]))
+            target["same_anchor_targets"] = [{"target_id": item["target_id"],
+                "objective_excerpt": _excerpt(item["objective"]), "first_seen_at": _iso(item["first_seen_at"]),
+                "source_version": item["source_versions_max"]} for item in related]
+
+
 def build_timeline(*, practices, reading_marks, progress, issues):
     """Aggregate saved practice, reading and pending-review rows without any write."""
     groups = {}
@@ -376,11 +400,13 @@ def build_timeline(*, practices, reading_marks, progress, issues):
         target["last_evidence_at"] = max(times, default=None)
 
     _apply_family_history(groups)
+    _apply_anchor_peers(groups)
     for target in groups.values():
         target.setdefault("superseded", False)
         target.setdefault("superseded_by", None)
         target.setdefault("changes_to_successor", None)
         target.setdefault("changes_from_predecessor", None)
+        target.setdefault("same_anchor_targets", [])
 
     result = []
     for target in groups.values():
@@ -400,6 +426,7 @@ def build_timeline(*, practices, reading_marks, progress, issues):
             "practice_evidence": target["practice_evidence"],
             "superseded": target["superseded"], "superseded_by": target["superseded_by"],
             "changes_to_successor": target["changes_to_successor"],
-            "changes_from_predecessor": target["changes_from_predecessor"]})
+            "changes_from_predecessor": target["changes_from_predecessor"],
+            "same_anchor_targets": target["same_anchor_targets"]})
     result.sort(key=lambda item: (item["first_seen_at"], item["target_id"]), reverse=True)
     return result

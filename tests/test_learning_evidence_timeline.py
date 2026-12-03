@@ -396,6 +396,94 @@ class LearningEvidenceTests(unittest.TestCase):
         self.assertTrue(old_target["stale_evidence"])
         self.assertTrue(new_target["states"]["explained_once"])
 
+    def test_same_anchor_targets_are_neutral_peers_not_superseded_versions(self):
+        first = question("q1", 0, 30, "解释闭环控制中的比较与调节")
+        second = question("q2", 0, 30, "在温控情景中运用比较与调节")
+        practice = self._add_set([first, second], created_at=BASE)
+        self._add_attempt(practice, created_at=BASE)
+        lone = question("q3", 60, 90, "解释延时环节对稳定性的影响", quote="延时环节的相位滞后")
+        self._add_set([lone], created_at=BASE)
+
+        result = self._timeline()
+        first_target = self._target(result, "解释闭环控制中的比较与调节")
+        second_target = self._target(result, "在温控情景中运用比较与调节")
+        self.assertEqual([peer["target_id"] for peer in first_target["same_anchor_targets"]],
+            [second_target["target_id"]])
+        self.assertEqual([peer["target_id"] for peer in second_target["same_anchor_targets"]],
+            [first_target["target_id"]])
+        peer = first_target["same_anchor_targets"][0]
+        self.assertEqual(set(peer), {"target_id", "objective_excerpt", "first_seen_at", "source_version"})
+        self.assertEqual(peer["objective_excerpt"], "在温控情景中运用比较与调节")
+        self.assertEqual(peer["first_seen_at"], BASE.isoformat())
+        self.assertEqual(peer["source_version"], 1)
+        for target in (first_target, second_target):
+            self.assertIsNone(target["changes_to_successor"])
+            self.assertIsNone(target["changes_from_predecessor"])
+            self.assertFalse(target["superseded"])
+            self.assertIsNone(target["superseded_by"])
+        self.assertEqual(self._target(result, "解释延时环节对稳定性的影响")["same_anchor_targets"], [])
+
+    def test_same_anchor_targets_do_not_cross_videos_or_require_matching_anchor_sets(self):
+        first = question("q1", 0, 30, "解释闭环控制中的比较与调节")
+        first_practice = self._add_set([first], created_at=BASE)
+        self._add_attempt(first_practice, created_at=BASE)
+        with self.sessions.begin() as session:
+            session.add(Video(id="video-2", series_id="series-1", title="另一节课", source_kind="video",
+                content_version=1, duration_ms=60000))
+        other_video = question("q2", 0, 30, "在同一片段解释另一知识点")
+        other_practice = self._add_set([other_video], video_id="video-2", created_at=BASE)
+        self._add_attempt(other_practice, created_at=BASE)
+        partial = question("q3", 0, 30, "只引用部分相同锚点的目标")
+        partial["citations"].append(citation(30, 60, "另一段原文"))
+        partial_practice = self._add_set([partial], created_at=BASE)
+        self._add_attempt(partial_practice, created_at=BASE)
+
+        result = self._timeline()
+        for objective in ("解释闭环控制中的比较与调节", "在同一片段解释另一知识点", "只引用部分相同锚点的目标"):
+            self.assertEqual(self._target(result, objective)["same_anchor_targets"], [], objective)
+
+    def test_same_anchor_targets_include_peers_on_other_pages_and_filtered_by_state(self):
+        read_question = question("q1", 0, 30, "解释闭环控制中的比较与调节")
+        read_practice = self._add_set([read_question], created_at=BASE + timedelta(hours=1))
+        self._add_attempt(read_practice, created_at=BASE + timedelta(hours=1))
+        self._add_mark(0, 30)
+        pending_question = question("q2", 0, 30, "同一片段上另一个待核对目标")
+        pending_practice = self._add_set([pending_question], created_at=BASE)
+        self._add_issue(pending_practice, pending_question["id"], created_at=BASE)
+
+        everything = self._timeline()
+        peer_id = self._target(everything, "同一片段上另一个待核对目标")["target_id"]
+        target_id = self._target(everything, "解释闭环控制中的比较与调节")["target_id"]
+        first_page = self._timeline(limit=1)
+        self.assertEqual([item["target_id"] for item in first_page["items"]], [target_id])
+        self.assertEqual([peer["target_id"] for peer in first_page["items"][0]["same_anchor_targets"]], [peer_id])
+        second_page = self._timeline(limit=1, cursor=first_page["next_cursor"])
+        self.assertEqual([item["target_id"] for item in second_page["items"]], [peer_id])
+        self.assertEqual([peer["target_id"] for peer in second_page["items"][0]["same_anchor_targets"]], [target_id])
+        filtered = self._timeline(state="read", limit=1)
+        self.assertEqual([item["target_id"] for item in filtered["items"]],
+            [self._target(everything, "解释闭环控制中的比较与调节")["target_id"]])
+        self.assertEqual([peer["target_id"] for peer in filtered["items"][0]["same_anchor_targets"]], [peer_id])
+
+    def test_same_anchor_targets_are_ordered_and_every_item_carries_the_field(self):
+        for index in range(4):
+            item = question(f"q{index}", 0, 30, f"同一片段上的第{index}个目标")
+            practice = self._add_set([item], created_at=BASE + timedelta(seconds=index))
+            self._add_attempt(practice, created_at=BASE + timedelta(seconds=index))
+        no_evidence = question("q-lone", 120, 150, "没有证据的目标", quote="无证据原文")
+        self._add_set([no_evidence], created_at=BASE)
+
+        result = self._timeline(limit=50)
+        self.assertEqual(len(result["items"]), 5)
+        for item in result["items"]:
+            self.assertIn("same_anchor_targets", item)
+        listed = self._target(result, "同一片段上的第0个目标")["same_anchor_targets"]
+        self.assertEqual(len(listed), 3)
+        self.assertEqual([peer["objective_excerpt"] for peer in listed],
+            ["同一片段上的第1个目标", "同一片段上的第2个目标", "同一片段上的第3个目标"])
+        self.assertEqual(listed, sorted(listed, key=lambda peer: (peer["first_seen_at"], peer["target_id"])))
+        self.assertEqual(self._target(result, "没有证据的目标")["same_anchor_targets"], [])
+
     def test_other_accounts_and_series_are_not_visible(self):
         mine = question("q1", 0, 30, "解释闭环控制中的比较与调节")
         self._add_set([mine], created_at=BASE)

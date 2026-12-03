@@ -87,7 +87,7 @@
 - 无掌握百分比：后端不返回派生指标，前端 `FORBIDDEN_METRIC_KEYS` 直接拒绝（`learningEvidenceTimeline.js:131-138`）。
 - 删除原记录后无假进步：聚合每次从原始记录重算，无派生缓存（仓库 `learning_evidence_repository.py:29`、`:42-108`）。
 - 长课程尾部可关联：测试覆盖 60 个目标与 3590–3600 秒尾部锚点。
-- **遗留缺口**：`family_id` 由 `series/video/objective` 组成（`timeline.py:103`），而 `objective_changed` 只在同一 family 内比较（`:194`），因此该字段结构上恒为 `false`；目标措辞改写会落到新 family，没有跨 family 差异解释。这与文档「知识目标变化时…说明差异」只部分相符。另：仓库把匹配题集全部取回后在 Python 中过滤/排序/切片（`learning_evidence_repository.py:42-108`），长数据集是可扩展性风险，不是当前正确性问题。
+- **同锚点差异提示**：`family_id` 由 `series/video/objective` 组成（`timeline.py:103`），而 `objective_changed` 只在同一 family 内比较（`:194`），因此该字段结构上恒为 `false`；目标措辞改写会落到新 family。已补 `same_anchor_targets`：同一视频、完整锚点集合相同、目标不同的两个有证据目标互相列出（对称，在状态筛选与分页前计算，`:219-403`）。这只回答「同一片段上还有哪些目标」，措辞改写仍不合并 family、不标 `superseded`、不做语义等价判断。另：仓库把匹配题集全部取回后在 Python 中过滤/排序/切片（`learning_evidence_repository.py:42-108`），长数据集是可扩展性风险，不是当前正确性问题。
 
 ### D1-3 跨题「本人待核对」清单 —— 已完成
 
@@ -232,7 +232,7 @@
 | X9 | 验证数字过期 | 11-22 文档写前端 85 文件/1491 用例、后端 419/419 等 | 后续文档已达 151/152 文件、约 2782 用例、后端 1913/1919 等；数字随新增测试变化 | 时间性 |
 | X10 | 「11 个语义风险已修复」容易被误读 | `cookie-continuation-20261122.md` 表头「把 11 个合成语义风险映射到真实发布路径」 | 基准文档明确仍存在 11 个单响应隔离门缺口、2 个短题生成负控、7 个双方同错假响应；是「已映射/已覆盖」，不是「已根治」 | 表述歧义 |
 | X11 | 后端功能文档称前端未接入 | `practice-issue-inbox-backend-20261202.md:44`、`learning-evidence-timeline-20261202.md:111` | 两个前端视图、菜单入口、URL 位置均已接入（`WorkspaceToolbar.jsx:136-141`、`WorkspacePage.jsx:1741-1747`） | 时间性 |
-| X12 | 学习证据「目标变化时说明差异」只有部分实现 | 路线图 P1 文字 | `family_id` 含 objective，`objective_changed` 恒为 false；措辞改写跨 family 后无差异解释（`timeline.py:103,194`） | 实现缺口 |
+| X12 | 学习证据「目标变化时说明差异」只有部分实现 | 路线图 P1 文字 | `family_id` 含 objective，`objective_changed` 恒为 false；已提供同锚点差异提示 `same_anchor_targets`，措辞改写仍不合并 family、不做语义等价判断（`timeline.py`） | 已提供同锚点提示 |
 | X13 | `integration-acceptance-20261202.md` 的入口哈希已过期 | 文档记录 `index-DnLVHQmB.js` 488,165 B | 当前 dist 入口为 `index-B2nIteY8.js` 406,053 B（同日后续 Pass 2 构建与提交） | 时间性 |
 
 ---

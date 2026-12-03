@@ -82,6 +82,12 @@ function formatVersionDiffSummary(diff, direction) {
   return `${prefix}（${parts.join(" · ")}）`;
 }
 
+function formatSameAnchorTargets(targets) {
+  const shown = targets.slice(0, 3);
+  const remaining = targets.length > shown.length ? `（另有 ${targets.length - shown.length} 个未展开）` : "";
+  return `同一来源片段上还有 ${targets.length} 个目标：${shown.map((target) => target.objective_excerpt).join("；")}${remaining}。目标不同，不判断是否同义。`;
+}
+
 function shortTargetCode(targetId) {
   if (typeof targetId !== "string") return "";
   return targetId.length > 16 ? `${targetId.slice(0, 14)}…` : targetId;
@@ -861,6 +867,11 @@ export function WorkspaceLearningEvidenceTimeline({
                           {!item.superseded && item.changes_from_predecessor ? (
                             <p className="learning-evidence-notice">
                               {formatVersionDiffSummary(item.changes_from_predecessor, "predecessor")}
+                            </p>
+                          ) : null}
+                          {item.same_anchor_targets.length > 0 ? (
+                            <p className="learning-evidence-notice">
+                              {formatSameAnchorTargets(item.same_anchor_targets)}
                             </p>
                           ) : null}
 

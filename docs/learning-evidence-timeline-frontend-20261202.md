@@ -31,6 +31,7 @@
   - 时间：`first_seen_at`、`last_evidence_at`
   - 五种状态：`states.read`、`states.explained_once`、`states.applied_in_new_scenario`、`states.retained_next_day`、`states.pending_review`
   - 非掌握证据与演进：`stale_evidence`、`practice_evidence`、`superseded`、`superseded_by`、`changes_to_successor`、`changes_from_predecessor`
+  - 同锚点提示：`same_anchor_targets`（每条必填数组，无关时为空）；每项严格为 `target_id`、`objective_excerpt`（非空）、`first_seen_at`、`source_version`，不接受完整 `objective`；视图最多展示前 3 条并只显示剩余数量，文案不判断是否同义
 - **冲突防护**：若 `explained_once` 中混入 `stale=true`、非简答题或 `reliable=false` 的记录，前端 normalizer 会直接拒绝渲染并提示重新读取。
 
 ## 主要源码文件

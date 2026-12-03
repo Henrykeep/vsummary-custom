@@ -143,6 +143,7 @@ function makeTimelineItems() {
     superseded_by: null,
     changes_to_successor: null,
     changes_from_predecessor: null,
+    same_anchor_targets: [],
   };
 
   const staleOnly = {
@@ -177,6 +178,7 @@ function makeTimelineItems() {
     superseded_by: null,
     changes_to_successor: null,
     changes_from_predecessor: null,
+    same_anchor_targets: [],
   };
 
   return [masteredAndPending, staleOnly];
@@ -261,6 +263,50 @@ describe("WorkspaceLearningEvidenceTimeline", () => {
     fireEvent.click(within(ctrlCourse).getByRole("button", { name: /来源过期 · 不计作掌握/ }));
     const staleDrawer = within(ctrlCourse).getByRole("region", { name: "来源过期原始证据" });
     expect(staleDrawer).toHaveTextContent("来源版本 v1（当前 v3，已过期）");
+  });
+
+  it("shows at most three same-anchor peers with a neutral count and no rewrite wording", async () => {
+    const [item] = makeTimelineItems();
+    const peers = [
+      ["kt_aaaaaaaaaaaaaaaaaaaaaaaa", "同一片段上的第一个目标"],
+      ["kt_bbbbbbbbbbbbbbbbbbbbbbbb", "同一片段上的第二个目标"],
+      ["kt_cccccccccccccccccccccccc", "同一片段上的第三个目标"],
+      ["kt_dddddddddddddddddddddddd", "同一片段上的第四个目标"],
+    ].map(([targetId, objectiveExcerpt], index) => ({
+      target_id: targetId,
+      objective_excerpt: objectiveExcerpt,
+      first_seen_at: `2026-12-0${index + 1}T01:00:00.000000Z`,
+      source_version: 2,
+    }));
+    const api = {
+      loadLearningEvidenceTimeline: vi.fn().mockResolvedValue({
+        scope: OWNER,
+        items: [{ ...item, same_anchor_targets: peers }],
+        limit: 20,
+        has_more: false,
+        next_cursor: null,
+      }),
+    };
+
+    render(
+      <WorkspaceLearningEvidenceTimeline
+        open
+        api={api}
+        owner={OWNER}
+        library={LIBRARY}
+        onClose={vi.fn()}
+        onOpenEvidence={vi.fn()}
+      />,
+    );
+
+    const course = await screen.findByRole("region", { name: "课程：ROS2 机器人开发入门" });
+    const notice = await within(course).findByText(/同一来源片段上还有 4 个目标/);
+    expect(notice).toHaveTextContent("同一片段上的第一个目标");
+    expect(notice).toHaveTextContent("同一片段上的第三个目标");
+    expect(notice).not.toHaveTextContent("同一片段上的第四个目标");
+    expect(notice).toHaveTextContent("另有 1 个未展开");
+    expect(notice).toHaveTextContent("目标不同，不判断是否同义");
+    expect(course.textContent).not.toMatch(/改写|旧版本|新版本/);
   });
 
   it("shows a clear empty state saying '还没有可核对的证据' rather than 0%", async () => {
@@ -382,7 +428,10 @@ describe("WorkspaceLearningEvidenceTimeline", () => {
         onOpenEvidence={vi.fn()}
       />,
     );
-    expect(await screen.findByRole("heading", { name: "先确认当前账号" })).toBeVisible();
+    const unconfirmed = await screen.findByRole("status");
+    expect(unconfirmed).toBeInTheDocument();
+    expect(within(unconfirmed).getByRole("heading", { name: "先确认当前账号" })).toBeInTheDocument();
+    expect(unconfirmed).toHaveTextContent("身份未确认前不会读取或展示旧记录");
     expect(loadLearningEvidenceTimeline).not.toHaveBeenCalled();
 
     cleanup();

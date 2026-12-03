@@ -144,6 +144,7 @@ function makeItem(overrides = {}) {
     superseded_by: null,
     changes_to_successor: null,
     changes_from_predecessor: null,
+    same_anchor_targets: [],
     ...overrides,
   };
 }
@@ -198,6 +199,7 @@ describe("learningEvidenceTimeline contract & normalizer", () => {
   it("normalizes full item and rejects invented mastery percentage fields or stale leakage", () => {
     const item = normalizeLearningEvidenceItem(makeItem());
     expect(item.target_id).toBe("kt_0123456789abcdef01234567");
+    expect(item.same_anchor_targets).toEqual([]);
     expect(item.states.read).toHaveLength(1);
     expect(item.states.explained_once).toHaveLength(1);
     expect(item.states.applied_in_new_scenario).toHaveLength(1);
@@ -222,6 +224,23 @@ describe("learningEvidenceTimeline contract & normalizer", () => {
         explained_once: [makeAttempt({ question_type: "single_choice" })],
       },
     }))).toThrow(/冲突/);
+  });
+
+  it("normalizes same-anchor peers and rejects unknown or incomplete peer fields", () => {
+    const peer = {
+      target_id: "kt_ffffffffffffffffffffffff",
+      objective_excerpt: "同一片段上的另一个目标",
+      first_seen_at: "2026-12-01T01:00:00.000000Z",
+      source_version: 3,
+    };
+    const item = normalizeLearningEvidenceItem(makeItem({ same_anchor_targets: [peer] }));
+    expect(item.same_anchor_targets).toEqual([peer]);
+
+    const { same_anchor_targets: _omitted, ...withoutField } = makeItem();
+    expect(() => normalizeLearningEvidenceItem(withoutField)).toThrow();
+    expect(() => normalizeLearningEvidenceItem(makeItem({ same_anchor_targets: [{ ...peer, objective: "完整目标" }] }))).toThrow();
+    expect(() => normalizeLearningEvidenceItem(makeItem({ same_anchor_targets: [{ ...peer, objective_excerpt: "" }] }))).toThrow();
+    expect(() => normalizeLearningEvidenceItem(makeItem({ same_anchor_targets: [{ ...peer, target_id: "peer-1" }] }))).toThrow();
   });
 
   it("validates page ordering, scope binding, cursor invariants, and API client wiring", async () => {

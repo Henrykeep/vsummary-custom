@@ -113,11 +113,13 @@ const ITEM_KEYS = [
   "superseded_by",
   "changes_to_successor",
   "changes_from_predecessor",
+  "same_anchor_targets",
 ];
 
 const STATE_KEYS = [...LEARNING_EVIDENCE_STATE_ORDER];
 const PAGE_KEYS = ["scope", "items", "limit", "has_more", "next_cursor"];
 const ANCHOR_KEYS = ["start_seconds", "end_seconds", "quote_excerpt", "quote_sha256"];
+const ANCHOR_PEER_KEYS = ["target_id", "objective_excerpt", "first_seen_at", "source_version"];
 const DIFF_KEYS = [
   "from_target_id",
   "to_target_id",
@@ -227,6 +229,20 @@ function normalizeAnchorDiff(value) {
     added_anchors: value.added_anchors.map(normalizeAnchor),
     removed_anchors: value.removed_anchors.map(normalizeAnchor),
     changed_anchors: changed,
+  };
+}
+
+function normalizeAnchorPeer(value) {
+  if (!exactKeys(value, ANCHOR_PEER_KEYS)
+    || typeof value.objective_excerpt !== "string" || !value.objective_excerpt.trim()
+    || !positiveInt(value.source_version)) {
+    invalid();
+  }
+  return {
+    target_id: normalizeTargetId(value.target_id),
+    objective_excerpt: value.objective_excerpt,
+    first_seen_at: practiceIssueTimestamp(value.first_seen_at),
+    source_version: value.source_version,
   };
 }
 
@@ -464,6 +480,7 @@ export function normalizeLearningEvidenceItem(value) {
     || !exactKeys(value.states, STATE_KEYS)
     || !Array.isArray(value.stale_evidence)
     || !Array.isArray(value.practice_evidence)
+    || !Array.isArray(value.same_anchor_targets)
     || typeof value.superseded !== "boolean"
     || (value.superseded_by !== null && !TARGET_ID_PATTERN.test(value.superseded_by))) {
     invalid();
@@ -514,6 +531,7 @@ export function normalizeLearningEvidenceItem(value) {
     superseded_by: value.superseded_by,
     changes_to_successor: normalizeAnchorDiff(value.changes_to_successor),
     changes_from_predecessor: normalizeAnchorDiff(value.changes_from_predecessor),
+    same_anchor_targets: value.same_anchor_targets.map(normalizeAnchorPeer),
   };
 }
 
