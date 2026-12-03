@@ -7,7 +7,7 @@
 
 - 新文档沿用 `<主题>-<YYYYMMDD>.md` 命名；同一天的补充记录加 `-delivery`、
   `-release` 等后缀。
-- 新的验证报告后续优先放到 `docs/verification/`，历史文件不做一次性搬家。
+- 新的验证报告按主题归入本索引；如需按批次归档，再单独建目录并在此登记。
 - 发布与版本流程见 `docs/versioning.md`；当前路线图见
   `docs/roadmap-status-20261202.md`。
 
