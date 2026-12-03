@@ -48,7 +48,12 @@ from backend.video_summary.library.models import (
 )
 from backend.video_summary.library.markdown_citations import markdown_protected_spans, numeric_citation_markers, rewrite_numeric_citations
 from backend.video_summary.library.markdown_body import has_markdown_body
-from backend.video_summary.library.note_images import format_note_image_timestamp, parse_note_image_markers
+from backend.video_summary.library.note_images import (
+    caption_verified_image_markers,
+    format_note_image_timestamp,
+    parse_note_image_markers,
+    verified_visual_caption,
+)
 from backend.video_summary.library.usecases.ai_notes import constrain_ai_note_image_markers
 from backend.video_summary.generation.checkpoints import checkpoint_enabled, checkpoint_identity, file_digest, implementation_fingerprint, load_checkpoint, store_checkpoint, store_checkpoint_progress
 from backend.video_summary.generation.prompts.summary import split_text_to_fit
@@ -56,7 +61,6 @@ from backend.video_summary.generation.prompts.summary import split_text_to_fit
 
 # 笔记属于创作型任务：温度略高于 0，避免模型挑最保守的写法导致句式死板、篇幅偏短。
 NOTE_TEMPERATURE = 0.3
-IMAGE_CAPTION_MAX_CHARS = 160
 
 # A large context window must not turn a short source into one unusually large
 # multimodal request. These are hard application budgets in addition to the
@@ -2522,21 +2526,9 @@ def _finalize_ai_summary_images(
     )
     if enabled:
         content = _illustrate_verified_visual_paragraphs(note, content, duration)
-        content = _caption_verified_image_markers(note, content)
+        content = caption_verified_image_markers(note, content)
     _require_note_body(content)
     return replace(note, content=content)
-
-
-def _verified_visual_caption(note: GeneratedVideoAiNoteDTO, timestamp: float) -> str:
-    for item in note.visual_evidence:
-        if (math.isfinite(item.timestamp_seconds)
-                and abs(item.timestamp_seconds - timestamp) <= .0011
-                and item.text.strip()):
-            caption = " ".join(item.text.split())
-            if len(caption) <= IMAGE_CAPTION_MAX_CHARS:
-                return caption
-            return caption[:IMAGE_CAPTION_MAX_CHARS - 1].rstrip() + "…"
-    return ""
 
 
 def _illustrate_verified_visual_paragraphs(note: GeneratedVideoAiNoteDTO, content: str, duration: float) -> str:
@@ -2558,7 +2550,7 @@ def _illustrate_verified_visual_paragraphs(note: GeneratedVideoAiNoteDTO, conten
         timestamp = slots[0].start_seconds
         if not math.isfinite(timestamp) or not 0 <= timestamp <= duration:
             continue
-        if _verified_visual_caption(note, timestamp):
+        if verified_visual_caption(note, timestamp):
             visual_times[int(citation.id)] = timestamp
     markers = numeric_citation_markers(content, set(visual_times))
     blocks = []
@@ -2589,29 +2581,6 @@ def _illustrate_verified_visual_paragraphs(note: GeneratedVideoAiNoteDTO, conten
         images = (newline * 2).join(insertions[position])
         content = content[:position] + newline * 2 + images + content[position:]
     return content
-
-
-def _caption_verified_image_markers(note: GeneratedVideoAiNoteDTO, content: str) -> str:
-    """Add captions to bare image markers using already verified visual evidence."""
-    markers = parse_note_image_markers(content)
-    pieces = []
-    cursor = 0
-    for marker in markers:
-        line_end = content.find("\n", marker.end)
-        if line_end == -1:
-            line_end = len(content)
-        if content[marker.end:line_end].strip():
-            continue
-        caption = _verified_visual_caption(note, marker.seconds)
-        if not caption:
-            continue
-        pieces.append(content[cursor:marker.end])
-        pieces.append(f" {caption}")
-        cursor = marker.end
-    if not pieces:
-        return content
-    pieces.append(content[cursor:])
-    return "".join(pieces)
 
 
 def _to_generated_note(

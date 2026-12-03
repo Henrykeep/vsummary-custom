@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from backend.video_summary.generation.ports import NoVideoFramesError
 from backend.video_summary.library.markdown_citations import markdown_protected_spans
 
+if TYPE_CHECKING:
+    from backend.video_summary.library.models import GeneratedVideoAiNoteDTO
+
 
 NOTE_IMAGE_MARKER = re.compile(r"\[\[IMG:(?P<timestamp>\d+(?::\d{2}){1,2}(?:\.\d+)?|\d+(?:\.\d+)?)\]\]")
+IMAGE_CAPTION_MAX_CHARS = 160
 
 
 @dataclass(frozen=True)
@@ -68,6 +74,42 @@ def format_note_image_label(seconds: float) -> str:
     minutes, second_part = divmod(whole_seconds, 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours:02d}:{minutes:02d}:{second_part:02d}" if hours else f"{minutes:02d}:{second_part:02d}"
+
+
+def verified_visual_caption(note: GeneratedVideoAiNoteDTO, timestamp: float) -> str:
+    """返回与时间戳精确匹配、已校验的画面文本。"""
+    for item in note.visual_evidence:
+        if (math.isfinite(item.timestamp_seconds)
+                and abs(item.timestamp_seconds - timestamp) <= .0011
+                and item.text.strip()):
+            caption = " ".join(item.text.split())
+            if len(caption) <= IMAGE_CAPTION_MAX_CHARS:
+                return caption
+            return caption[:IMAGE_CAPTION_MAX_CHARS - 1].rstrip() + "…"
+    return ""
+
+
+def caption_verified_image_markers(note: GeneratedVideoAiNoteDTO, content: str) -> str:
+    """仅用已校验画面证据为裸图片标记补写说明。"""
+    markers = parse_note_image_markers(content)
+    pieces = []
+    cursor = 0
+    for marker in markers:
+        line_end = content.find("\n", marker.end)
+        if line_end == -1:
+            line_end = len(content)
+        if content[marker.end:line_end].strip():
+            continue
+        caption = verified_visual_caption(note, marker.seconds)
+        if not caption:
+            continue
+        pieces.append(content[cursor:marker.end])
+        pieces.append(f" {caption}")
+        cursor = marker.end
+    if not pieces:
+        return content
+    pieces.append(content[cursor:])
+    return "".join(pieces)
 
 
 def materialize_note_frames(*, video_path: Path, output_dir: Path, content: str, frame_extractor) -> None:

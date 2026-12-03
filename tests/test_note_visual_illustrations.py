@@ -13,7 +13,11 @@ from backend.video_summary.library.models import (
     VideoTranscriptDTO,
 )
 from backend.video_summary.library.classroom_notes import build_classroom_notes_structure
-from backend.video_summary.library.note_images import parse_note_image_markers
+from backend.video_summary.library.note_images import (
+    IMAGE_CAPTION_MAX_CHARS,
+    parse_note_image_markers,
+    verified_visual_caption,
+)
 
 
 class NoteVisualIllustrationTests(unittest.TestCase):
@@ -58,6 +62,20 @@ class NoteVisualIllustrationTests(unittest.TestCase):
             "# 课程\n\n画面分层展示接口。[1]\n\n[[IMG:28.642]] 上层接口与底层实现分层展示。",
         )
         self.assertEqual(result.content.count("[[IMG:"), 1)
+
+    def test_verified_visual_caption_normalizes_and_bounds_text(self):
+        note = replace(
+            self.make_note(),
+            visual_evidence=(
+                AiSummaryVisualEvidenceDTO(28.642, "  上层接口\n\t与底层实现   分层展示。 "),
+                AiSummaryVisualEvidenceDTO(31.2, "长" * IMAGE_CAPTION_MAX_CHARS + "。" * 20),
+            ),
+        )
+        self.assertEqual(verified_visual_caption(note, 28.642), "上层接口 与底层实现 分层展示。")
+        self.assertEqual(verified_visual_caption(note, 30.0), "")
+        long_caption = verified_visual_caption(note, 31.2)
+        self.assertEqual(len(long_caption), IMAGE_CAPTION_MAX_CHARS)
+        self.assertTrue(long_caption.endswith("…"))
 
     def test_mode_and_image_limit_are_respected(self):
         for options in ({"mode": "off"}, {"limit": 0}):
