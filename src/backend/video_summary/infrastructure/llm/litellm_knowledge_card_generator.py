@@ -340,6 +340,7 @@ class LiteLLMKnowledgeCardGenerator:
                 source.parents[2] / "library/knowledge_card_sources.py",
                 source.parents[2] / "library/markdown_body.py",
                 source.parents[3] / "shared/llm/litellm_gateway.py",
+                source.parents[3] / "shared/llm/gateway_support.py",
             ))),
         })
 

@@ -234,6 +234,7 @@ class LiteLLMTranscriptEnhancer:
                 "implementation": implementation_fingerprint(tuple(str(path) for path in (
                     source, source.parents[2] / "generation" / "schemas.py",
                     source.parents[3] / "shared" / "llm" / "litellm_gateway.py",
+                    source.parents[3] / "shared" / "llm" / "gateway_support.py",
                 ))),
             })
         except (OSError, ValueError, TypeError):

@@ -155,7 +155,7 @@ class PipelineCheckpointIdentityTests(unittest.TestCase):
                 })
         self.assertEqual(
             identity,
-            "31cc5682868cc75d2562bf19323be20aac3cc96a7c922b97368cbc90e1c5123c",
+            "886e9ce6496a135f19e8f2bdb7910b39ff279a0ba87014ee9373ae8695869426",
         )
         # Source set from litellm_knowledge_card_generator.py:338-344
         self.assertEqual(
@@ -166,6 +166,7 @@ class PipelineCheckpointIdentityTests(unittest.TestCase):
                 "knowledge_card_sources.py",
                 "markdown_body.py",
                 "litellm_gateway.py",
+                "gateway_support.py",
             ],
         )
 
@@ -177,12 +178,17 @@ class PipelineCheckpointIdentityTests(unittest.TestCase):
             )
         self.assertEqual(
             identity,
-            "d66fdf342137067377394be854a23d23b30c8d6e017f2a9d55e720cc99faa0e2",
+            "66f927d9aae0174ec065bdffa54f9f22fe0e027f6c813958810b49de14bac6a3",
         )
         # Source set from litellm_transcript_enhancer.py:234-237
         self.assertEqual(
             [path.name for path in _paths(fingerprint)],
-            ["litellm_transcript_enhancer.py", "schemas.py", "litellm_gateway.py"],
+            [
+                "litellm_transcript_enhancer.py",
+                "schemas.py",
+                "litellm_gateway.py",
+                "gateway_support.py",
+            ],
         )
 
     def test_practice_checkpoint_identity(self):
@@ -208,7 +214,7 @@ class PipelineCheckpointIdentityTests(unittest.TestCase):
             identity = generator._cache_identity(data, settings)
         self.assertEqual(
             identity,
-            "48773f952e2359e1247917a15a23b57ead40aafc45618ea28c748ee59e5112d7",
+            "14f48bbdf852ac760b819308b19ec6f64f57e98dc415ea54abf59ba7a7f9be80",
         )
         # Source set from practice_generator.py:375-381
         self.assertEqual(
@@ -219,6 +225,7 @@ class PipelineCheckpointIdentityTests(unittest.TestCase):
                 "service.py",
                 "question_quality.py",
                 "litellm_gateway.py",
+                "gateway_support.py",
             ],
         )
 

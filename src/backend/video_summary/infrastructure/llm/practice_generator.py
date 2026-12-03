@@ -378,6 +378,7 @@ class ConfiguredPracticeGenerator:
                     Path(__file__).parents[2] / "practice/service.py",
                     Path(__file__).parents[2] / "practice/question_quality.py",
                     Path(__file__).parents[3] / "shared/llm/litellm_gateway.py",
+                    Path(__file__).parents[3] / "shared/llm/gateway_support.py",
                 ))),
             })
         except (AttributeError, KeyError, TypeError, ValueError):
