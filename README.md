@@ -1,147 +1,163 @@
 <div align="center">
 
-<img src="./assets/logo.svg" width="128" alt="cookie logo" />
+<img src="./assets/logo.svg" width="112" alt="cookie logo" />
 
 # cookie
 
-视频AI总结，对话的本地知识库工具
-
-本地产品名为 **cookie**，基于 VSummary；上游仓库、在线版链接与现有数据标识保持不变。
+把视频变成可检索、可练习的本地知识库
 
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=222)
 ![Vite](https://img.shields.io/badge/Vite-Frontend-646CFF?logo=vite&logoColor=white)
-![LangGraph](https://img.shields.io/badge/LangGraph-Agent%20Workflow-1C3C3C)
-![LlamaIndex](https://img.shields.io/badge/LlamaIndex-RAG-8A5CF6)
-![faster--whisper](https://img.shields.io/badge/faster--whisper-Local%20ASR-2E8B57)
-![LanceDB](https://img.shields.io/badge/LanceDB-Vector%20Search-FF6B00)
-![License](https://img.shields.io/github/license/alpha03123/vsummary?label=License)
-
-### [VSummary在线版](https://vsummary.net)
-
-**不想自己部署？** 打开 [vsummary.net](https://vsummary.net) 就能用，无需手动安装环境，还有每天免费额度可以领取<br />
-(还是早期开发版，有BUG欢迎反馈~)
-
-<a href="https://vsummary.net"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%BD%93%E9%AA%8C-VSUMMARY%20CLOUD-2563EB?style=for-the-badge" alt="立即体验 VSummary Cloud" /></a>
-
-<a href="https://vsummary.net"><img src="./assets/showcase-home.png" width="860" alt="VSummary Cloud 首页" /></a>
+![MySQL](https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white)
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 </div>
 
+cookie 是 [VSummary](https://github.com/alpha03123/vsummary) 的本地优先分支。
+当前版本见 [`VERSION`](VERSION)。
 
----
+## 项目简介
 
-## 功能展示
+导入一段视频或一个系列后，cookie 会在本机完成转写、AI 概括、章节拆分、
+思维导图、知识卡片和笔记，并支持围绕内容对话与学习检验。原始视频、转写、
+笔记与检索索引都保存在本地目录；除你显式配置的模型与转写服务外，内容不会
+上传到第三方平台。
 
-### 视频工作区
+## 主要功能
 
-一个视频处理完，会得到章节纪要和 AI 概括。其中编号对应原视频里的出处。
+- **多来源导入**：本地文件、Bilibili、抖音（F2 或 yt-dlp）、YouTube、超星课程。
+- **本地转写**：faster-whisper（GPU/CPU）、whisper.cpp、阿里云百炼；可选 AI 字幕预处理。
+- **内容整理**：AI 概括、章节与关键结论、思维导图、知识卡片、课堂笔记，引用可跳回原视频。
+- **对话检索**：在单个视频或整个系列范围内提问，回答带来源编号。
+- **学习检验**：单选、多选、简答与混合模式；两阶段评阅、成对金标准、本人核对清单。
+- **备份与恢复**：完整工作区冷备、非系统盘预检、恢复演练；不做未校验的覆盖恢复。
+- **自动化与扩展**：MCP 工具供 AI 助手创建系列、导入媒体、跟踪进度并导出 Markdown；
+  B 站侧边栏浏览器扩展可直接查看当前视频的概括、导图、知识卡片与笔记。
+- **本地优先**：数据、模型缓存和临时文件都放在项目所在非系统盘，避免占用 `C:`。
 
-<img src="./assets/showcase-workspace.png" alt="视频工作区：章节纪要和 AI 概括" />
+## 技术栈
 
-### 思维导图和知识卡片
+| 层 | 组成 |
+| --- | --- |
+| 后端 | Python 3.11、FastAPI + Uvicorn、SQLAlchemy、MySQL 8.4（项目内托管实例） |
+| 生成与检索 | LiteLLM（OpenAI 兼容供应商）、LangGraph、LlamaIndex、LanceDB |
+| 转写 | faster-whisper、whisper.cpp、阿里云百炼 Paraformer |
+| 前端 | React 19、Vite、Tailwind CSS |
+| 测试 | 后端 unittest；前端 Vitest 与 Playwright |
+| 分发与更新 | 自带 Python/MySQL 运行时、`start.bat`、`updater/` 自更新器 |
 
-同一个视频还能生成思维导图和知识卡片，面板可以左右或上下拆分。可以自由拆分多面板使用
+## 目录结构
 
-<img src="./assets/showcase-mindmap-cards.png" alt="思维导图和知识卡片" />
-
-### 系列问答
-
-把几个视频放进一个系列，就能一起提问。回答会综合每个视频的内容，编号能够跳转原文位置
-
-<img src="./assets/showcase-series-chat.png" alt="围绕整个系列提问" />
-
-### 浏览器插件
-
-在 B站 看视频时，侧边栏里直接显示视频的 AI 概括、章节、思维导图和知识卡片。安装方法见[浏览器插件教程](docs/browser-extension.md)。
-
-<img src="./assets/showcase-browser-extension.png" alt="浏览器插件：在 B站 页面旁边看 AI 概括" />
-
-<details>
-<summary><b>MCP：让 AI 助手整理本地录音</b></summary>
-
-<br />
-
-接入 MCP 后，AI 助手可以创建系列、导入本地媒体、发起处理并导出 Markdown。下面是把两段录音整理成一份结构化总结的过程。
-
-<img src="./assets/showcase-mcp-recording-summary.gif" alt="MCP 处理并总结本地录音" />
-
-</details>
-
-## 核心特性
-
-- **把视频变成可检索的知识库**：导入本地视频后，自动整理出转写文本、概况、章节和关键结论。后续可以直接围绕内容提问，把视频作为自己的本地知识库。支持导出为MD。
-- **按系列管理学习资料**：适合课程、讲座、播客、会议录像等成组视频。你可以在一个系列里批量处理视频，并从系列视角理解整体内容。
-- **单个视频深度阅读**：每个视频都有独立工作区，可以查看原视频、AI 概况、章节摘要、思维导图、知识卡片和笔记，适合精读一段长视频。
-- **学习检验**：在视频工具中选择「学习检验」，按课程或时间范围选择单选、多选与简答/应用题；默认混合检验辨别、完整理解与表达能力。选择题生成后独立校验答案、解析和出处，作答后按本组答案规则判分；简答逐项评阅。保留草稿、历史作答与原文回看，依据不足或内容更新时标记需复核，不把少量练习当作掌握程度证明。题型能力由后端声明，未更新的服务仍可使用旧简答练习。设计与边界见[混合题型学习检验](docs/mixed-practice-20261120.md)。
-- **存储与缓存可见**：本地设置新增「存储与缓存」，列出模型、数据库、媒体、运行时和缓存位置；仅提供过期成功步骤检查点的预览确认清理。Windows 启动入口拒绝默认写入 C 盘大数据，运行缓存跟随 D 盘工程。
-- **章节与转写一键跳转**：在 AI 概况中，**点击章节卡**或展开后的**任意转写段**即可直接跳到视频对应时间并自动播放，导航视频内容更直观。
-- **AI 字幕预处理**：识别完成后结合视频标题与当前上下文，只校正高置信度的专业术语、英文缩写和近音错词；证据不足的候选保留原文。会额外消耗模型调用，可在设置页随时关闭。
-- **围绕视频内容对话**：可以在单视频或整个系列范围内提问，让系统基于已经整理好的转写、摘要、笔记和知识卡片回答。
-- **外部课程导入**：支持 Bilibili、抖音、YouTube 外链导入（抖音目前只支持单个视频，不支持合集）
-- **MCP 自动化工作流**：通过 MCP 工具让 AI 助手创建和管理视频系列，导入本地媒体或 Bilibili 链接，跟踪处理进度，并导出 Markdown。
-- **本地优先**：原始视频、转写结果、摘要、笔记和知识索引都保存在本地目录中；除了调用你配置的模型供应商外，不需要把视频上传到第三方平台。
-- **低门槛启动**：提供 CPU / GPU 两种整合包，普通用户下载整合包解压后运行 `start.bat` 即可使用
-
----
-
-## 快速开始
-
-- 本地质量迭代的设计与验收边界见[内容质量与学习检验](docs/quality-and-practice-plan.md)。新练习首次使用需主动点击生成，进入页面不会自动调用付费模型；已有笔记不会自动重写。
-- 最新全链路状态见[全局产品迭代与上线检查](docs/global-product-iteration-20261120.md)：长课详记完整分批、未知提交恢复、正文与证据原子保存。代码和模拟回归已完成不代表正式服务已上线，数据库升级与真实课程质量需分别验收。
-- 学习检验后续可靠性见[请求恢复、完整评阅与发布校验](docs/learning-reliability-20261120.md)：断网后恢复同一个原请求，不裁切长答案；练习时间使用明确来源，发布前再次核验课程版本，避免旧内容被当作新结果保存。
-- 出题与反馈的进一步质量约束见[题面与反馈语义](docs/practice-prompt-and-feedback-20261121.md)：题干直接询问知识点，字幕用于可回看的证据；未作答、可靠评分、需复核和来源更新分别呈现。旧练习不自动改写。
-- 最新验收见[任务可控、课程依据与真实模型测试](docs/product-acceptance-20261120.md)：已知练习任务可停止、活动任务完整分页、简答逐点评分依据复核、B站共享冷却，以及使用合成资料的真实模型小样本。上线状态与测试边界单独说明。
-- 最新前端结构改版见[纸本学习空间重构与验收](docs/frontend-editorial-redesign-20261120.md)：课程书封、专注阅读、独立工具导航与统一折叠控件；保留自由分屏、草稿、引用返回、键盘及无可见滚动条。
-- [安装、硬件与 ASR 配置](docs/installation.md)：Windows NVIDIA、Windows AMD、macOS 的环境、模型与启动方式。
-
-### 源码版 MySQL
-
-本机的 `start.bat` 使用项目内的 `runtime\python.exe` 和 `runtime\mysql`，不安装或依赖 Windows MySQL 服务。脚本将数据放入项目的 `.vsummary`，缓存与临时文件放入 `.cache`，Windows 工程须位于 D 盘等非系统盘。
-
-启动时先预留 HTTP 端口，再启动私有数据库与应用；只有 `/api/health` 成功才自动打开浏览器。若端口被占用或健康检查失败，会给出错误并清理本次启动的资源，不自动杀掉其它程序。诊断与验证边界见[启动链路修复](docs/startup-reliability.md)。
-
-macOS / Apple Silicon 可按[安装说明](docs/installation.md#macos--apple-silicon)从源码运行，使用 whisper.cpp / Metal 转写；通过 `start.command` 启动本地网页和专用 MySQL。
-
-### 抖音解析
-
-抖音链接默认用 [F2](https://github.com/Johnserf-Seed/f2) 解析和下载（yt-dlp 访问抖音经常被拒绝）。整合包已自带 F2；源码版装完依赖后还要单独装一次 F2：
-
-```bat
-python -m pip install --no-deps -r requirements.nodeps.txt
+```text
+src/backend/          后端：api、agent、video_summary、practice、local、mcp 等
+src/frontend/         React 前端，workspace-ui 为独立工作区包
+extensions/           Bilibili 侧边栏浏览器扩展
+updater/              自更新器、安装状态与打包清单
+tools/                备份恢复、质量评测与发版脚本
+tests/                后端 unittest 与前端 Vitest/Playwright 测试
+docs/                 设计、验收与运维文档，索引见 docs/README.md
+runtime/              项目内 Python 与 MySQL（不入库，随安装包分发）
+.vsummary/            本机数据根（不入库）
+.cache/               本机缓存与临时文件（不入库）
 ```
 
-不想装 F2 时，可以在 `config/settings.toml` 里改回 yt-dlp：
+## 快速开始（Windows）
 
-```toml
-[external_import.douyin]
-source = "ytdlp"   # 默认 "f2"
+1. 把项目放在非系统盘（`start.bat` 会拒绝从 `C:` 启动）。
+2. 首次启动会自动把 `.env.example` 复制为 `.env`。编辑 `.env`，至少填写
+   `OPENAI_API_KEY`，以及所用模型服务的 `OPENAI_BASE_URL` 与 `OPENAI_MODEL`。
+3. 双击 `start.bat`。
+
+启动器会使用项目内 `runtime\python.exe` 与 `runtime\mysql`，不依赖系统
+Python/MySQL；数据写入 `.vsummary`，缓存写入 `.cache`，并固定 `TEMP`、`TMP`、
+pip、npm 与 HuggingFace 等缓存目录。它会先占用并检查 HTTP 端口，再启动数据库
+与应用；`/api/health` 通过后才打开浏览器（默认 `http://127.0.0.1:4173`）。
+
+更新已安装版本使用 `update.bat`；发布与版本号流程见
+[`docs/versioning.md`](docs/versioning.md)。
+
+## 配置
+
+### `.env`
+
+模型与外部服务凭据，已被 `.gitignore` 排除，不要提交。常用项：
+
+| 变量 | 说明 |
+| --- | --- |
+| `OPENAI_API_KEY` | 概括、笔记与对话使用的 OpenAI 兼容服务密钥，必填 |
+| `OPENAI_BASE_URL` / `OPENAI_MODEL` | 模型服务地址与模型名 |
+| `DASHSCOPE_API_KEY` | 仅当 ASR 选择 `aliyun_bailian` 时需要 |
+| `TAVILY_API_KEY` / `EXA_API_KEY` | 可选联网搜索；未配置时回落 Bing RSS 或模型原生搜索 |
+| `BILIBILI_COOKIE` / `YOUTUBE_COOKIE` / `DOUYIN_COOKIE` | 需要登录态的导入 |
+
+### `config/settings.toml`
+
+从 `config/settings.toml.example` 复制。控制 ASR 引擎、模型大小与精度、界面主题、
+Agent 上下文策略等；应用内设置页的修改会写回该文件。
+
+## 本地开发
+
+先停止正在运行的 `start.bat` 实例，避免两个进程共用同一份托管 MySQL 数据目录。
+
+后端（仓库根目录，使用自带运行时）：
+
+```powershell
+$env:PYTHONPATH='src'
+$root = (Get-Location).Path
+.\runtime\python.exe -m backend.api.http.server --host 127.0.0.1 --port 8001 `
+  --managed-mysql-home "$root\runtime\mysql" --managed-data-root "$root\.vsummary"
 ```
 
-两种方式都需要先在导入界面点「获取 Cookie」登录抖音。
+前端（另开终端）：
 
-## 浏览器插件
+```powershell
+npm --prefix src/frontend ci
+npm --prefix src/frontend run dev
+```
 
-cookie 提供 Chrome 浏览器插件。观看 Bilibili 视频时，可以直接在浏览器侧边栏中查看 AI 概况、章节、思维导图、知识卡片和笔记，并围绕当前视频提问。
+Vite 默认监听 `127.0.0.1:4173`，并把 `/api` 与 `/mcp` 代理到
+`http://127.0.0.1:8001`。需要 Node.js 20.19+ 或 22.12+（Vite 7 要求）。
 
-Windows 整合包解压后，插件位于 `extensions/bilibili-sidepanel`。启动 cookie 后，在 Chrome 的扩展程序页面选择“加载已解压的扩展程序”，然后选择这个文件夹即可。
+生产构建：
 
-- [浏览器插件安装与使用教程](docs/browser-extension.md)
+```powershell
+npm --prefix src/frontend run build
+```
 
-## 数据目录
+构建产物位于 `src/frontend/dist/`，由后端静态托管。
 
-- `%LOCALAPPDATA%\VSummary\blobs/`：当前版本的视频和二进制制品；设置 `VSUMMARY_DATA` 时使用指定的数据根目录
-- `videos/`、`workspace/`：旧版本的原始视频和工作产物；旧目录导入由“设置 → 应用更新 → 旧版数据迁移”启动
-- `data/models/`：本地模型文件
+## 测试
 
+```powershell
+# 后端
+$env:PYTHONPATH='src;.'
+.\runtime\python.exe -m unittest discover -s tests -p "test_*.py"
 
+# 前端
+npm --prefix src/frontend test
+npm --prefix src/frontend run verify:workspace-ui-boundary
+```
 
+## 数据与备份
 
-## 常见问题
+- 默认数据根为 `.vsummary`，可用 `--managed-data-root` 或环境变量
+  `VSUMMARY_DATA` 指定；必须是绝对路径且不在系统盘。
+- 缓存默认在 `.cache`，可用 `VSUMMARY_CACHE` 指定。
+- 备份与恢复优先使用应用内“完整备份与恢复”向导，或
+  `tools/workspace_backup.py` 与 `tools/workspace_recovery.py`。恢复前会校验
+  应用版本、归档完整性、容量与目标位置；详见
+  [`docs/workspace-recovery-guide.md`](docs/workspace-recovery-guide.md)。
 
-常见问题见 [docs/questions.md](docs/questions.md)。
-## 沟通和联系
-- QQ群:点击链接加入群聊【vsummary交流沟通群】：https://qm.qq.com/q/nxKBApDVF
+## 文档与发布
 
-<img src="./assets/qq-group-qrcode.jpg" width="240" alt="vsummary 交流群二维码" />
+- 文档索引：[`docs/README.md`](docs/README.md)
+- 版本与发布：[`docs/versioning.md`](docs/versioning.md)。`VERSION` 是唯一版本来源，
+  使用 `tools/release_version.py check|bump` 校验与升级。
+- 路线图：[`docs/roadmap-status-20261202.md`](docs/roadmap-status-20261202.md)
+
+## 上游与许可证
+
+本项目基于 [alpha03123/vsummary](https://github.com/alpha03123/vsummary)，
+遵循 Apache License 2.0，见 [`LICENSE`](LICENSE)。
