@@ -22,8 +22,8 @@ cookie 是 [VSummary](https://github.com/alpha03123/vsummary) 的本地优先分
 
 导入一段视频或一个系列后，cookie 会在本机完成转写、AI 概括、章节拆分、
 思维导图、知识卡片和笔记，并支持围绕内容对话与学习检验。原始视频、转写、
-笔记与检索索引都保存在本地目录；除你显式配置的模型与转写服务外，内容不会
-上传到第三方平台。
+笔记与检索索引都保存在本地目录；除模型调用、云端转写以及你启用的导入/联网
+搜索等联网功能外，内容不会上传到第三方平台。
 
 ## 主要功能
 
@@ -31,7 +31,7 @@ cookie 是 [VSummary](https://github.com/alpha03123/vsummary) 的本地优先分
 - **本地转写**：faster-whisper（GPU/CPU）、whisper.cpp、阿里云百炼；可选 AI 字幕预处理。
 - **内容整理**：AI 概括、章节与关键结论、思维导图、知识卡片、课堂笔记，引用可跳回原视频。
 - **对话检索**：在单个视频或整个系列范围内提问，回答带来源编号。
-- **学习检验**：单选、多选、简答与混合模式；两阶段评阅、成对金标准、本人核对清单。
+- **学习检验**：单选、多选、简答与混合模式；两阶段评阅、成对评测草案（待人工核定）、本人核对清单。
 - **备份与恢复**：完整工作区冷备、非系统盘预检、恢复演练；不做未校验的覆盖恢复。
 - **自动化与扩展**：MCP 工具供 AI 助手创建系列、导入媒体、跟踪进度并导出 Markdown；
   B 站侧边栏浏览器扩展可直接查看当前视频的概括、导图、知识卡片与笔记。
@@ -51,7 +51,7 @@ cookie 是 [VSummary](https://github.com/alpha03123/vsummary) 的本地优先分
 ## 目录结构
 
 ```text
-src/backend/          后端：api、agent、video_summary、practice、local、mcp 等
+src/backend/          后端：api、agent、video_summary（含 practice）、local、mcp 等
 src/frontend/         React 前端，workspace-ui 为独立工作区包
 extensions/           Bilibili 侧边栏浏览器扩展
 updater/              自更新器、安装状态与打包清单
