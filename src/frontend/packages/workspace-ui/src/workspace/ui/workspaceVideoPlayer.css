@@ -24,7 +24,9 @@
   border-radius: 8px 8px 0 0;
 }
 
-.workspace-video-player > .workspace-video-controls {
+.workspace-video-player > .workspace-video-controls,
+.workspace-video-player > .workspace-video-status,
+.workspace-video-player > .workspace-video-error {
   width: min(100%, max(16rem, calc((100cqh - var(--player-control-height)) * 16 / 9)));
 }
 
@@ -45,7 +47,9 @@
 }
 
 /* Safari < 16.0 (e.g. iPadOS 15.x) lacks container query length units (cqw/cqh);
-   without this fallback, .workspace-video-stage and .workspace-video-frame collapse to 0x0. */
+   without this fallback, .workspace-video-stage and .workspace-video-frame collapse to 0x0.
+   Prefer aspect-ratio + max-height:100% (Safari 15+) so wide/short split panes never clip
+   native video controls; fall back to scrollable padding-top 16:9 only when aspect-ratio is absent. */
 @supports not (width: 1cqw) {
   .workspace-video-player,
   .workspace-video-player > .workspace-video-stage {
@@ -53,6 +57,8 @@
   }
 
   .workspace-video-player > .workspace-video-stage {
+    flex: 0 0 auto;
+    width: 100%;
     height: auto;
     min-height: 0;
   }
@@ -63,7 +69,24 @@
     padding-top: 56.25%;
   }
 
-  .workspace-video-player > .workspace-video-controls {
+  @supports (aspect-ratio: 16 / 9) {
+    .workspace-video-player > .workspace-video-stage {
+      flex: 0 1 auto;
+      max-height: calc(100% - var(--player-control-height));
+    }
+
+    .workspace-video-player .workspace-video-frame {
+      height: auto;
+      max-width: 100%;
+      max-height: 100%;
+      padding-top: 0;
+      aspect-ratio: 16 / 9;
+    }
+  }
+
+  .workspace-video-player > .workspace-video-controls,
+  .workspace-video-player > .workspace-video-status,
+  .workspace-video-player > .workspace-video-error {
     width: 100%;
   }
 }

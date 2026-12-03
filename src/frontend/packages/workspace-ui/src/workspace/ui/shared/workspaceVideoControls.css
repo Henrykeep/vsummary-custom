@@ -2,6 +2,8 @@
 .workspace-video-controls-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem; padding: .25rem; border: 1px solid rgb(var(--line)); border-radius: .5rem; background: rgb(var(--surface)); }
 .workspace-video-step-controls { display: flex; align-items: center; gap: .15rem; }
 .workspace-video-step-controls > button, .workspace-video-rate-trigger { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-height: 2.5rem; padding: .4rem .5rem; border-radius: .35rem; color: rgb(var(--subtle)); font-size: .78rem; white-space: nowrap; }
+.workspace-video-step-controls > button.workspace-video-play-toggle { color: rgb(var(--strong)); font-weight: 500; padding-inline: .6rem; }
+.workspace-video-step-controls > button.workspace-video-play-toggle[aria-pressed="true"] { color: rgb(var(--workspace-accent-color)); background: rgb(var(--workspace-accent-color) / .08); }
 .workspace-video-rate-trigger strong { min-width: 1.8rem; font-weight: 500; color: rgb(var(--strong)); font-variant-numeric: tabular-nums; }
 .workspace-video-step-controls > button:hover:not(:disabled), .workspace-video-rate-trigger:hover, .workspace-video-rate-trigger[aria-expanded="true"] { color: rgb(var(--strong)); background: rgb(var(--sunken)); }
 .workspace-video-step-controls > button:disabled { cursor: not-allowed; opacity: .4; }
