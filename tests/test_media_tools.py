@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -202,7 +203,7 @@ class BrowserPreviewPersistenceTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.source_path = self.root / "source.mp4"
         self.source_path.write_bytes(b"front:av1")
-        self.engine = create_engine("sqlite://")
+        self.engine = create_engine(f"sqlite:///{self.root / 'workspace.db'}")
         self.addCleanup(self.engine.dispose)
         event.listen(self.engine, "connect", lambda connection, _: connection.execute("PRAGMA foreign_keys=ON"))
         Base.metadata.create_all(self.engine)
@@ -221,8 +222,12 @@ class BrowserPreviewPersistenceTests(unittest.TestCase):
         self.media = Mock(spec=media_tools.FfmpegMediaProcessor)
         self.media.needs_browser_playback_optimization.side_effect = lambda path: path.read_bytes().startswith(b"tail:")
         self.media.needs_browser_playback_transcode.side_effect = lambda path: path.read_bytes().endswith((b":av1", b":hevc"))
+        self.media.needs_browser_preview_optimization.side_effect = lambda path: (
+            path.read_bytes().startswith((b"tail:", b"large:")) or
+            path.read_bytes().endswith((b":av1", b":hevc"))
+        )
 
-        def prepare(path, *, allow_transcode=False):
+        def prepare(path, *, allow_transcode=False, optimize_startup=False):
             codec = b"h264" if allow_transcode else path.read_bytes().split(b":")[-1]
             path.write_bytes(b"front:" + codec)
             return path
@@ -318,6 +323,133 @@ class BrowserPreviewPersistenceTests(unittest.TestCase):
         result = self.workspace.get_video_preview_source("series", "video")
         self.assertEqual(result.source_path, self.source_path)
         self.media.ensure_browser_playable_mp4.assert_not_called()
+
+    def test_large_h264_preview_is_remuxed_without_reencoding_av1_source(self):
+        self.source_path.write_bytes(b"large:h264")
+        legacy = self.seed_legacy_preview()
+        self.source_path.write_bytes(b"front:av1")
+        prepared_inputs = []
+        prepare = self.media.ensure_browser_playable_mp4.side_effect
+
+        def record_input(path, **options):
+            prepared_inputs.append(path.read_bytes())
+            self.assertTrue(options["optimize_startup"])
+            return prepare(path, **options)
+
+        self.media.ensure_browser_playable_mp4.side_effect = record_input
+        result = self.workspace.get_video_preview_source("series", "video")
+        self.assertEqual(prepared_inputs, [b"large:h264"])
+        self.assertEqual(result.source_path.read_bytes(), b"front:h264")
+        self.assertEqual(self.blobs.read_path(legacy).read_bytes(), b"large:h264")
+        self.assertEqual(self.source_path.read_bytes(), b"front:av1")
+        self.assertEqual(self.workspace.get_video_preview_source("series", "video").source_path, result.source_path)
+        self.assertEqual(len(prepared_inputs), 1)
+
+    def test_concurrent_preview_requests_publish_only_once(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _: self.workspace.get_video_preview_source("series", "video"), range(4)))
+        self.assertEqual(len({result.source_path for result in results}), 1)
+        self.assertEqual(self.media.ensure_browser_playable_mp4.call_count, 1)
+        with self.sessions() as session:
+            self.assertEqual(len(session.scalars(select(Artifact)).all()), 1)
+        self.assertEqual(self.source_path.read_bytes(), b"front:av1")
+
+
+class BrowserPreviewLayoutTests(unittest.TestCase):
+    def setUp(self):
+        TEST_ROOT.mkdir(parents=True, exist_ok=True)
+        self.directory = tempfile.TemporaryDirectory(dir=TEST_ROOT, prefix="layout-")
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
+    @staticmethod
+    def fake_run(command, **_kwargs):
+        Path(command[-1]).write_bytes(b"mp4")
+        return SimpleNamespace(returncode=0, stdout="", stderr=b"")
+
+    @staticmethod
+    def box(kind, payload=b""):
+        return (len(payload) + 8).to_bytes(4, "big") + kind + payload
+
+    def video_with_boxes(self, *boxes):
+        video = self.root / "layout.mp4"
+        video.write_bytes(self.box(b"ftyp", b"isom") + b"".join(boxes))
+        return video
+
+    def test_large_front_or_tail_index_needs_small_startup_preview(self):
+        processor = media_tools.FfmpegMediaProcessor()
+        moov = self.box(b"moov", b"x" * media_tools._MAX_PREVIEW_INDEX_BYTES)
+        mdat = self.box(b"mdat", b"media")
+        with patch.object(media_tools, "_cached_video_codec", return_value="h264"):
+            for boxes in ((moov, mdat), (mdat, moov)):
+                with self.subTest(front=boxes[0] is moov):
+                    video = self.video_with_boxes(*boxes)
+                    self.assertTrue(processor.needs_browser_preview_optimization(video))
+                    with patch.object(media_tools.subprocess, "run", side_effect=self.fake_run) as run:
+                        processor.ensure_browser_playable_mp4(video, optimize_startup=True)
+                    command = run.call_args.args[0]
+                    self.assertIn("copy", command)
+                    self.assertNotIn("libx264", command)
+                    self.assertIn(media_tools._INDEXED_FRAGMENT_FLAGS, command)
+
+    def test_indexed_fragmented_preview_is_reused_but_import_still_remuxes(self):
+        video = self.video_with_boxes(self.box(b"moov"), self.box(b"sidx"), self.box(b"moof"), self.box(b"mdat", b"media"))
+        processor = media_tools.FfmpegMediaProcessor()
+        before = video.read_bytes()
+        with patch.object(media_tools, "_cached_video_codec", return_value="h264"), \
+                patch.object(media_tools.subprocess, "run", side_effect=self.fake_run) as run:
+            self.assertFalse(processor.needs_browser_preview_optimization(video))
+            processor.ensure_browser_playable_mp4(video, allow_transcode=True, optimize_startup=True)
+            run.assert_not_called()
+            self.assertEqual(video.read_bytes(), before)
+            self.assertTrue(processor.needs_browser_playback_optimization(video))
+            processor.ensure_browser_playable_mp4(video)
+            self.assertIn("+faststart", run.call_args.args[0])
+            self.assertIn("copy", run.call_args.args[0])
+
+    def test_unindexed_fragments_need_an_index_for_seeking(self):
+        video = self.video_with_boxes(self.box(b"moov"), self.box(b"moof"), self.box(b"mdat", b"media"))
+        processor = media_tools.FfmpegMediaProcessor()
+        with patch.object(media_tools, "_cached_video_codec", return_value="h264"), \
+                patch.object(media_tools.subprocess, "run", side_effect=self.fake_run) as run:
+            self.assertTrue(processor.needs_browser_preview_optimization(video))
+            processor.ensure_browser_playable_mp4(video, optimize_startup=True)
+        self.assertIn(media_tools._INDEXED_FRAGMENT_FLAGS, run.call_args.args[0])
+
+    def test_small_faststart_h264_does_not_require_fragmentation(self):
+        video = self.video_with_boxes(self.box(b"moov"), self.box(b"mdat", b"media"))
+        processor = media_tools.FfmpegMediaProcessor()
+        with patch.object(media_tools, "_cached_video_codec", return_value="h264"), \
+                patch.object(media_tools.subprocess, "run") as run:
+            self.assertFalse(processor.needs_browser_preview_optimization(video))
+            processor.ensure_browser_playable_mp4(video, allow_transcode=True, optimize_startup=True)
+        run.assert_not_called()
+
+    def test_new_av1_and_hevc_previews_get_indexed_fragments(self):
+        processor = media_tools.FfmpegMediaProcessor()
+        for codec in ("av1", "hevc"):
+            video = self.video_with_boxes(self.box(b"moov"), self.box(b"mdat", b"media"))
+            with self.subTest(codec=codec), \
+                    patch.object(media_tools, "_cached_video_codec", return_value=codec), \
+                    patch.object(media_tools.subprocess, "run", side_effect=self.fake_run) as run:
+                processor.ensure_browser_playable_mp4(video, allow_transcode=True, optimize_startup=True)
+            self.assertIn("libx264", run.call_args.args[0])
+            self.assertIn(media_tools._INDEXED_FRAGMENT_FLAGS, run.call_args.args[0])
+
+    def test_failed_index_rebuild_preserves_original(self):
+        video = self.video_with_boxes(self.box(b"moov", b"x" * media_tools._MAX_PREVIEW_INDEX_BYTES), self.box(b"mdat"))
+        original = video.read_bytes()
+
+        def fail(command, **_kwargs):
+            Path(command[-1]).write_bytes(b"partial")
+            return SimpleNamespace(returncode=1, stderr=b"remux failed")
+
+        with patch.object(media_tools.subprocess, "run", side_effect=fail), \
+                self.assertLogs(media_tools.LOGGER, level="ERROR"), \
+                self.assertRaises(media_tools.subprocess.CalledProcessError):
+            media_tools.FfmpegMediaProcessor().ensure_browser_playable_mp4(video, optimize_startup=True)
+        self.assertEqual(video.read_bytes(), original)
+        self.assertEqual(list(self.root.iterdir()), [video])
 
 
 if __name__ == "__main__":

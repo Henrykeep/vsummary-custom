@@ -283,7 +283,12 @@ class SqlVideoWorkspace:
         with self._preview_lock(video_id):
             preview_path = self._materialize_browser_preview(video_id)
             if preview_path is None or self._needs_preview_rebuild(preview_path):
-                preview_path = self._create_browser_preview(video_id, source.source_path, allow_transcode=True)
+                # Reuse an already transcoded preview when only its index needs
+                # rebuilding; never encode the AV1 original for a second time.
+                preparation_source = preview_path if preview_path is not None and not self._media_processor.needs_browser_playback_transcode(preview_path) else source.source_path
+                preview_path = self._create_browser_preview(
+                    video_id, preparation_source, allow_transcode=True, optimize_startup=True,
+                )
         return VideoSourceDTO(
             series_id=source.series_id,
             video_id=source.video_id,
@@ -984,21 +989,23 @@ class SqlVideoWorkspace:
             self._create_browser_preview(video_id, source_path)
 
     @contextmanager
-    def _optimized_media_copy(self, video_id: str, source_path: Path, *, allow_transcode: bool = False) -> Iterator[Path]:
+    def _optimized_media_copy(self, video_id: str, source_path: Path, *, allow_transcode: bool = False, optimize_startup: bool = False) -> Iterator[Path]:
         """Optimize a private copy; never write through a source hard link."""
         staging_dir = self._cache_root / "preview-staging" / video_id
         staging_dir.mkdir(parents=True, exist_ok=True)
         preview_path = staging_dir / f".{uuid4().hex}.preview{source_path.suffix.lower()}"
         try:
             shutil.copyfile(source_path, preview_path)
-            self._media_processor.ensure_browser_playable_mp4(preview_path, allow_transcode=allow_transcode)
+            self._media_processor.ensure_browser_playable_mp4(
+                preview_path, allow_transcode=allow_transcode, optimize_startup=optimize_startup,
+            )
             yield preview_path
         finally:
             preview_path.unlink(missing_ok=True)
 
-    def _create_browser_preview(self, video_id: str, source_path: Path, *, allow_transcode: bool = False) -> Path:
+    def _create_browser_preview(self, video_id: str, source_path: Path, *, allow_transcode: bool = False, optimize_startup: bool = False) -> Path:
         """Persist one preview and serve it directly from the object store."""
-        with self._optimized_media_copy(video_id, source_path, allow_transcode=allow_transcode) as preview_path:
+        with self._optimized_media_copy(video_id, source_path, allow_transcode=allow_transcode, optimize_startup=optimize_startup) as preview_path:
             reference = self._commit_browser_preview(video_id, preview_path)
         return self._blobs.read_path(reference)
 
@@ -1068,10 +1075,8 @@ class SqlVideoWorkspace:
             return self._preview_locks.setdefault(video_id, Lock())
 
     def _needs_preview_rebuild(self, source_path: Path) -> bool:
-        """Preview requests also need a rebuild when Safari cannot decode the codec."""
-        if self._media_processor.needs_browser_playback_optimization(source_path):
-            return True
-        return self._media_processor.needs_browser_playback_transcode(source_path)
+        """Preview requests account for both codec support and startup index size."""
+        return self._media_processor.needs_browser_preview_optimization(source_path)
 
     def get_video_knowledge_cards(self, series_id: str, video_id: str) -> VideoKnowledgeCardsDTO | None:
         with self._sessions() as session:

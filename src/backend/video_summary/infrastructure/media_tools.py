@@ -12,6 +12,7 @@ from functools import lru_cache
 import logging
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 from uuid import uuid4
 
 from backend.video_summary.generation.cancellation import GenerationCancellationContext, ProcessHandle
@@ -22,6 +23,15 @@ from backend.shared.subprocess_flags import no_window_flags
 LOGGER = logging.getLogger(__name__)
 
 _BROWSER_VIDEO_CODECS = frozenset({"h264"})
+_MAX_PREVIEW_INDEX_BYTES = 256 * 1024
+_INDEXED_FRAGMENT_FLAGS = "+frag_keyframe+delay_moov+default_base_moof+global_sidx"
+
+
+class _Mp4PlaybackLayout(NamedTuple):
+    faststart: bool | None
+    moov_bytes: int = 0
+    fragmented: bool = False
+    indexed_fragments: bool = False
 
 
 class FfmpegMediaProcessor:
@@ -199,15 +209,25 @@ class FfmpegMediaProcessor:
             raise RuntimeError(f"ffmpeg 未生成截图：{output_path.name}")
         return output_path
 
-    def ensure_browser_playable_mp4(self, video_path: Path, *, allow_transcode: bool = False) -> Path:
+    def ensure_browser_playable_mp4(
+        self, video_path: Path, *, allow_transcode: bool = False, optimize_startup: bool = False,
+    ) -> Path:
         """将 MP4 整理为浏览器可直接播放的文件。
 
         默认只将尾部索引或碎片化 MP4 无损重封装。派生浏览器预览可显式开启
         ``allow_transcode``，将 AV1 / HEVC 等编码转换为兼容旧版 Safari 的
         H.264 + AAC。调用方必须传入独立副本；处理成功后原子替换该副本。
+        ``optimize_startup`` 仅用于派生预览，将大索引改为带全局定位索引的
+        单文件分片 MP4，避免起播前下载整个课程的逐帧索引。
         """
         transcode = allow_transcode and self.needs_browser_playback_transcode(video_path)
-        if not transcode and not self.needs_browser_playback_optimization(video_path):
+        layout = _mp4_playback_layout(video_path) if optimize_startup else None
+        if layout is not None and layout.indexed_fragments and not transcode:
+            return video_path
+        fragment = layout is not None and (
+            transcode or layout.fragmented or layout.moov_bytes > _MAX_PREVIEW_INDEX_BYTES
+        )
+        if not transcode and not fragment and not self.needs_browser_playback_optimization(video_path):
             return video_path
 
         temporary_path = video_path.with_name(
@@ -244,7 +264,7 @@ class FfmpegMediaProcessor:
                 else ["-map", "0", "-c", "copy"]
             ),
             "-movflags",
-            "+faststart",
+            _INDEXED_FRAGMENT_FLAGS if fragment else "+faststart",
             str(temporary_path),
         ]
         try:
@@ -281,6 +301,17 @@ class FfmpegMediaProcessor:
             return False
         codec = _cached_video_codec(video_path)
         return codec is not None and codec not in _BROWSER_VIDEO_CODECS
+
+    def needs_browser_preview_optimization(self, video_path: Path) -> bool:
+        """派生预览接受可定位分片；原件导入仍使用无损 faststart 判定。"""
+        if video_path.suffix.lower() not in {".mp4", ".m4v", ".mov"}:
+            return False
+        layout = _mp4_playback_layout(video_path)
+        if not layout.indexed_fragments and (
+            layout.faststart is False or layout.moov_bytes > _MAX_PREVIEW_INDEX_BYTES
+        ):
+            return True
+        return self.needs_browser_playback_transcode(video_path)
 
     @staticmethod
     def _has_audio_stream(video_path: Path) -> bool:
@@ -412,9 +443,18 @@ def _raise_ffmpeg_failure(
 
 def _is_browser_playable_mp4(video_path: Path) -> bool | None:
     """判断 MP4 是否有位于媒体数据前的完整索引；非 ISO BMFF 返回 ``None``。"""
+    return _mp4_playback_layout(video_path).faststart
+
+
+def _mp4_playback_layout(video_path: Path) -> _Mp4PlaybackLayout:
+    """Read top-level box headers only; never load a full sample table or media data."""
     file_size = video_path.stat().st_size
     offset = 0
     has_front_moov = False
+    moov_bytes = 0
+    fragmented = False
+    has_front_sidx = False
+    media_seen = False
     with video_path.open("rb") as handle:
         while offset + 8 <= file_size:
             handle.seek(offset)
@@ -425,18 +465,28 @@ def _is_browser_playable_mp4(video_path: Path) -> bool | None:
             if box_size == 1:
                 extended_size = handle.read(8)
                 if len(extended_size) != 8:
-                    return None
+                    return _Mp4PlaybackLayout(None)
                 box_size = int.from_bytes(extended_size, "big")
                 header_size = 16
             elif box_size == 0:
                 box_size = file_size - offset
             if box_size < header_size or offset + box_size > file_size:
-                return None
+                return _Mp4PlaybackLayout(None)
             if box_type == b"moof":
-                return False
+                fragmented = True
             if box_type == b"moov":
+                if media_seen:
+                    return _Mp4PlaybackLayout(False, box_size, fragmented)
                 has_front_moov = True
+                moov_bytes += box_size
+            if box_type == b"sidx" and not fragmented:
+                has_front_sidx = True
             if box_type == b"mdat":
-                return has_front_moov
+                if has_front_moov or fragmented:
+                    return _Mp4PlaybackLayout(
+                        has_front_moov and not fragmented, moov_bytes, fragmented,
+                        has_front_moov and has_front_sidx and fragmented,
+                    )
+                media_seen = True
             offset += box_size
-    return has_front_moov if has_front_moov else None
+    return _Mp4PlaybackLayout(False if fragmented or media_seen else True if has_front_moov else None, moov_bytes, fragmented)
