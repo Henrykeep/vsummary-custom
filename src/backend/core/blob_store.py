@@ -43,7 +43,7 @@ class BlobStore(Protocol):
 
     def open(self, reference: BlobReference) -> BinaryIO: ...
 
-    def read_path(self, reference: BlobReference) -> Path:
+    def read_path(self, reference: BlobReference, *, reuse_verified: bool = False) -> Path:
         """Return a verified local object path for consumers that only read media."""
         ...
 

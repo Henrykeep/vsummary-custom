@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 from uuid import uuid4
@@ -166,11 +167,14 @@ class FileBlobStore:
             temporary.unlink(missing_ok=True)
         return target
 
-    def read_path(self, reference: BlobReference) -> Path:
+    def read_path(self, reference: BlobReference, *, reuse_verified: bool = False) -> Path:
         """Read committed media in place without creating a second full-size file."""
         path = self._object_path(reference.key)
         if not path.is_file():
             raise BlobStoreError(f"Committed blob does not exist: {path}")
+        if reuse_verified:
+            _verify_file_version(str(path.resolve()), reference, _file_version(path))
+            return path
         actual = _stat_file(path, reference.content_type)
         if (actual.sha256, actual.byte_size) != (reference.sha256, reference.byte_size):
             raise BlobStoreError("Committed blob checksum does not match its recorded value.")
@@ -202,6 +206,20 @@ class FileBlobStore:
     def _object_path(self, object_key: str) -> Path:
         parts = _safe_object_key_parts(object_key)
         return self._objects_root.joinpath(*parts)
+
+
+def _file_version(path: Path) -> tuple[int, ...]:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@lru_cache(maxsize=64)
+def _verify_file_version(path: str, reference: BlobReference, version: tuple[int, ...]) -> None:
+    actual = _stat_file(Path(path), reference.content_type)
+    if _file_version(Path(path)) != version:
+        raise BlobStoreError("Committed blob changed during verification.")
+    if (actual.sha256, actual.byte_size) != (reference.sha256, reference.byte_size):
+        raise BlobStoreError("Committed blob checksum does not match its recorded value.")
 
 
 def _stat_file(path: Path, content_type: str, *, key: str | None = None) -> BlobReference:

@@ -439,6 +439,13 @@ async def proxy(request: Request, path: str) -> Response:
         )
 
     cache_redirect = request.headers.get(CACHE_REDIRECT_HEADER)
+    media_parts = request.url.path.split("/")
+    versioned_media = (len(media_parts) == 6 and media_parts[:3] == ["", "api", "videos"]
+                       and media_parts[5] in {"preview", "preview.m3u8"})
+    versions = request.query_params.getlist("sha256") if versioned_media else []
+    version = versions[0] if versions else None
+    if versions and (len(versions) != 1 or len(version) != 64 or any(c not in "0123456789abcdef" for c in version)):
+        return Response(status_code=400, content="Invalid preview version.", headers={"Cache-Control": "no-store"})
     if cache_redirect is not None:
         expected_target = CACHED_MEDIA_TARGETS.get(request.url.path)
         if (
@@ -450,16 +457,18 @@ async def proxy(request: Request, path: str) -> Response:
                 content="Invalid internal media redirect.",
                 headers={"Cache-Control": "no-store"},
             )
-        response = Response(
-            status_code=200,
-            headers={
-                "Cache-Control": "no-store",
-                "X-Accel-Redirect": cache_redirect,
-            },
-        )
-        if _basic_authorized(request):
-            return _issue_session_cookie(request, response)
-        return response
+        cached = next(item for item in CACHED_MEDIA_MANIFEST if item.media_path == request.url.path)
+        if version is None or version == cached.sha256:
+            response = Response(
+                status_code=200,
+                headers={
+                    "Cache-Control": "no-store",
+                    "X-Accel-Redirect": cache_redirect,
+                },
+            )
+            if _basic_authorized(request):
+                return _issue_session_cookie(request, response)
+            return response
 
     headers = {
         name: value

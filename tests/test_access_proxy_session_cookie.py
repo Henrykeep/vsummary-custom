@@ -208,6 +208,50 @@ class AccessProxySessionCookieTests(unittest.TestCase):
         response = self.http.get("/", headers=_basic_header())
         self.assertEqual(response.status_code, 200)
 
+    def test_versioned_cached_ranges_require_matching_manifest_and_auth(self):
+        cached = access_proxy.CACHED_MEDIA_MANIFEST[0]
+        url = cached.media_path + "?sha256=" + cached.sha256
+        headers = {access_proxy.CACHE_REDIRECT_HEADER: cached.internal_path, "Range": "bytes=0-1"}
+        self.assertEqual(self.http.get(url, headers=headers).status_code, 401)
+        token = access_proxy._session_token(PASSWORD, int(time.time()) + 600)
+        cookie = {access_proxy.SESSION_COOKIE: token}
+        response = self.http.get(url, headers=headers, cookies=cookie)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["x-accel-redirect"], cached.internal_path)
+        for query in ["sha256=bad", f"sha256={cached.sha256}&sha256={cached.sha256}"]:
+            response = self.http.get(cached.media_path + "?" + query, headers=headers, cookies=cookie)
+            self.assertEqual(response.status_code, 400)
+            self.assertNotIn("x-accel-redirect", response.headers)
+
+    def test_new_preview_version_falls_through_with_range_and_without_internal_marker(self):
+        cached = access_proxy.CACHED_MEDIA_MANIFEST[0]
+        seen = []
+
+        def capture(request):
+            seen.append(request)
+            return httpx.Response(409, content=b"Preview version changed")
+
+        client = httpx.AsyncClient(transport=_StubTransport(capture))
+        self.app.state.http_client = client
+        query = "sha256=" + "f" * 64 + "&reload=2"
+        headers = {**_basic_header(), access_proxy.CACHE_REDIRECT_HEADER: cached.internal_path,
+                   "Range": "bytes=8-15", "If-Range": '"old"'}
+        response = self.http.get(cached.media_path + "?" + query, headers=headers)
+        asyncio.run(client.aclose())
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("x-accel-redirect", response.headers)
+        self.assertEqual(str(seen[0].url).split("?", 1)[1], query)
+        self.assertEqual(seen[0].headers["range"], "bytes=8-15")
+        self.assertEqual(seen[0].headers["if-range"], '"old"')
+        for name in ("authorization", access_proxy.CACHE_REDIRECT_HEADER, "cookie"):
+            self.assertNotIn(name, seen[0].headers)
+
+    def test_hls_playlist_uses_the_same_cookie_authentication(self):
+        url = "/api/videos/series/video/preview.m3u8"
+        self.assertEqual(self.http.get(url).status_code, 401)
+        token = access_proxy._session_token(PASSWORD, int(time.time()) + 600)
+        self.assertEqual(self.http.get(url, cookies={access_proxy.SESSION_COOKIE: token}).status_code, 200)
+
     def test_cached_media_manifest_is_exact_and_within_capacity(self):
         expected_manifest = (
             (

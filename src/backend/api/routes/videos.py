@@ -51,6 +51,8 @@ from backend.api.schemas.responses import (
 from backend.api.schemas.sse import stream_progress_events
 from backend.bilibili.ytdlp_bilibili import build_video_download_task_id
 from backend.video_summary.infrastructure.video_summary_runtime import AsrModelNotReadyError
+from backend.video_summary.infrastructure.browser_hls import inspect_hls_preview, UnsupportedHlsPreview
+from backend.core.blob_store import BlobStoreError
 from backend.video_summary.infrastructure.persistence.control_plane_repository import (
     AiSummaryActiveConflictError, AiSummaryRequestConflictError, ControlPlaneConflictError,
 )
@@ -1079,8 +1081,38 @@ def get_video_tools(series_id: str, video_id: str, container: WorkspaceServicesD
     return VideoWorkspaceToolsResponse.from_model(video_tools)
 
 
-@router.get("/api/videos/{series_id}/{video_id}/preview")
-def preview_video(series_id: str, video_id: str, container: WorkspaceServicesDep) -> FileResponse:
+def _preview_sha(request: Request) -> str | None:
+    values = request.query_params.getlist("sha256")
+    if not values:
+        return None
+    if len(values) != 1 or len(values[0]) != 64 or any(c not in "0123456789abcdef" for c in values[0]):
+        raise HTTPException(status_code=400, detail="Invalid preview version")
+    return values[0]
+
+
+@router.api_route("/api/videos/{series_id}/{video_id}/preview.m3u8", methods=["GET", "HEAD"])
+def preview_video_hls(series_id: str, video_id: str, request: Request, container: WorkspaceServicesDep) -> Response:
+    """A VOD playlist referring to the same authenticated, versioned MP4 bytes."""
+    requested_sha = _preview_sha(request)
+    try:
+        preview = container.linked_series_workspace.get_indexed_preview(series_id, video_id)
+        if preview is None:
+            raise HTTPException(status_code=404, detail="HLS preview unavailable; use MP4")
+        path, sha = preview
+        if requested_sha is not None and requested_sha != sha:
+            raise HTTPException(status_code=409, detail="Preview version changed; reload the playlist")
+        playlist = inspect_hls_preview(path).playlist(f"preview?sha256={sha}")
+    except UnsupportedHlsPreview as error:
+        raise HTTPException(status_code=404, detail="HLS preview unavailable; use MP4") from error
+    except (BlobStoreError, OSError) as error:
+        raise HTTPException(status_code=503, detail="Preview temporarily unavailable") from error
+    return Response(content=playlist if request.method == "GET" else b"",
+                    media_type="application/vnd.apple.mpegurl",
+                    headers={"Cache-Control": "private, no-store", "Content-Length": str(len(playlist.encode("utf-8")))})
+
+
+@router.api_route("/api/videos/{series_id}/{video_id}/preview", methods=["GET", "HEAD"])
+def preview_video(series_id: str, video_id: str, request: Request, container: WorkspaceServicesDep) -> FileResponse:
     """GET /api/videos/{series_id}/{video_id}/preview — 获取视频源文件用于浏览器预览。
 
     Args:
@@ -1094,6 +1126,17 @@ def preview_video(series_id: str, video_id: str, container: WorkspaceServicesDep
     Raises:
         HTTPException(404): 视频不存在。
     """
+    sha = _preview_sha(request)
+    if sha is not None:
+        try:
+            preview = container.linked_series_workspace.get_indexed_preview(series_id, video_id)
+        except (BlobStoreError, OSError) as error:
+            raise HTTPException(status_code=503, detail="Preview temporarily unavailable") from error
+        if preview is None or preview[1] != sha:
+            raise HTTPException(status_code=409, detail="Preview version changed; reload the playlist")
+        # Published SHA paths are never overwritten by the application. Holding
+        # this exact artifact path keeps a concurrent new publication separate.
+        return FileResponse(preview[0], media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
     source = container.linked_series_workspace.get_video_preview_source(series_id, video_id)
     if source is None:
         raise HTTPException(status_code=404, detail=f"未找到该视频，可能尚未下载：{series_id}/{video_id}")

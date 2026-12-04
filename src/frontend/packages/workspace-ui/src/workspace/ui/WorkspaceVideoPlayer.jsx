@@ -55,6 +55,25 @@ function buildReloadVideoSource(source, reloadToken) {
   return `${pathname}${nextQuery ? `?${nextQuery}` : ""}${hash ? `#${hash}` : ""}`;
 }
 
+function sameOriginMediaUrl(source) {
+  if (typeof source !== "string" || !source.trim() || typeof window === "undefined") return null;
+  try {
+    const url = new URL(source, window.location.href);
+    return ["http:", "https:"].includes(url.protocol) && url.origin === window.location.origin && !url.username && !url.password
+      ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function nativeHlsPreviewSource(source) {
+  const url = sameOriginMediaUrl(source);
+  if (!url || !/^\/api\/videos\/[^/]+\/[^/]+\/preview$/.test(url.pathname)) return null;
+  if (!document.createElement("video").canPlayType("application/vnd.apple.mpegurl")) return null;
+  url.pathname += ".m3u8";
+  return url.href;
+}
+
 export function WorkspaceVideoPlayer({
   videoSource,
   subtitleSource = null,
@@ -81,17 +100,28 @@ export function WorkspaceVideoPlayer({
   const resumedVideoSourceRef = useRef(null);
   const lastKnownTimeRef = useRef(null);
   const retryResumeRef = useRef(null);
+  const appliedSeekRef = useRef(null);
+  const cancelledSeekRef = useRef(null);
+  const playbackIntentRef = useRef(null);
+  const fallbackPausedVideoRef = useRef(null);
+  const hlsFallbackRef = useRef(null);
   const loadingTimersRef = useRef({ hint: 0, slow: 0 });
   const [reloadState, setReloadState] = useState(() => ({ source: videoSource, token: 0 }));
+  const [hlsFallbackSource, setHlsFallbackSource] = useState(null);
   const [mediaError, setMediaError] = useState(null);
+  const [playbackBlocked, setPlaybackBlocked] = useState(false);
   const [loadingPhase, setLoadingPhase] = useState("idle");
   const isAudioSource = videoSourceType === "audio";
+  const directVideoUrl = useMemo(() => isAudioSource ? null : sameOriginMediaUrl(videoSource)?.href, [videoSource, isAudioSource]);
+  const hlsSource = useMemo(() => isAudioSource ? null : nativeHlsPreviewSource(videoSource), [videoSource, isAudioSource]);
+  const usingHls = Boolean(hlsSource && hlsFallbackSource !== videoSource);
+  const selectedVideoSource = usingHls ? hlsSource : videoSource;
   const reloadToken = reloadState.source === videoSource ? reloadState.token : 0;
   const effectiveVideoSource = useMemo(
-    () => buildReloadVideoSource(videoSource, reloadToken),
-    [videoSource, reloadToken],
+    () => buildReloadVideoSource(selectedVideoSource, reloadToken),
+    [selectedVideoSource, reloadToken],
   );
-  const inferredMimeType = useMemo(() => inferVideoMimeType(videoSource), [videoSource]);
+  const inferredMimeType = useMemo(() => inferVideoMimeType(selectedVideoSource), [selectedVideoSource]);
   const nativeControlsVisible = useStableNativeVideoControls(stageRef, {
     enabled: !isAudioSource && Boolean(videoSource),
     resetKey: effectiveVideoSource,
@@ -115,16 +145,25 @@ export function WorkspaceVideoPlayer({
 
   useEffect(() => {
     setReloadState((current) => (current.source === videoSource ? current : { source: videoSource, token: 0 }));
+    setHlsFallbackSource((current) => current === videoSource ? current : null);
+    if (hlsFallbackRef.current !== videoSource) hlsFallbackRef.current = null;
     setMediaError(null);
+    setPlaybackBlocked(false);
     setLoadingPhase("idle");
     lastKnownTimeRef.current = null;
     retryResumeRef.current = null;
+    playbackIntentRef.current = null;
+    cancelledSeekRef.current = null;
+    fallbackPausedVideoRef.current = null;
     onPlaybackStateChange(false);
   }, [videoSource]);
 
   useEffect(() => {
     lastKnownTimeRef.current = null;
     retryResumeRef.current = null;
+    playbackIntentRef.current = null;
+    cancelledSeekRef.current = null;
+    setPlaybackBlocked(false);
   }, [resumeScopeKey]);
 
   useEffect(() => {
@@ -150,14 +189,37 @@ export function WorkspaceVideoPlayer({
     return clearLoadingTimers;
   }, [isAudioSource, effectiveVideoSource]);
 
-  function handleMediaReady() {
+  function isCurrentMediaEvent(event) {
+    const element = event.currentTarget;
+    return (element.tagName === "SOURCE" ? element.parentElement : element) === videoRef.current;
+  }
+
+  function handleMediaReady(event) {
+    if (!isCurrentMediaEvent(event)) return;
     clearLoadingTimers();
     setMediaError(null);
     setLoadingPhase("idle");
   }
 
-  function handleMediaError() {
+  function handleMediaError(event) {
+    if (!isCurrentMediaEvent(event)) return;
     clearLoadingTimers();
+    if (usingHls) {
+      // A source error can also be followed by a video error in the same turn.
+      // Consume this fallback once, and retain MP4 on subsequent manual retries.
+      if (hlsFallbackRef.current === videoSource) return;
+      hlsFallbackRef.current = videoSource;
+      const video = videoRef.current;
+      const continuePlaying = (!video.paused && !video.ended) || playbackIntentRef.current === playbackScopeKey;
+      rememberReloadPosition(continuePlaying);
+      fallbackPausedVideoRef.current = video;
+      videoRef.current?.pause();
+      setMediaError(null);
+      setLoadingPhase("loading");
+      setHlsFallbackSource(videoSource);
+      onPlaybackStateChange(false);
+      return;
+    }
     setLoadingPhase("idle");
     const mediaErr = videoRef.current?.error;
     const code = mediaErr?.code;
@@ -178,8 +240,7 @@ export function WorkspaceVideoPlayer({
     }
   }
 
-  function retryMediaLoad() {
-    clearLoadingTimers();
+  function rememberReloadPosition(playAfterLoad = false) {
     const video = videoRef.current;
     const currentVideoTime = video?.currentTime;
     const candidateTime = video && video.readyState >= 1 && Number.isFinite(currentVideoTime) && currentVideoTime >= 0
@@ -188,10 +249,42 @@ export function WorkspaceVideoPlayer({
         ? lastKnownTimeRef.current
         : Number.isFinite(resumeSeconds) && resumeSeconds > 0
           ? resumeSeconds
-          : null;
+          : playAfterLoad ? 0 : null;
     retryResumeRef.current = candidateTime !== null
-      ? { scope: playbackScopeKey, seconds: candidateTime }
+      ? { scope: playbackScopeKey, seconds: candidateTime, playAfterLoad }
       : null;
+  }
+
+  function continuePlayback(video) {
+    if (video !== videoRef.current) return;
+    setPlaybackBlocked(false);
+    playbackIntentRef.current = playbackScopeKey;
+    const blocked = () => {
+      if (video !== videoRef.current || playbackIntentRef.current !== playbackScopeKey) return;
+      playbackIntentRef.current = null;
+      setPlaybackBlocked(true);
+      onPlaybackStateChange(false);
+    };
+    try {
+      const attempt = video.play();
+      attempt?.catch(blocked);
+    } catch {
+      blocked();
+    }
+  }
+
+  function cancelPlaybackContinuation() {
+    playbackIntentRef.current = null;
+    // Keep a pending explicit seek's position, but suppress its implicit play
+    // until the caller supplies a newer seek request.
+    cancelledSeekRef.current = playerSeekRequest ?? null;
+    if (retryResumeRef.current?.scope === playbackScopeKey) retryResumeRef.current.playAfterLoad = false;
+    setPlaybackBlocked(false);
+  }
+
+  function retryMediaLoad() {
+    clearLoadingTimers();
+    rememberReloadPosition();
     setMediaError(null);
     setLoadingPhase("loading");
     setReloadState((current) => {
@@ -208,6 +301,8 @@ export function WorkspaceVideoPlayer({
     if (isAudioSource || !Number.isFinite(playerSeekRequest?.seconds) || !videoRef.current) {
       return;
     }
+    if (retryResumeRef.current?.scope === playbackScopeKey && appliedSeekRef.current?.scope === playbackScopeKey
+      && appliedSeekRef.current.request === playerSeekRequest) return;
 
     const video = videoRef.current;
     const seekTo = () => {
@@ -223,9 +318,12 @@ export function WorkspaceVideoPlayer({
       lastKnownTimeRef.current = nextSeconds;
       retryResumeRef.current = null;
       resumedVideoSourceRef.current = resumeIdentity;
+      appliedSeekRef.current = { scope: playbackScopeKey, request: playerSeekRequest };
       onSeekApplied?.(playerSeekRequest, nextSeconds);
       onTimeUpdate?.(nextSeconds);
-      video.play().catch(() => { /* user-gesture rules; ignore failures (e.g., past-end) */ });
+      if (cancelledSeekRef.current !== playerSeekRequest) {
+        video.play().catch(() => { /* user-gesture rules; ignore failures (e.g., past-end) */ });
+      }
     };
 
     if (video.readyState >= 1) {
@@ -237,13 +335,14 @@ export function WorkspaceVideoPlayer({
     return () => {
       video.removeEventListener("loadedmetadata", seekTo);
     };
-  }, [isAudioSource, playerSeekRequest, effectiveVideoSource, resumeIdentity]);
+  }, [isAudioSource, playerSeekRequest, effectiveVideoSource, resumeIdentity, playbackScopeKey]);
 
   useEffect(() => {
-    if (isAudioSource || Number.isFinite(playerSeekRequest?.seconds) || !videoRef.current) {
+    const pendingRetry = retryResumeRef.current?.scope === playbackScopeKey ? retryResumeRef.current : null;
+    const seekAlreadyApplied = appliedSeekRef.current?.scope === playbackScopeKey && appliedSeekRef.current.request === playerSeekRequest;
+    if (isAudioSource || (Number.isFinite(playerSeekRequest?.seconds) && !(pendingRetry && seekAlreadyApplied)) || !videoRef.current) {
       return;
     }
-    const pendingRetry = retryResumeRef.current?.scope === playbackScopeKey ? retryResumeRef.current : null;
     const targetSeconds = pendingRetry
       ? pendingRetry.seconds
       : Number.isFinite(resumeSeconds) && resumeSeconds > 0 && resumedVideoSourceRef.current !== resumeIdentity
@@ -267,6 +366,7 @@ export function WorkspaceVideoPlayer({
       lastKnownTimeRef.current = clampedSeconds;
       if (pendingRetry) retryResumeRef.current = null;
       resumedVideoSourceRef.current = resumeIdentity;
+      if (pendingRetry?.playAfterLoad) continuePlayback(video);
     };
 
     if (video.readyState >= 1) {
@@ -310,9 +410,21 @@ export function WorkspaceVideoPlayer({
                 }
               }}
               onError={handleMediaError}
-              onPlay={() => onPlaybackStateChange(true)}
-              onPause={() => onPlaybackStateChange(false)}
-              onEnded={() => {
+              onPlay={(event) => {
+                if (!isCurrentMediaEvent(event)) return;
+                playbackIntentRef.current = playbackScopeKey;
+                setPlaybackBlocked(false);
+                onPlaybackStateChange(true);
+              }}
+              onPause={(event) => {
+                if (!isCurrentMediaEvent(event)) return;
+                if (fallbackPausedVideoRef.current === event.currentTarget) fallbackPausedVideoRef.current = null;
+                else if (!event.currentTarget.error) cancelPlaybackContinuation();
+                onPlaybackStateChange(false);
+              }}
+              onEnded={(event) => {
+                if (!isCurrentMediaEvent(event)) return;
+                playbackIntentRef.current = null;
                 onPlaybackStateChange(false);
                 onPlaybackEnded?.();
               }}
@@ -368,6 +480,23 @@ export function WorkspaceVideoPlayer({
           onTimeUpdate?.(seconds);
           onUserSeek?.(seconds);
         }} /> : null}
+      {directVideoUrl ? (
+        <div className="mt-2 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <a href={directVideoUrl} target="_blank" rel="noopener noreferrer" onClick={() => {
+            cancelPlaybackContinuation();
+            videoRef.current?.pause();
+          }}
+            className="font-medium text-accent underline underline-offset-2">在浏览器中打开视频</a>
+          <span className="text-subtle">新页面播放不会同步课程进度</span>
+        </div>
+      ) : null}
+      {playbackBlocked && !mediaError ? (
+        <div role="status" className="mt-2 flex shrink-0 items-center justify-between gap-3 text-xs text-subtle">
+          <span>浏览器暂停了自动续播，请点击播放。</span>
+          <button type="button" onClick={() => continuePlayback(videoRef.current)}
+            className="shrink-0 rounded-md border border-line bg-soft px-2.5 py-1 font-medium text-strong">继续播放</button>
+        </div>
+      ) : null}
       {!isAudioSource && videoSource && !mediaError && loadingPhase !== "idle" ? (
         <div role="status" aria-live="polite" className="workspace-video-status mt-2 flex w-full items-center justify-between gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-subtle">
           <span className="inline-flex min-w-0 flex-1 items-center gap-2">

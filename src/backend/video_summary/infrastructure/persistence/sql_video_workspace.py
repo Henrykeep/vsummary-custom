@@ -302,6 +302,33 @@ class SqlVideoWorkspace:
             source_url=source.source_url,
         )
 
+    def get_indexed_preview(self, series_id: str, video_id: str) -> tuple[Path, str] | None:
+        """Read only an owned, published content-addressed preview for HLS ranges.
+
+        Query ownership and the current artifact on every request; cache only
+        checksum work for an unchanged file, never the resource authorization.
+        External sources and legacy mutable preview paths remain MP4-only.
+        """
+        if not self._media_preview_enabled:
+            return None
+        with self._sessions() as session:
+            row = session.execute(text("""SELECT a.blob_key,a.sha256,a.byte_size,a.media_type
+                FROM artifacts a JOIN videos v ON v.id=a.video_id JOIN series s ON s.id=v.series_id
+                WHERE v.id=:video AND s.id=:series AND s.workspace_id=:workspace
+                AND a.workspace_id=:workspace AND v.deleted_at IS NULL AND s.deleted_at IS NULL
+                AND a.kind=:kind ORDER BY a.created_at DESC,a.id DESC LIMIT 1"""),
+                {"video": video_id, "series": series_id, "workspace": self._workspace_id,
+                 "kind": _BROWSER_PREVIEW_KIND}).mappings().first()
+        if row is None:
+            return None
+        sha = row["sha256"]
+        if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            return None
+        if row["blob_key"] != f"artifacts/{video_id}/{_BROWSER_PREVIEW_KIND}/{sha}/preview.mp4":
+            return None
+        reference = BlobReference(row["blob_key"], sha, row["byte_size"], row["media_type"])
+        return self._blobs.read_path(reference, reuse_verified=True), sha
+
     def materialize_artifact(self, *, video_id: str, kind: str, filename: str) -> Path | None:
         if Path(filename).name != filename:
             return None
