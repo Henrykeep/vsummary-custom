@@ -208,6 +208,106 @@ class AccessProxySessionCookieTests(unittest.TestCase):
         response = self.http.get("/", headers=_basic_header())
         self.assertEqual(response.status_code, 200)
 
+    def test_cached_media_redirect_requires_auth_and_a_safe_internal_path(self):
+        expected_targets = {
+            (
+                "/api/videos/01M86BGYRGCNTAH9P9JRBSKMBR/"
+                "01M86BGYRM71BPH7C2GJDF6QRX/preview"
+            ): "/_vsummary_cached/current-preview.mp4",
+            (
+                "/api/videos/01M8RWXTENQ2FW4QW1X9PCR4TC/"
+                "01M8RWXTEQ4QTNKN9Y5PC1NC9W/preview"
+            ): "/_vsummary_cached/alma-guide.mp4",
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDTKS0FJN2DBH9CAZ4AY/preview"
+            ): "/_vsummary_cached/ros2-p01.mp4",
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDTT0WWZ3G0ZVSBN0HME/preview"
+            ): "/_vsummary_cached/ros2-p02.mp4",
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDTW8KJJGVXM4ZFNGA41/preview"
+            ): "/_vsummary_cached/ros2-p03.mp4",
+        }
+        self.assertEqual(access_proxy.CACHED_MEDIA_TARGETS, expected_targets)
+        path, target = next(iter(access_proxy.CACHED_MEDIA_TARGETS.items()))
+        cache_header = {
+            access_proxy.CACHE_REDIRECT_HEADER: target
+        }
+        anonymous = self.http.get(path, headers=cache_header)
+        self.assertEqual(anonymous.status_code, 401)
+
+        for media_path, media_target in access_proxy.CACHED_MEDIA_TARGETS.items():
+            for method in ("GET", "HEAD"):
+                with self.subTest(path=media_path, method=method):
+                    response = self.http.request(
+                        method,
+                        media_path,
+                        headers={
+                            **_basic_header(),
+                            access_proxy.CACHE_REDIRECT_HEADER: media_target,
+                        },
+                    )
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(
+                        response.headers["x-accel-redirect"],
+                        media_target,
+                    )
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+
+        with_query = self.http.get(
+            path + "?reload=1",
+            headers={**_basic_header(), **cache_header},
+        )
+        self.assertEqual(with_query.status_code, 200)
+        self.assertEqual(
+            with_query.headers["x-accel-redirect"],
+            target,
+        )
+
+        non_media = self.http.get(
+            "/api/health",
+            headers={**_basic_header(), **cache_header},
+        )
+        self.assertEqual(non_media.status_code, 400)
+        self.assertNotIn("x-accel-redirect", non_media.headers)
+
+        wrong_media, wrong_target = next(
+            item
+            for item in access_proxy.CACHED_MEDIA_TARGETS.items()
+            if item[1] != target
+        )
+        mismatched = self.http.get(
+            wrong_media,
+            headers={
+                **_basic_header(),
+                access_proxy.CACHE_REDIRECT_HEADER: target,
+            },
+        )
+        self.assertEqual(mismatched.status_code, 400)
+        self.assertNotIn("x-accel-redirect", mismatched.headers)
+
+        for target in (
+            "",
+            "/other/current-preview.mp4",
+            "/_vsummary_cached/../current-preview.mp4",
+            "/_vsummary_cached/nested/current-preview.mp4",
+            "/_vsummary_cached/other.mp4",
+            "/_vsummary_cached/current-preview.mp4\r\nX-Injected: yes",
+            "https://attacker.example/current-preview.mp4",
+        ):
+            with self.subTest(target=target):
+                response = self.http.get(
+                    path,
+                    headers={
+                        **_basic_header(),
+                        access_proxy.CACHE_REDIRECT_HEADER: target,
+                    },
+                )
+                self.assertEqual(response.status_code, 400)
+
     def test_repeated_authentication_failures_are_rate_limited_per_client(self):
         failures = access_proxy.AUTH_FAILURE_LIMIT - 1
         headers = {"x-vsummary-client-ip": "203.0.113.10"}

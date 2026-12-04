@@ -40,6 +40,19 @@ AUTH_FAILURE_WINDOW_SECONDS = 60
 AUTH_BLOCK_SECONDS = 5 * 60
 MAX_AUTH_TRACKED_CLIENTS = 4096
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+CACHE_REDIRECT_HEADER = "x-vsummary-cache-redirect"
+CACHED_MEDIA_TARGETS = {
+    "/api/videos/01M86BGYRGCNTAH9P9JRBSKMBR/"
+    "01M86BGYRM71BPH7C2GJDF6QRX/preview": "/_vsummary_cached/current-preview.mp4",
+    "/api/videos/01M8RWXTENQ2FW4QW1X9PCR4TC/"
+    "01M8RWXTEQ4QTNKN9Y5PC1NC9W/preview": "/_vsummary_cached/alma-guide.mp4",
+    "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+    "01M7N9SDTKS0FJN2DBH9CAZ4AY/preview": "/_vsummary_cached/ros2-p01.mp4",
+    "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+    "01M7N9SDTT0WWZ3G0ZVSBN0HME/preview": "/_vsummary_cached/ros2-p02.mp4",
+    "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+    "01M7N9SDTW8KJJGVXM4ZFNGA41/preview": "/_vsummary_cached/ros2-p03.mp4",
+}
 HOP_BY_HOP_HEADERS = {
     "connection",
     "keep-alive",
@@ -312,10 +325,35 @@ async def proxy(request: Request, path: str) -> Response:
             headers={"Cache-Control": "no-store"},
         )
 
+    cache_redirect = request.headers.get(CACHE_REDIRECT_HEADER)
+    if cache_redirect is not None:
+        expected_target = CACHED_MEDIA_TARGETS.get(request.url.path)
+        if (
+            request.method not in {"GET", "HEAD"}
+            or expected_target != cache_redirect
+        ):
+            return Response(
+                status_code=400,
+                content="Invalid internal media redirect.",
+                headers={"Cache-Control": "no-store"},
+            )
+        response = Response(
+            status_code=200,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Redirect": cache_redirect,
+            },
+        )
+        if _basic_authorized(request):
+            return _issue_session_cookie(request, response)
+        return response
+
     headers = {
         name: value
         for name, value in request.headers.items()
-        if name.lower() not in HOP_BY_HOP_HEADERS | {"host", "authorization"}
+        if name.lower()
+        not in HOP_BY_HOP_HEADERS
+        | {"host", "authorization", CACHE_REDIRECT_HEADER}
     }
     # The session cookie is enough for the upstream app and must never be
     # forwarded as if the password itself had been handed to the backend.
