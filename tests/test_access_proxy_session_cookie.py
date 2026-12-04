@@ -208,6 +208,88 @@ class AccessProxySessionCookieTests(unittest.TestCase):
         response = self.http.get("/", headers=_basic_header())
         self.assertEqual(response.status_code, 200)
 
+    def test_cached_media_manifest_is_exact_and_within_capacity(self):
+        expected_manifest = (
+            (
+                "/api/videos/01M86BGYRGCNTAH9P9JRBSKMBR/"
+                "01M86BGYRM71BPH7C2GJDF6QRX/preview",
+                "/_vsummary_cached/current-preview.mp4",
+                145637833,
+                "be2d3fa722ce7c5abb1c47e50c9be3c0acdd879f710cee125be1d4c7d7013212",
+            ),
+            (
+                "/api/videos/01M8RWXTENQ2FW4QW1X9PCR4TC/"
+                "01M8RWXTEQ4QTNKN9Y5PC1NC9W/preview",
+                "/_vsummary_cached/alma-guide.mp4",
+                27970904,
+                "8551929f8c20d519ab10cfb4732c2345e546bb1644d8e04a37e624d52d022b23",
+            ),
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDTKS0FJN2DBH9CAZ4AY/preview",
+                "/_vsummary_cached/ros2-p01.mp4",
+                23347411,
+                "20501e5e485b7e21ad9a1868193dfabb8693372f5c0a82924c954013da52a9af",
+            ),
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDTT0WWZ3G0ZVSBN0HME/preview",
+                "/_vsummary_cached/ros2-p02.mp4",
+                38982887,
+                "dfe59c4061d91a4928af4d09011534cc57f9a29acdd50149c849109d6f2c53a9",
+            ),
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDTW8KJJGVXM4ZFNGA41/preview",
+                "/_vsummary_cached/ros2-p03.mp4",
+                94948962,
+                "4b926a0ee3e001f6d4bc64359582145f29f22659220853620f69b8e1b42cbb63",
+            ),
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDTY7AJG2B3RBNPQ47KZ/preview",
+                "/_vsummary_cached/ros2-p04.mp4",
+                37147325,
+                "f2b551195d98eb9b616deafc8174571950b6303d5ea1d89ee3f2b583221ed68a",
+            ),
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDV3B4FRQGS6619RQ81V/preview",
+                "/_vsummary_cached/ros2-p07.mp4",
+                106079171,
+                "894d8a8b96bd1b25ea17ec4fcda058b7e352c7340fd5123214891118eba0df23",
+            ),
+        )
+        actual_manifest = tuple(
+            (
+                preview.media_path,
+                preview.internal_path,
+                preview.size_bytes,
+                preview.sha256,
+            )
+            for preview in access_proxy.CACHED_MEDIA_MANIFEST
+        )
+        self.assertEqual(actual_manifest, expected_manifest)
+        expected_total = sum(item[2] for item in expected_manifest)
+        self.assertEqual(access_proxy.CACHED_MEDIA_TOTAL_BYTES, expected_total)
+        self.assertLessEqual(expected_total, access_proxy.CACHED_MEDIA_CAPACITY_BYTES)
+        self.assertEqual(
+            access_proxy.CACHED_MEDIA_EVICTION_POLICY,
+            "oldest-rollout-first",
+        )
+
+        duplicate = access_proxy.CACHED_MEDIA_MANIFEST[0]
+        with self.assertRaisesRegex(ValueError, "Duplicate cached media path"):
+            access_proxy._validate_cached_media_manifest(
+                (duplicate, duplicate),
+                capacity_bytes=access_proxy.CACHED_MEDIA_CAPACITY_BYTES,
+            )
+        with self.assertRaisesRegex(ValueError, "exceeding"):
+            access_proxy._validate_cached_media_manifest(
+                access_proxy.CACHED_MEDIA_MANIFEST,
+                capacity_bytes=access_proxy.CACHED_MEDIA_TOTAL_BYTES - 1,
+            )
+
     def test_cached_media_redirect_requires_auth_and_a_safe_internal_path(self):
         expected_targets = {
             (
@@ -230,6 +312,14 @@ class AccessProxySessionCookieTests(unittest.TestCase):
                 "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
                 "01M7N9SDTW8KJJGVXM4ZFNGA41/preview"
             ): "/_vsummary_cached/ros2-p03.mp4",
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDTY7AJG2B3RBNPQ47KZ/preview"
+            ): "/_vsummary_cached/ros2-p04.mp4",
+            (
+                "/api/videos/01M7N9SDTAZRBK69ES7QMD7SHC/"
+                "01M7N9SDV3B4FRQGS6619RQ81V/preview"
+            ): "/_vsummary_cached/ros2-p07.mp4",
         }
         self.assertEqual(access_proxy.CACHED_MEDIA_TARGETS, expected_targets)
         path, target = next(iter(access_proxy.CACHED_MEDIA_TARGETS.items()))
