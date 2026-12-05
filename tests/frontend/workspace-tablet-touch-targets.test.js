@@ -84,13 +84,61 @@ describe("tablet touch targets are keyed on pointer type, not viewport width", (
     expect(parseInt(button.declarations["min-height"], 10)).toBeGreaterThanOrEqual(40);
   });
 
-  it("grows mindmap node labels through their line box on touch", () => {
+  it("keeps mindmap touch pan/zoom smooth and controls 40px without inflating SVG label line-height", () => {
     const rules = coarseRules(parse(`${WORKSPACE_UI}/views/workspaceMindmapControls.css`));
+    const svg = findCoarse(rules, ".mindmap-svg");
+    expect(svg, ".mindmap-svg needs touch-action: none on coarse pointers").toBeDefined();
+    expect(svg.declarations["touch-action"]).toBe("none");
+
     const label = findCoarse(rules, ".mindmap-svg .markmap-foreign > div > div");
-    expect(label).toBeDefined();
-    // markmap derives foreignObject height from this label's scrollHeight, so
-    // line-height (not padding or min-height) is what enlarges the hit area.
-    expect(parseInt(label.declarations["line-height"], 10)).toBeGreaterThanOrEqual(40);
+    expect(label?.declarations?.["line-height"]).toBeUndefined();
+
+    for (const selector of [".workspace-mindmap-zoom-action", ".workspace-mindmap-control-action", ".workspace-mindmap-details-toggle"]) {
+      const rule = findCoarse(rules, selector);
+      expect(rule, `${selector} needs a pointer: coarse rule`).toBeDefined();
+      expect(parseInt(rule.declarations["min-height"], 10)).toBeGreaterThanOrEqual(40);
+    }
+  });
+
+  it("hides the collapsed dock completion label and keeps tablet split/home touch controls at least 40px", () => {
+    const learningRoot = parse(`${WORKSPACE_UI}/workspaceLearning.css`);
+    let hidesCollapsedLabel = false;
+    learningRoot.walkRules((rule) => {
+      if (rule.selector.includes(".workspace-learning-dock.is-collapsed .workspace-learning-dock-progress .workspace-learning-completed > span[aria-hidden=\"true\"]:last-child")) {
+        rule.walkDecls("display", (decl) => {
+          if (decl.value.trim() === "none") hidesCollapsedLabel = true;
+        });
+      }
+    });
+    expect(hidesCollapsedLabel).toBe(true);
+
+    const learningCoarse = coarseRules(learningRoot);
+    const toolbarAction = findCoarse(learningCoarse, ".workspace-app-toolbar .workspace-toolbar-action");
+    expect(parseInt(toolbarAction?.declarations["min-height"], 10)).toBeGreaterThanOrEqual(40);
+    const exportTrigger = findCoarse(learningCoarse, ".workspace-learning-actions .workspace-export-trigger");
+    expect(parseInt(exportTrigger?.declarations["min-height"], 10)).toBeGreaterThanOrEqual(40);
+
+    const studioCoarse = coarseRules(parse(`${WORKSPACE_UI}/workspaceStudioPanels.css`));
+    const splitBack = findCoarse(
+      studioCoarse,
+      ".workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb:not(.workspace-back-button--context-return)",
+    );
+    expect(splitBack).toBeDefined();
+    expect(parseInt(splitBack.declarations["min-height"], 10)).toBeGreaterThanOrEqual(40);
+    const splitBackWidth = studioCoarse.find(
+      (rule) =>
+        rule.selector.split(",").map((part) => part.trim()).includes(
+          ".workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb:not(.workspace-back-button--context-return)",
+        ) && rule.declarations["min-width"],
+    );
+    expect(parseInt(splitBackWidth?.declarations["min-width"], 10)).toBeGreaterThanOrEqual(40);
+
+    const homeCoarse = coarseRules(parse(`${WORKSPACE_UI}/libraryHome.css`));
+    for (const selector of [".workspace-library-home .bookshelf-sort button", ".workspace-library-home .collection-card-chapters button"]) {
+      const rule = findCoarse(homeCoarse, selector);
+      expect(rule, `${selector} needs a pointer: coarse rule`).toBeDefined();
+      expect(parseInt(rule.declarations["min-height"], 10)).toBeGreaterThanOrEqual(40);
+    }
   });
 
   it("shows and enlarges the reading layout switcher for coarse pointers, including 1024px landscape", () => {

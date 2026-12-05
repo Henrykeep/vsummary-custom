@@ -369,16 +369,13 @@
 .practice-next-compact .practice-next-actions > button {
   font-weight: 500;
   padding-inline: 14px;
-  background: rgb(var(--surface));
-  color: rgb(var(--strong));
-  border: 1px solid rgb(var(--line));
 }
 
 .practice-setup {
   border: 1px solid rgb(var(--line));
   border-radius: 10px;
   padding: 24px;
-  background: rgb(var(--surface));
+  background: rgb(var(--raised));
 }
 
 .practice-config {
@@ -402,10 +399,16 @@
   min-height: 40px;
   padding: 6px 12px;
   border: 1px solid rgb(var(--line));
-  border-radius: 7px;
+  border-radius: 8px;
   font-size: 15px;
   color: rgb(var(--body));
   white-space: nowrap;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.practice-type-option:hover {
+  border-color: rgb(var(--line-strong));
+  color: rgb(var(--strong));
 }
 
 .practice-type-option:has(input:checked) {
@@ -474,9 +477,33 @@
   background: rgb(var(--workspace-accent-color) / .06);
 }
 
+.practice-question-index[data-result-state="complete"] {
+  border-color: rgb(var(--workspace-accent-color) / .3);
+  background: rgb(var(--workspace-accent-color) / .07);
+}
+
+.practice-question-index[data-result-state="practice"] {
+  border-color: rgb(var(--line-strong));
+  background: rgb(var(--sunken) / .7);
+  box-shadow: inset 0 -2px 0 rgb(var(--workspace-accent-color) / .5);
+}
+
+.practice-question-index[data-result-state="review"] {
+  border-color: rgb(var(--color-warning) / .45);
+  background: rgb(var(--color-warning) / .08);
+  color: rgb(var(--color-warning));
+}
+
+.practice-question-index[data-result-state="unanswered"] {
+  border-style: dashed;
+  border-color: rgb(var(--line));
+  background: rgb(var(--surface));
+}
+
 .practice-question-index[aria-current="step"] {
+  border-style: solid;
   border-color: rgb(var(--workspace-accent-color));
-  background: rgb(var(--workspace-accent-color) / .1);
+  background: rgb(var(--workspace-accent-color) / .12);
 }
 
 @container (min-width: 680px) {
@@ -610,5 +637,22 @@
   .practice-source-notice > .workspace-disclosure-trigger {
     min-height: 40px;
     padding-inline: 4px;
+  }
+
+  .practice-text-action,
+  .practice-records-history > .workspace-disclosure-trigger,
+  .practice-header-help .workspace-disclosure-trigger {
+    min-height: 40px;
+    padding-inline: 6px;
+  }
+
+  .practice-records-refresh {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .practice-review-tools .practice-question-index {
+    min-width: 40px;
+    min-height: 40px;
   }
 }

@@ -142,6 +142,7 @@
     min-height: 42px;
     padding-inline: 16px;
     border-bottom: 1px solid rgb(var(--line-soft));
+    background: rgb(var(--canvas) / 0.65);
     transform: none;
   }
 
@@ -167,8 +168,22 @@
     width: 40px;
     height: 36px;
     justify-content: center;
+    border-radius: 6px;
     color: rgb(var(--subtle));
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .workspace-chat-jump-nav [data-conversation-jump-item]:hover {
+    background: rgb(var(--soft));
+    color: rgb(var(--strong));
+  }
+
+  .workspace-chat-jump-nav [data-conversation-jump-item][aria-current="true"] {
+    background: rgb(var(--workspace-accent-color) / 0.12);
+    color: rgb(var(--workspace-accent-color));
+    font-weight: 600;
   }
 
   .workspace-chat-jump-number {
@@ -206,5 +221,17 @@
 
   .workspace-chat-composer textarea {
     padding-inline: 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .workspace-chat-jump-nav [data-conversation-jump-item] {
+    min-width: 40px;
+    min-height: 40px;
+    height: 40px;
+  }
+
+  .workspace-chat-composer textarea {
+    font-size: 16px;
   }
 }

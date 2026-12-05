@@ -27,9 +27,10 @@
   padding-left: 12px;
   padding-right: 2px;
   border: 1px solid rgb(var(--line));
-  border-radius: 6px;
+  border-radius: 8px;
   color: rgb(var(--subtle));
-  background: rgb(var(--surface));
+  background: rgb(var(--raised));
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .workspace-notes-search:focus-within {
@@ -221,5 +222,11 @@
 @container (max-width: 480px) {
   .workspace-note-title {
     font-size: 24px;
+  }
+}
+
+@media (pointer: coarse) {
+  .workspace-notes-search input {
+    font-size: 16px;
   }
 }

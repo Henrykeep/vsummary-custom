@@ -675,7 +675,13 @@
 .workspace-course-directory .workspace-course-overview[aria-current="true"],
 .workspace-course-directory .workspace-course-lesson.is-active {
   background: rgb(var(--raised));
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px rgb(var(--line));
+}
+
+.dark .workspace-course-directory .workspace-course-overview[aria-current="true"],
+.dark .workspace-course-directory .workspace-course-lesson.is-active {
+  background: rgb(var(--raised));
+  box-shadow: inset 0 0 0 1px rgb(var(--line-strong) / 0.58);
 }
 
 .workspace-course-directory .workspace-course-lesson {
@@ -774,6 +780,10 @@
   outline-offset: 2px;
 }
 
+aside:has(.workspace-sidebar-close) .workspace-course-directory .workspace-course-back-row {
+  padding-right: 44px;
+}
+
 @media (max-width: 1023px) {
   .workspace-course-directory .workspace-course-back-row {
     padding-right: 44px;
@@ -797,10 +807,26 @@
 }
 
 @media (pointer: coarse) {
+  .workspace-course-directory .workspace-course-back,
+  .workspace-course-directory .workspace-course-add-trigger,
+  .workspace-course-directory .workspace-course-filter,
+  .workspace-course-directory .workspace-course-overview,
   .workspace-course-directory .workspace-course-actions-row > button,
   .workspace-course-directory .workspace-course-actions-row > a,
-  .workspace-course-directory .workspace-course-footer-label > select {
+  .workspace-course-directory .workspace-course-footer-label > select,
+  .workspace-course-directory .workspace-course-footer button.text-sm,
+  .workspace-course-directory .workspace-course-footer .workspace-course-template-trigger {
     min-height: 40px;
+  }
+
+  .workspace-course-directory .workspace-course-search .workspace-search-input {
+    height: 40px;
+    font-size: 16px;
+  }
+
+  .workspace-course-directory .workspace-course-footer button[aria-label="更多操作"] {
+    width: 40px;
+    height: 40px;
   }
 }
 

@@ -105,9 +105,9 @@ describe("shared workspace navigation", () => {
     expect(screen.getByRole("button", { name: "收起视频列表" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("separator", { name: "调整来源列表宽度" })).toBeInTheDocument();
     const navigation = screen.getByRole("tablist", { name: "本课学习功能" });
-    expect(navigation).toHaveAttribute("aria-orientation", "horizontal");
-    expect(container.querySelector(".workspace-learning-header")).toContainElement(navigation);
-    expect(container.querySelector(".workspace-learning-rail")).not.toBeInTheDocument();
+    expect(navigation).toHaveAttribute("aria-orientation", "vertical");
+    expect(container.querySelector(".workspace-learning-header")).not.toContainElement(navigation);
+    expect(container.querySelector(".workspace-learning-dock")).toContainElement(navigation);
     expect(within(navigation).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label")))
       .toEqual(["AI 概括", "AI 整理逐字稿", "思维导图", "学习检验", "笔记", "知识卡片", "AI 对话", "视频预览", "视频工具"]);
     expect(screen.queryByRole("button", { name: "更多学习工具" })).not.toBeInTheDocument();
@@ -146,9 +146,10 @@ describe("shared workspace navigation", () => {
     const layout = { type: "split", direction: "row", children: ["practice::one", "notes::two"] };
     const storage = memoryStorage(layout, "split", "practice");
     const { container } = render(<PageHarness storage={storage} />);
-    expect(screen.getByRole("tablist", { name: "本课学习功能" })).toHaveAttribute("aria-orientation", "horizontal");
+    expect(screen.getByRole("tablist", { name: "本课学习功能" })).toHaveAttribute("aria-orientation", "vertical");
     expect(screen.getAllByRole("tab")).toHaveLength(9);
-    expect(container.querySelector(".workspace-learning-rail")).not.toBeInTheDocument();
+    expect(container.querySelector(".workspace-learning-dock")).toBeInTheDocument();
+    expect(container.querySelector(".workspace-learning-header")).not.toBeInTheDocument();
     expect(await screen.findByTestId("tool-practice::one")).toBeVisible();
     expect(screen.getByLabelText("笔记-notes::two")).toBeVisible();
     expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual(layout);
@@ -178,7 +179,7 @@ describe("shared workspace navigation", () => {
     expect(screen.getByRole("tab", { name: "AI 对话" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("button", { name: "对话定位视频" })).toBeVisible();
     const saved = JSON.parse(storage.getItem(layoutKey));
-    expect(saved.studioLayout.splitPercentages).toEqual([40, 60]);
+    expect(saved.studioLayout.splitPercentages).toEqual([50, 50]);
     expect(saved.studioLayout.children[1]).toBe("notes::two");
     expect(saved.studioLayout.children[0].tabs[0]).toBe("overview::one");
     expect(saved.studioLayout.children[0].tabs).toHaveLength(2);
@@ -197,7 +198,79 @@ describe("shared workspace navigation", () => {
     render(<PageHarness storage={storage} />);
     fireEvent.click(screen.getByRole("button", { name: "自由分屏" }));
     expect(screen.getByRole("tab", { name: "学习检验" })).toHaveAttribute("aria-selected", "true");
-    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual(original);
+    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual({ ...original, splitPercentages: [50, 50] });
+  });
+
+  it("keeps the same player while every paired study tool opens in the reading pane", async () => {
+    const original = { type: "split", direction: "row", children: ["preview::video", "ai-summary::reading"], splitPercentages: [30, 70] };
+    const storage = memoryStorage(original, "split", "preview");
+    const { container } = render(<PageHarness storage={storage} />);
+    const player = await screen.findByText("媒体播放器");
+    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout.splitPercentages).toEqual([50, 50]);
+    expect(screen.getByRole("button", { name: "展开视频列表" })).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".workspace-learning-header")).not.toBeInTheDocument();
+    for (const [label, tool] of [["思维导图", "mindmap"], ["学习检验", "practice"], ["知识卡片", "knowledge-cards"], ["笔记", "notes"], ["AI 概括", "ai-summary"]]) {
+      fireEvent.click(screen.getByRole("tab", { name: label, exact: true }));
+      expect(screen.getByTestId("tool-ai-summary::reading")).toHaveTextContent(`内容：${tool}`);
+      expect(screen.getByText("媒体播放器")).toBe(player);
+      expect(screen.getByRole("tab", { name: label, exact: true })).toHaveAttribute("aria-selected", "true");
+    }
+    fireEvent.click(screen.getByRole("button", { name: "折叠学习导航" }));
+    fireEvent.click(screen.getByRole("button", { name: "左右等分" }));
+    expect(screen.getByText("媒体播放器")).toBe(player);
+  });
+
+  it("guards a dirty paired editor when tools switch from a focused player", async () => {
+    const original = { type: "split", direction: "row", children: ["preview::video", "notes::reading"] };
+    render(<PageHarness storage={memoryStorage(original, "split", "preview")} />);
+    const input = await screen.findByLabelText("笔记-notes::reading");
+    const player = screen.getByText("媒体播放器");
+    fireEvent.change(input, { target: { value: "保留右侧草稿" } });
+    fireEvent.click(screen.getByRole("tab", { name: "思维导图" }));
+    fireEvent.click(await screen.findByRole("button", { name: "留在当前页面" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(input).toHaveValue("保留右侧草稿");
+    expect(screen.getByText("媒体播放器")).toBe(player);
+    fireEvent.click(screen.getByRole("tab", { name: "思维导图" }));
+    fireEvent.click(await screen.findByRole("button", { name: "放弃修改并离开" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByTestId("tool-notes::reading")).toHaveTextContent("内容：mindmap");
+    expect(screen.getByText("媒体播放器")).toBe(player);
+  });
+
+  it("opens a focused diagram beside the saved video when entering split mode", async () => {
+    const layout = { type: "split", direction: "row", children: ["preview::video", "ai-summary::reading"], splitPercentages: [30, 70] };
+    const storage = memoryStorage(layout, "focus", "mindmap");
+    render(<PageHarness storage={storage} />);
+    expect(screen.getByText("内容：mindmap")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "自由分屏" }));
+    expect(await screen.findByText("媒体播放器")).toBeVisible();
+    expect(screen.getByText("内容：mindmap")).toBeVisible();
+    const saved = JSON.parse(storage.getItem(layoutKey)).studioLayout;
+    expect(saved.children[0]).toBe("preview::video");
+    expect(saved.children[1].tabs[0]).toBe("ai-summary::reading");
+    expect(saved.splitPercentages).toEqual([50, 50]);
+  });
+
+  it("equalizes widths without disturbing a dirty editor but guards a vertical layout change", async () => {
+    const layout = { type: "split", direction: "column", children: ["preview::video", "notes::reading"], splitPercentages: [30, 70] };
+    const storage = memoryStorage(layout, "split", "preview");
+    render(<PageHarness storage={storage} />);
+    const input = await screen.findByLabelText("笔记-notes::reading");
+    fireEvent.change(input, { target: { value: "保持草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "左右等分" }));
+    fireEvent.click(await screen.findByRole("button", { name: "留在当前页面" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(input).toHaveValue("保持草稿");
+    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual(layout);
+    fireEvent.click(screen.getByRole("button", { name: "左右等分" }));
+    fireEvent.click(await screen.findByRole("button", { name: "放弃修改并离开" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual({ ...layout, direction: "row", splitPercentages: [50, 50] });
+    fireEvent.change(screen.getByLabelText("笔记-notes::reading"), { target: { value: "横向保持草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "左右等分" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("笔记-notes::reading")).toHaveValue("横向保持草稿");
   });
 
   it("keeps dirty note edits and layout mode when a mode change is cancelled", async () => {

@@ -2,7 +2,7 @@ import { useContext, useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { WorkspaceStudioPanels } from "@workspace/workspace/ui/WorkspaceStudioPanels";
-import { activateStudioPanel, getVisibleStudioPanelIds, hasStudioLayoutStructureChanged } from "@workspace/workspace/ui/workspacePanelNavigation";
+import { activateStudioPanel, canEqualizeStudioPanels, equalizeStudioPanels, getVideoStudyPanelPair, getVisibleStudioPanelIds, hasStudioLayoutStructureChanged } from "@workspace/workspace/ui/workspacePanelNavigation";
 import { hasUnsavedWorkspaceEdits, useWorkspaceNavigationGuard } from "@workspace/workspace/ui/shared/useWorkspaceNavigationGuard";
 import { MosaicContext } from "../../src/frontend/node_modules/react-mosaic-component/index.mjs";
 
@@ -32,6 +32,29 @@ function StudioHarness({ initialLayout = tabLayout, onPersist = () => {} }) {
 }
 
 describe("studio layout navigation helpers", () => {
+  it("recognizes video paired with diagrams and practice as well as reading documents", () => {
+    for (const tool of ["ai-summary", "overview", "mindmap", "practice", "knowledge-cards", "notes", "ai-chat", "studio"]) {
+      const layout = { type: "split", direction: "row", children: ["preview::video", "ai-summary::study"] };
+      expect(getVideoStudyPanelPair(layout, { "ai-summary::study": tool }))
+        .toEqual({ videoPanelId: "preview::video", readingPanelId: "ai-summary::study" });
+    }
+    expect(getVideoStudyPanelPair({ type: "split", direction: "row", children: ["preview::one", "preview::two"] }, {})).toBeNull();
+    expect(getVideoStudyPanelPair({ type: "split", direction: "row", children: ["preview::one", "mindmap::two", "notes::three"] }, {})).toBeNull();
+  });
+
+  it("equalizes two pane groups without replacing their tools or changing a complex layout", () => {
+    const layout = { type: "split", direction: "row", splitPercentages: [30, 70], children: ["preview::one", tabLayout] };
+    const next = equalizeStudioPanels(layout);
+    expect(next).toEqual({ ...layout, splitPercentages: [50, 50] });
+    expect(next.children).toBe(layout.children);
+    expect(layout.splitPercentages).toEqual([30, 70]);
+    expect(equalizeStudioPanels(next)).toBe(next);
+    expect(equalizeStudioPanels({ ...layout, direction: "column" })).toEqual(next);
+    const complex = { type: "split", direction: "row", splitPercentages: [25, 75], children: ["notes::one", layout] };
+    expect(canEqualizeStudioPanels(complex)).toBe(false);
+    expect(equalizeStudioPanels(complex)).toBe(complex);
+  });
+
   it("finds rendered tabs rather than returning every hidden tab", () => {
     const layout = { type: "split", direction: "row", children: ["preview::first", { ...tabLayout, activeTabIndex: 1 }] };
     expect(getVisibleStudioPanelIds(layout)).toEqual(["preview::first", "overview::two"]);

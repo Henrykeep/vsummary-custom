@@ -170,14 +170,21 @@
   align-items: center;
   gap: 12px 20px;
   padding: 12px 20px;
-  border: 1px solid rgb(var(--line-soft));
+  border: 1px solid rgb(var(--line));
   border-radius: 10px;
   background: rgb(var(--raised));
-  transition: border-color 120ms ease-out;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
+  transition: border-color 140ms ease-out, box-shadow 140ms ease-out;
 }
 
 .workspace-library-home .bookshelf-resume:hover {
   border-color: rgb(var(--line-strong));
+  box-shadow: 0 6px 18px -12px rgb(0 0 0 / 0.16);
+}
+
+.dark .workspace-library-home .bookshelf-resume,
+.dark .workspace-library-home .bookshelf-resume:hover {
+  box-shadow: none;
 }
 
 .workspace-library-home .bookshelf-resume.has-cover {
@@ -376,6 +383,13 @@
 .workspace-library-home .bookshelf-manage.is-active {
   color: rgb(var(--strong));
   background: rgb(var(--raised));
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), inset 0 0 0 1px rgb(var(--line));
+}
+
+.dark .workspace-library-home .bookshelf-sort .is-active,
+.dark .workspace-library-home .bookshelf-manage.is-active {
+  box-shadow: inset 0 0 0 1px rgb(var(--line-strong) / 0.65);
 }
 
 .workspace-library-home .bookshelf-sort button:hover,
@@ -403,17 +417,23 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border: 1px solid rgb(var(--line-soft));
+  border: 1px solid rgb(var(--line));
   border-radius: 10px;
   background: rgb(var(--raised));
   overflow: hidden;
   text-align: left;
-  box-shadow: none;
-  transition: border-color 120ms ease-out;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
+  transition: border-color 140ms ease-out, box-shadow 140ms ease-out;
 }
 
 .workspace-library-home .collection-card:hover {
   border-color: rgb(var(--line-strong));
+  box-shadow: 0 10px 24px -16px rgb(0 0 0 / 0.18);
+}
+
+.dark .workspace-library-home .collection-card,
+.dark .workspace-library-home .collection-card:hover {
+  box-shadow: none;
 }
 
 .workspace-library-home .collection-book {
@@ -919,6 +939,27 @@
   .workspace-library-home .bookshelf-navigation nav {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px 8px;
+  }
+}
+
+@media (pointer: coarse) {
+  .workspace-library-home .bookshelf-navigation button,
+  .workspace-library-home .bookshelf-import-button,
+  .workspace-library-home .bookshelf-resume-action,
+  .workspace-library-home .collection-select-course,
+  .workspace-library-home .bookshelf-sort button,
+  .workspace-library-home .bookshelf-manage,
+  .workspace-library-home .bookshelf-toolbar-icon,
+  .workspace-library-home .bookshelf-mobile-sort,
+  .workspace-library-home .collection-card-chapters button,
+  .workspace-library-home .collection-open-lesson,
+  .workspace-library-home .collection-open-course {
+    min-height: 40px;
+  }
+
+  .workspace-library-home .bookshelf-search-input {
+    min-height: 40px;
+    font-size: 16px;
   }
 }
 

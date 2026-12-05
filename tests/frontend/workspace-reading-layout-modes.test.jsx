@@ -113,6 +113,28 @@ describe("three-mode outline and studio companion rail", () => {
     await waitFor(() => expect(reopened).not.toBeInTheDocument());
   });
 
+  it("anchors the immersive minimap in the visible reading pane instead of the scrolling document or tool dock", () => {
+    const content = (layout) => <ReadingLayoutOutlineContext.Provider value={{ layout, studioOutlineEl: null, setHasStudioOutline: null }}>
+      <div className="workspace-learning-body">
+        <div className="workspace-focus-content" data-testid="reading-pane">
+          <div data-testid="scrolling-document" style={{ overflowY: "auto" }}>
+            <WorkspaceContentOutline label="概括目录" items={items} activeItemId="sec-1"><p>正文内容</p></WorkspaceContentOutline>
+          </div>
+        </div>
+        <aside className="workspace-learning-dock"><button>笔记</button></aside>
+      </div>
+    </ReadingLayoutOutlineContext.Provider>;
+    const { container, rerender } = render(content("immersive"));
+    const minimap = container.querySelector(".workspace-outline-minimap-wrap");
+    expect(minimap.parentElement).toBe(screen.getByTestId("reading-pane"));
+    expect(screen.getByTestId("scrolling-document")).not.toContainElement(minimap);
+    expect(container.querySelector(".workspace-learning-dock")).not.toContainElement(minimap);
+    fireEvent.click(screen.getByRole("button", { name: "展开概括目录" }));
+    expect(screen.getByTestId("reading-pane")).toContainElement(screen.getByRole("navigation", { name: "概括目录" }));
+    rerender(content("compact"));
+    expect(container.querySelector(".workspace-outline-minimap-wrap")).not.toBeInTheDocument();
+  });
+
   it("portals the outline into the studio companion rail without duplicating it inside the document", () => {
     const slot = document.createElement("div");
     document.body.appendChild(slot);

@@ -12,6 +12,17 @@ function parseRangeSeconds(value) {
   return Number.isFinite(seconds) ? seconds : null;
 }
 
+export function formatPracticeTimestamp(value) {
+  const seconds = parseRangeSeconds(value);
+  if (seconds == null || seconds < 0) return null;
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainder = total % 60;
+  const pad = (part) => String(part).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(remainder)}` : `${pad(minutes)}:${pad(remainder)}`;
+}
+
 export function getPracticeRangeError(options, durationSeconds) {
   const hasStart = options.start_seconds != null;
   const hasEnd = options.end_seconds != null;

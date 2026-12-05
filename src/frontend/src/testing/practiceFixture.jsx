@@ -19,7 +19,7 @@ const attempt = { id: "attempt-1", attempt_id: "attempt-1", set_id: "set-1", sco
   { question_id: "question-2", answer: "传感器数据强调新鲜度，通常可以选 best effort，偶尔丢帧比积压旧数据更好；控制命令则要考虑 reliable。", score: 4, max_score: 5, feedback: "你抓住了实时性与可靠性的取舍。还应考虑网络条件和系统是否能容忍丢失。", correct_points: ["区分不同数据的可靠性需求"], missing_points: ["补充网络与容错条件"], reference_answer: "根据数据的重要性、频率和网络条件选择可靠性策略，同时设置合适的历史深度，避免旧数据积压。", citations },
   { question_id: "question-3", answer: "可以。定位节点订阅激光雷达和里程计数据，计算以后再发布位姿供导航节点使用。", score: 5, max_score: 5, feedback: "解释清楚，例子也合理：订阅输入、计算处理、发布结果三步形成了完整的数据流。", correct_points: ["明确同一节点可以兼任发布者和订阅者", "场景具体，数据输入输出完整"], missing_points: [], reference_answer: "一个节点可以同时创建发布者和订阅者，例如定位节点订阅传感器消息并发布估计位姿。", citations },
 ] };
-const set = { id: "set-1", scope: owner, source_version: 3, status: "succeeded", title: "ROS 2 · 节点与通信", difficulty: "intermediate", questions, attempts: ["answer", "many-answer", "loading"].includes(mode) ? [] : [{ id: "attempt-1", created_at: "2026-11-20T03:00:00Z", score: 12, max_score: 15, status: "succeeded" }], stale: mode === "stale" };
+const set = { id: "set-1", scope: owner, source_version: 3, status: "succeeded", title: "ROS 2 · 节点与通信", difficulty: "intermediate", questions, attempts: ["answer", "many-answer", "loading", "first-failed", "first-cancelled", "cancelled-with-older"].includes(mode) ? [] : [{ id: "attempt-1", created_at: "2026-11-20T03:00:00Z", score: 12, max_score: 15, status: "succeeded" }], stale: mode === "stale" };
 if (mode === "long-title") set.title = "ROS 2 分布式通信、节点发现、服务质量策略与机器人实时控制系统中的可靠性取舍和故障恢复综合练习";
 if (mode === "unbroken-title") set.title = `ROS2_${"DistributedDiscoveryQualityOfService".repeat(8)}`;
 if (mode === "many-answer") {
@@ -53,21 +53,65 @@ set.attempts.forEach((item) => { item.score = 24; item.max_score = 30; });
 const reviewAttempt = { ...attempt, id: "attempt-2", attempt_id: "attempt-2", score: 12, answers: attempt.answers.map((answer) => ({ ...answer, score: 4 })) };
 const secondSet = { ...set, id: "set-2", title: "ROS 2 · QoS 练习", attempts: [],
   questions: [{ ...questions[1], prompt: "传感器数据允许丢帧时，该如何选择 QoS？" }] };
+const failedSet = { id: "set-failed", scope: owner, source_version: 3, status: "failed", title: "学习检验", difficulty: "intermediate",
+  questions: [], attempts: [], error: "选择题独立复核未通过，已停止保存这组题目。" };
 if (mode === "history") set.attempts.push({ id: reviewAttempt.id, created_at: "2026-11-20T03:01:00Z", score: reviewAttempt.score, max_score: 30, status: "succeeded" });
 if (mode === "time") set.attempts[0] = { ...set.attempts[0], submission_started_at: "2026-11-20T03:04:05+00:00", submission_time_source: "job_id" };
 const storage = { getItem: (key) => localStorage.getItem(`practice-fixture:${mode}:${key}`), setItem: (key, value) => localStorage.setItem(`practice-fixture:${mode}:${key}`, value), removeItem: (key) => localStorage.removeItem(`practice-fixture:${mode}:${key}`) };
+let retrySetReady = false;
 const api = {
   dispose() {},
   resourceUrl: (value) => value,
-  loadVideoPractice: async () => ({ scope: owner, sets: mode === "empty" || mode === "mixed-empty" ? [] : [
-    { id: "set-1", title: set.title, question_count: questions.length },
-    ...(mode === "records" ? [{ id: secondSet.id, title: secondSet.title, question_count: secondSet.questions.length }] : []),
-  ], supported_question_types: ["single_choice", "short_answer", "multiple_choice"], ...(mode === "loading" ? { active_job_id: "fixture-job" } : {}) }),
-  loadPracticeSet: async (_seriesId, _videoId, setId) => setId === secondSet.id ? secondSet : set,
+  loadVideoPractice: async () => ({
+    scope: owner,
+    sets: mode === "empty" || mode === "mixed-empty" ? []
+      : mode === "first-failed" || mode === "first-cancelled" ? (retrySetReady ? [
+        { id: "set-1", title: set.title, status: "succeeded", question_count: questions.length, job_id: "fixture-retry-job" },
+      ] : [])
+        : mode === "cancelled-with-older" ? [
+          ...(retrySetReady ? [{ id: "set-1", title: set.title, status: "succeeded", question_count: questions.length, job_id: "fixture-retry-job" }] : []),
+          { id: secondSet.id, title: secondSet.title, status: "succeeded", question_count: secondSet.questions.length },
+        ]
+          : mode === "failed" ? [
+            { id: failedSet.id, title: failedSet.title, status: failedSet.status, question_count: 0 },
+            { id: secondSet.id, title: secondSet.title, status: "succeeded", question_count: secondSet.questions.length },
+          ] : [
+            { id: "set-1", title: set.title, question_count: questions.length },
+            ...(mode === "records" ? [{ id: secondSet.id, title: secondSet.title, question_count: secondSet.questions.length }] : []),
+          ],
+    supported_question_types: ["single_choice", "short_answer", "multiple_choice"],
+    ...(mode === "loading" ? { active_job_id: "fixture-job" } : {}),
+  }),
+  loadPracticeSet: async (_seriesId, _videoId, setId) => setId === failedSet.id ? failedSet : setId === secondSet.id ? secondSet : set,
   loadPracticeAttempt: async (_seriesId, _videoId, _setId, attemptId) => attemptId === reviewAttempt.id ? reviewAttempt : attempt,
-  loadJob: async () => ({ status: "running" }),
+  loadJob: async (jobId) => {
+    if (jobId === "fixture-failed-job") {
+      return { job_id: "fixture-failed-job", status: "failed", failure_detail: "模型校验未通过，未保存题目", resource: { type: "video", id: "demo-video" }, operation: "generate_video_practice", cancel_requested: false };
+    }
+    if (jobId === "fixture-cancelled-job") {
+      return { job_id: "fixture-cancelled-job", status: "cancelled", resource: { type: "video", id: "demo-video" }, operation: "generate_video_practice", cancel_requested: true };
+    }
+    if (jobId === "fixture-retry-job") {
+      return { job_id: "fixture-retry-job", status: "succeeded", resource: { type: "video", id: "demo-video" }, operation: "generate_video_practice", cancel_requested: false };
+    }
+    return { job_id: "fixture-job", status: "running", resource: { type: "video", id: "demo-video" }, operation: "generate_video_practice", cancel_requested: false };
+  },
+  cancelDurableJob: async () => ({ job_id: "fixture-job", status: "cancelling", cancel_requested: true }),
   subscribeDurableJobProgress: () => () => {},
-  generateVideoPractice: async (_seriesId, _videoId, request) => { recorded.generationRequests.push(request); return { job_id: "fixture-job" }; },
+  generateVideoPractice: async (_seriesId, _videoId, request) => {
+    recorded.generationRequests.push(request);
+    if (mode === "first-failed") {
+      if (recorded.generationRequests.length === 1) return { job_id: "fixture-failed-job" };
+      retrySetReady = true;
+      return { job_id: "fixture-retry-job", set_id: "set-1" };
+    }
+    if (mode === "first-cancelled" || mode === "cancelled-with-older") {
+      if (recorded.generationRequests.length === 1) return { job_id: "fixture-cancelled-job" };
+      retrySetReady = true;
+      return { job_id: "fixture-retry-job", set_id: "set-1" };
+    }
+    return { job_id: "fixture-job" };
+  },
   submitPracticeAttempt: async (_seriesId, _videoId, _setId, request) => { recorded.submissions.push(request); return { job_id: "fixture-grade", attempt_id: "attempt-1" }; },
   deletePracticeSet: async () => null,
 };

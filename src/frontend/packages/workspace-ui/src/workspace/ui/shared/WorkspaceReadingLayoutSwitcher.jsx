@@ -113,6 +113,7 @@ export function WorkspaceStudyCompanionRail({
   onSelectTool,
   outlineSlotRef,
   hasOutline = false,
+  showTools = true,
 }) {
   const isSeries = scope === "series";
   const allTools = (isSeries ? SERIES_LEARNING_TOOLS : VIDEO_LEARNING_TOOLS).filter(
@@ -124,7 +125,7 @@ export function WorkspaceStudyCompanionRail({
 
   return (
     <aside className="workspace-study-companion" aria-label="学习工作室伴随栏">
-      <section className="workspace-study-companion-section" aria-label="学习工具箱">
+      {showTools ? <section className="workspace-study-companion-section" aria-label="学习工具箱">
         <div className="workspace-study-companion-head">
           <h2>学习工具箱</h2>
           <span>{companionTools.length} 项</span>
@@ -147,7 +148,7 @@ export function WorkspaceStudyCompanionRail({
             );
           })}
         </div>
-      </section>
+      </section> : null}
 
       <section
         className={`workspace-study-companion-section workspace-study-companion-outline-section${hasOutline ? "" : " is-empty"}`}

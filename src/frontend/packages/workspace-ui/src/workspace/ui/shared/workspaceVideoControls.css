@@ -1,5 +1,5 @@
 .workspace-video-controls { container-type: inline-size; container-name: video-controls; width: 100%; flex-shrink: 0; min-width: 0; color: rgb(var(--body)); }
-.workspace-video-controls-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem; padding: .25rem; border: 1px solid rgb(var(--line)); border-radius: .5rem; background: rgb(var(--surface)); }
+.workspace-video-controls-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem; padding: .25rem; border: 1px solid rgb(var(--line)); border-radius: .5rem; background: rgb(var(--canvas) / 0.85); }
 .workspace-video-step-controls { display: flex; align-items: center; gap: .15rem; }
 .workspace-video-step-controls > button, .workspace-video-rate-trigger { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-height: 2.5rem; padding: .4rem .5rem; border-radius: .35rem; color: rgb(var(--subtle)); font-size: .78rem; white-space: nowrap; }
 .workspace-video-step-controls > button.workspace-video-play-toggle { color: rgb(var(--strong)); font-weight: 500; padding-inline: .6rem; }

@@ -60,6 +60,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
   const [loading, setLoading] = useState(Boolean(videoId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [draftNotice, setDraftNotice] = useState("");
   const [job, setJob] = useState(null);
   const [jobDetail, setJobDetail] = useState("");
@@ -279,6 +280,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     setOperationStorageConfirmed(true);
     setMissingLinkedRecordId(null);
     setError(entryError);
+    setNotice("");
     setDraftNotice("");
     setLoading(Boolean(videoId && !entryError));
     return cleanup;
@@ -292,6 +294,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     const current = () => isCurrent() && exactRead.current === controller && !controller.signal.aborted;
     setLoading(true);
     setError("");
+    setNotice("");
     setSelectedSet(null);
     setAttempt(null);
     try {
@@ -330,6 +333,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     const version = ++selectionVersion.current;
     setLoading(true);
     setError("");
+    setNotice("");
     setMissingLinkedRecordId(null);
     setAttempt(null);
     setSelectedSet(null);
@@ -393,6 +397,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     setResultRecovery(recovery);
     setRecoveringResult(true);
     setError("");
+    setNotice("");
     try {
       if (operation.kind === "grade") {
         const result = await api.loadPracticeAttempt(seriesId, videoId, operation.setId, operation.attemptId);
@@ -430,9 +435,22 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
         const entries = result.sets ?? [];
         readQuestionTypeSupport(result);
         setSets(entries);
+        const isStopped = ["failed", "cancelled"].includes(operation.status);
         const target = entries.find((entry) => entry.id === operation.setId || entry.job_id === operation.id)
-          ?? (!operation.setId && entries.every((entry) => !entry.job_id) ? entries[0] : null);
-        if (!target) throw new Error("已完成的练习暂未读取到，请重试读取，不要重新出题");
+          ?? (!isStopped && !operation.setId && entries.every((entry) => !entry.job_id) ? entries[0] : null);
+        if (!target) {
+          if (isStopped) {
+            if (!forgetOperation(operation)) return false;
+            setResultRecovery(null);
+            if (operation.status === "failed") {
+              setError(operation.failureDetail || "这次出题未完成，未保存题目；请调整设置后重新生成。");
+            } else {
+              setNotice("这次出题已取消，未保存新题目；已有练习和草稿仍保留。");
+            }
+            return true;
+          }
+          throw new Error("已完成的练习暂未读取到，请重试读取，不要重新出题");
+        }
         if (!await selectSet(target.id, { restoreAttempt: false, recoverJob: false })) return false;
         if (!isCurrent() || version !== recoveryVersion.current) return false;
         if (!forgetOperation(operation)) return false;
@@ -459,7 +477,12 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     const scopeVersion = cancellationVersion.current;
     terminalOperation.current = operation.id;
     setCancelRetryJobId(null);
-    await recoverResult({ ...operation, status: snapshot.status });
+    const failureDetail = typeof snapshot?.failure_detail === "string" && snapshot.failure_detail.trim()
+      ? snapshot.failure_detail.trim()
+      : typeof snapshot?.error === "string" && snapshot.error.trim()
+        ? snapshot.error.trim()
+        : "";
+    await recoverResult({ ...operation, status: snapshot.status, ...(failureDetail ? { failureDetail } : {}) });
     if (isCurrent() && scopeVersion === cancellationVersion.current) {
       setJob((current) => current?.id === operation.id ? null : current);
       setJobDetail("");
@@ -473,6 +496,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     const version = ++refreshVersion.current;
     setLoading(true);
     setError("");
+    setNotice("");
     const stored = recoverJob ? readPracticeOperation(storage, pendingKey, scope) : { operation: null };
     if (stored.error) { setOperationStorageConfirmed(false); setError(stored.error); }
     const pending = recoverJob ? stored.operation ?? pendingOperation.current : null;
@@ -763,6 +787,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     submitting.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
     const key = kind === "generate" ? `${scope}:generate:${JSON.stringify(payload)}` : `${scope}:grade:${detail.setId}:${JSON.stringify(payload.answers)}`;
     try {
       const id = await requestId(kind, key);
@@ -823,6 +848,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     submitting.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       if (replay) return await sendOriginal(operation);
       if (!supportsRequestLookup || !api.lookupPracticeRequest) return false;
@@ -853,6 +879,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     const version = ++selectionVersion.current;
     setLoading(true);
     setError("");
+    setNotice("");
     setMissingLinkedRecordId(null);
     setAttempt(null);
     setViewMode("history");
@@ -898,6 +925,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     setAttempt(null);
     setViewMode("draft");
     setError("");
+    setNotice("");
     safeWrite(viewKey(selectedSet.id), { mode: "draft" });
   }
 
@@ -925,7 +953,7 @@ export function useVideoPractice({ api, storage, owner, seriesId, videoId, durat
     viewMode: visible ? viewMode : strictEntry ? "history" : "draft", hasDraft: visible && Object.values(answers).some((answer) => typeof answer === "string" && answer.trim()),
     resultRecovery: visible ? resultRecovery : null, recoveringResult: visible && (recoveringResult || Boolean(resultRecovery && (loading || busy))),
     retryResult: () => loading || busy ? false : recoverResult(resultRecovery), loading: boundVisible ? loading : Boolean(videoId && !entryError),
-    busy: boundVisible && busy, error: entryError || (boundVisible ? error : ""), draftNotice: visible ? draftNotice : "",
+    busy: boundVisible && busy, error: entryError || (boundVisible ? error : ""), notice: visible ? notice : "", draftNotice: visible ? draftNotice : "",
     missingLinkedRecordId: visible ? missingLinkedRecordId : null,
     job: visible ? job : null, jobDetail: visible ? jobDetail : "",
     refresh, selectSet, updateAnswer, generate, generateVariant, submit, showAttempt, deleteSelectedSet, continueDraft, practiceAgain: continueDraft };

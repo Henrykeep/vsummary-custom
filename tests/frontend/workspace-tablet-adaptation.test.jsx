@@ -202,19 +202,55 @@ describe("tablet shell drawer, chat width, and full-viewport settings overlay", 
     expect(container.querySelector("main")).not.toContainElement(dialog);
   });
 
-  it("auto-collapses sidebar and marks split mode on 1024px tablet split-screen while preserving desktop sidebar on 1440px", () => {
+  it("auto-collapses sidebar in split mode and uses an overlay drawer at <=1280px while keeping desktop inline at 1440px", () => {
     stubMatchMedia(1024);
     const { container, unmount } = render(<WorkspacePage page={createPage()} />);
     expect(screen.getByRole("button", { name: "收起视频列表" })).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(screen.getByRole("button", { name: "自由分屏" }));
     expect(container.querySelector(".workspace-app-shell")).toHaveAttribute("data-workspace-mode", "split");
     expect(screen.getByRole("button", { name: "展开视频列表" })).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "展开视频列表" }));
+    expect(container.querySelector("[data-workspace-sidebar-backdrop]")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "收起列表" })).toBeVisible();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(container.querySelector("[data-workspace-sidebar-backdrop]")).not.toBeInTheDocument();
     unmount();
 
     stubMatchMedia(1440);
-    render(<WorkspacePage page={createPage()} />);
+    const desktop = render(<WorkspacePage page={createPage()} />);
     fireEvent.click(screen.getByRole("button", { name: "自由分屏" }));
+    expect(screen.getByRole("button", { name: "展开视频列表" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "展开视频列表" }));
     expect(screen.getByRole("button", { name: "收起视频列表" })).toHaveAttribute("aria-expanded", "true");
+    expect(desktop.container.querySelector("[data-workspace-sidebar-backdrop]")).not.toBeInTheDocument();
+  });
+
+  it("keeps the <=1280px overlay sidebar open when a background library reload populates selectedVideo in series context", () => {
+    stubMatchMedia(1280);
+    const storage = createMemoryStorage();
+    storage.setItem("video-include.workspace-presentation", JSON.stringify({ mode: "split" }));
+    const base = createPage();
+    const makeSeriesPage = (selectedContextType, selectedVideo) => ({
+      ...base,
+      shell: {
+        ...base.shell,
+        state: { ...base.shell.state, preferenceStorage: storage },
+        selectedContextType,
+        selectedVideo,
+      },
+    });
+    const { container, rerender } = render(<WorkspacePage page={makeSeriesPage("series", null)} />);
+    fireEvent.click(screen.getByRole("button", { name: "展开视频列表" }));
+    expect(container.querySelector("[data-workspace-sidebar-backdrop]")).toBeInTheDocument();
+    expect(container.querySelector("aside")).not.toHaveAttribute("inert");
+
+    rerender(<WorkspacePage page={makeSeriesPage("series", base.shell.selectedVideo)} />);
+    expect(container.querySelector("[data-workspace-sidebar-backdrop]")).toBeInTheDocument();
+    expect(container.querySelector("aside")).not.toHaveAttribute("inert");
+
+    rerender(<WorkspacePage page={makeSeriesPage("video", base.shell.selectedVideo)} />);
+    expect(container.querySelector("[data-workspace-sidebar-backdrop]")).not.toBeInTheDocument();
   });
 
   it("preserves search return action in 1024px split mode and restores search dialog on click", async () => {

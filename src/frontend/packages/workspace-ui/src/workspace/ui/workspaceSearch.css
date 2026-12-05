@@ -10,6 +10,7 @@
   border-color: rgb(var(--line));
   border-radius: 14px;
   background: rgb(var(--surface));
+  box-shadow: var(--workspace-elevated-shadow);
   padding: 24px;
 }
 
@@ -128,4 +129,10 @@
   .workspace-search-dialog .workspace-search-source-body { padding-right: 0; }
   .workspace-search-source-heading h4 { font-size: 16px; }
   .workspace-search-empty { padding: 32px 4px; }
+}
+
+@media (pointer: coarse) {
+  .workspace-search-input-row input {
+    font-size: 16px;
+  }
 }

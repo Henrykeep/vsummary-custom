@@ -51,3 +51,8 @@ export function useNarrowViewport() {
 export function usePhoneViewport() {
   return useMediaQuery(PHONE_QUERY);
 }
+
+/** Reactive counterpart to matchesCompactSplitViewport() for <= 1280px tablet split mode. */
+export function useCompactSplitViewport() {
+  return useMediaQuery(COMPACT_SPLIT_QUERY);
+}

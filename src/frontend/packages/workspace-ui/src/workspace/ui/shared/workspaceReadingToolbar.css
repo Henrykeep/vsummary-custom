@@ -54,3 +54,10 @@
   .workspace-reading-toolbar .workspace-learning-progress-actions { margin-left: 0; width: 100%; justify-content: space-between; gap: 4px; }
   .workspace-reading-actions > button { min-height: 36px; padding-inline: 8px; }
 }
+@media (pointer: coarse) {
+  .workspace-reading-actions > button {
+    min-height: 40px;
+    min-width: 40px;
+    padding-inline: 10px;
+  }
+}

@@ -642,10 +642,10 @@
 }
 
 .markdown-body blockquote {
-  border-left: 2px solid rgb(var(--line-strong));
-  border-radius: 0;
-  background: transparent;
-  padding: 2px 0 2px 16px;
+  border-left: 2.5px solid rgb(var(--workspace-accent-color) / 0.45);
+  border-radius: 0 6px 6px 0;
+  background: rgb(var(--sunken) / 0.55);
+  padding: 8px 14px;
   color: rgb(var(--subtle));
 }
 
@@ -793,7 +793,7 @@
 }
 
 .workspace-mosaic .workspace-mosaic-window.workspace-mosaic-window-focused .mosaic-window-toolbar {
-  box-shadow: inset 0 2px 0 rgb(var(--workspace-accent-color) / 0.45);
+  box-shadow: inset 0 2px 0 rgb(var(--workspace-accent-color) / 0.65);
 }
 
 .workspace-mosaic .workspace-mosaic-window .mosaic-window-toolbar {
@@ -849,35 +849,36 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  border: 1px solid var(--workspace-panel-bg);
+  border: 1px solid rgb(var(--line-strong) / 0.35);
   border-radius: 999px;
-  background: rgb(var(--faint) / 0.75);
+  background: rgb(var(--faint) / 0.52);
   box-shadow: 0 0 0 2px var(--workspace-panel-bg);
   transform: translate(-50%, -50%);
   pointer-events: none;
-  transition: background-color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
 }
 
 .workspace-mosaic .mosaic-split.-row::after {
-  width: 6px;
-  height: 32px;
+  width: 5px;
+  height: 36px;
   max-height: 50%;
 }
 
 .workspace-mosaic .mosaic-split.-column::after {
-  width: 32px;
+  width: 36px;
   max-width: 50%;
-  height: 6px;
+  height: 5px;
 }
 
 .workspace-mosaic .mosaic-split:is(:hover, :active) .mosaic-split-line {
   background: rgb(var(--workspace-accent-color));
-  box-shadow: 0 0 0 1px rgb(var(--workspace-accent-color) / 0.2);
+  box-shadow: 0 0 0 1px rgb(var(--workspace-accent-color) / 0.22);
 }
 
 .workspace-mosaic .mosaic-split:is(:hover, :active)::after {
+  border-color: rgb(var(--workspace-accent-color));
   background: rgb(var(--workspace-accent-color));
-  box-shadow: 0 0 0 2px var(--workspace-panel-bg), 0 0 0 3px rgb(var(--workspace-accent-color) / 0.2);
+  box-shadow: 0 0 0 2px var(--workspace-panel-bg), 0 0 0 4px rgb(var(--workspace-accent-color) / 0.2);
 }
 
 .workspace-mosaic .drop-target-container .drop-target {
@@ -918,14 +919,9 @@
   color: rgb(var(--workspace-accent-color));
 }
 
-/* Phones and portrait tablets get touch targets sized for a thumb, not a mouse
-   pointer. Keep the icon visually compact while giving the whole control a
-   40px hit area. */
-@media (max-width: 1023px) {
-  .workspace-mosaic {
-    --workspace-pane-toolbar-height: 48px;
-  }
-
+/* Phones, portrait tablets, and touch-first tablets (including 1024px+ iPad
+   landscape) get thumb-sized 40–44px hit areas while keeping visual chrome calm. */
+@media (max-width: 1023px), (pointer: coarse) {
   .workspace-mosaic-action.workspace-mosaic-action,
   .workspace-back-button.workspace-back-button:not(.workspace-back-button--breadcrumb) {
     width: 40px;
@@ -1020,6 +1016,56 @@
     height: 44px;
   }
 
+  .workspace-settings-tab.workspace-settings-tab {
+    min-height: 40px;
+    border-radius: 10px;
+  }
+
+  .workspace-settings-reset-button.workspace-settings-reset-button {
+    min-height: 40px;
+  }
+
+  .workspace-settings-close.workspace-settings-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .workspace-usage-close.workspace-usage-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .workspace-toolbar-sidebar-toggle.workspace-toolbar-sidebar-toggle {
+    width: 40px;
+    height: 40px;
+  }
+
+  .workspace-mobile-panel-tab.workspace-mobile-panel-tab {
+    height: 40px;
+  }
+
+  .workspace-mindmap-action.workspace-mindmap-action {
+    width: 40px;
+    height: 40px;
+  }
+
+  .workspace-mindmap-toggle.workspace-mindmap-toggle {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* Narrow-viewport structural adaptations (<= 1023px only; landscape iPads keep desktop dialog structure). */
+@media (max-width: 1023px) {
+  .workspace-mosaic {
+    --workspace-pane-toolbar-height: 48px;
+  }
+
+  .workspace-toolbar-sidebar-toggle.workspace-toolbar-sidebar-toggle {
+    width: 44px;
+    height: 44px;
+  }
+
   .workspace-settings-shell.workspace-settings-shell {
     height: min(92dvh, 900px);
     border-radius: 18px;
@@ -1051,7 +1097,6 @@
 
   .workspace-settings-tab.workspace-settings-tab {
     flex: 0 0 auto;
-    min-height: 40px;
     padding: 8px 12px;
     white-space: nowrap;
     border-radius: 12px;
@@ -1066,38 +1111,8 @@
 
   .workspace-settings-reset-button.workspace-settings-reset-button {
     width: auto;
-    min-height: 40px;
     padding-inline: 10px;
     white-space: nowrap;
-  }
-
-  .workspace-settings-close.workspace-settings-close {
-    width: 44px;
-    height: 44px;
-  }
-
-  .workspace-usage-close.workspace-usage-close {
-    width: 44px;
-    height: 44px;
-  }
-
-  .workspace-toolbar-sidebar-toggle.workspace-toolbar-sidebar-toggle {
-    width: 44px;
-    height: 44px;
-  }
-
-  .workspace-mobile-panel-tab.workspace-mobile-panel-tab {
-    height: 40px;
-  }
-
-  .workspace-mindmap-action.workspace-mindmap-action {
-    width: 40px;
-    height: 40px;
-  }
-
-  .workspace-mindmap-toggle.workspace-mindmap-toggle {
-    width: 40px;
-    height: 40px;
   }
 }
 

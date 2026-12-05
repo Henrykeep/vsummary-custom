@@ -33,7 +33,7 @@
   background: rgb(var(--raised));
   color: rgb(var(--strong));
   font-weight: 600;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px rgb(var(--line));
 }
 
 .workspace-reading-layout-segmented button:focus-visible {
@@ -53,13 +53,13 @@
 @media (pointer: coarse) {
   .workspace-reading-layout-segmented {
     height: auto;
-    min-height: 40px;
-    padding: 3px;
+    min-height: 44px;
+    padding: 2px;
   }
 
   .workspace-reading-layout-segmented button {
     height: auto;
-    min-height: 34px;
+    min-height: 40px;
     padding: 0 10px;
   }
 }
@@ -202,9 +202,14 @@
 }
 
 /* Immersive mode (B): right-edge monochrome tick minimap & overlay TOC popover */
+.workspace-focus-content,
+.workspace-content-outline.is-immersive {
+  position: relative;
+}
+
 .workspace-outline-minimap-wrap {
-  position: fixed;
-  right: 20px;
+  position: absolute;
+  right: 12px;
   top: 50%;
   transform: translateY(-50%);
   z-index: 30;
