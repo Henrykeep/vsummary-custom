@@ -11,10 +11,11 @@ const runtime = vi.hoisted(() => ({
 }));
 vi.mock("@workspace/runtime/WorkspaceProvider", () => ({ useWorkspaceRuntime: () => runtime }));
 vi.mock("@workspace/workspace/ui/WorkspaceReadingPane", () => ({
-  WorkspaceReadingPane: ({ onFocusNode, onSeek, onOpenCitationReference }) => <>
+  WorkspaceReadingPane: ({ onFocusNode, onSeek, onOpenCitationReference, onOpenCitationSeek }) => <>
     <button onClick={() => onFocusNode({ id: "node", start_seconds: 42 })}>选中节点</button>
     <button onClick={() => onSeek({ seconds: 7.94, endSeconds: 11.8, chapterTitle: "原文片段" })}>回听原文</button>
     <button onClick={() => onOpenCitationReference({ videoId: "video", seconds: 7.94, endSeconds: 11.8, matchedText: "原始引用" })}>查看引用原文</button>
+    {onOpenCitationSeek ? <button onClick={() => onOpenCitationSeek({ seriesId: "series", videoId: "video", seconds: 7.94, endSeconds: 11.8, matchedText: "脚标引用" })}>脚标定位</button> : null}
   </>,
 }));
 
@@ -41,6 +42,25 @@ describe("citation source panel propagation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "回听原文" }));
     expect(openCitation).toHaveBeenCalledExactlyOnceWith({ videoId: "video", seconds: 7.94, endSeconds: 11.8, chapterTitle: "原文片段", sourcePanelId: "overview::embed" });
     expect(externalSeek).toHaveBeenCalledExactlyOnceWith({ videoId: "video", seconds: 7.94, endSeconds: 11.8, chapterTitle: "原文片段" });
+  });
+
+  it("routes Markdown citation markers through the explicit seek callback", async () => {
+    const openCitation = vi.fn(), openCitationSeek = vi.fn(), openSeek = vi.fn();
+    render(<WorkspaceVideoScopePane sourcePanelId="overview::actual"
+      onOpenCitationSeek={openCitationSeek} onOpenSeekReference={openSeek}
+      page={{ shell: { state: {}, selectedVideo: { id: "video" } }, generation: {}, chat: { openCitationReference: openCitation }, actions: {} }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "脚标定位" }));
+
+    expect(openCitationSeek).toHaveBeenCalledExactlyOnceWith({
+      seriesId: "series",
+      videoId: "video",
+      seconds: 7.94,
+      endSeconds: 11.8,
+      matchedText: "脚标引用",
+    });
+    expect(openCitation).not.toHaveBeenCalled();
+    expect(openSeek).not.toHaveBeenCalled();
   });
 
   it("passes the emitting pane identity through the video scope adapter", async () => {

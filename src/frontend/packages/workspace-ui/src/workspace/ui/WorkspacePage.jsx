@@ -207,6 +207,9 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   const [citationReturn, setCitationReturn] = useState(null);
   const [overviewReadingReturn, setOverviewReadingReturn] = useState(null);
   const handledCitationRef = useRef(null);
+  const [pendingCitationSeek, setPendingCitationSeek] = useState(null);
+  const handledCitationSeekRef = useRef(null);
+  const citationSeekRevisionRef = useRef(0);
   const [importModalState, setImportModalState] = useState(null);
   const [utilityDialog, setUtilityDialog] = useState(null);
   const [pendingSavedNavigation, setPendingSavedNavigation] = useState(null);
@@ -341,6 +344,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     onSelectChatSession: chat.selectChatSession,
     onStartNewChat: chat.startNewChat,
     onOpenSeekReference: openChatSeekReference,
+    onOpenCitationSeek: openChatCitationSeekReference,
     onOpenCitationReference: openChatCitationReference,
     onOpenSettings: () => actions.openSettingsPanel("network"),
     onSubmitChat: chat.submit,
@@ -746,21 +750,21 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     } else if (citationScopeKey !== fromScope) setPendingSavedNavigation(null);
   }, [pendingSavedNavigation, citationScopeKey, chat.openCitationReference, focusedPanel]);
 
-  function openReferenceTool(targetTool, referenceSourcePanelId, readingReturn = null) {
+  function openReferenceTool(targetTool, referenceSourcePanelId, readingReturn = null, recordReturn = true) {
     const panelIds = getStudioPanelIds(layout.studioLayout);
     const sourcePanelId = panelIds.includes(referenceSourcePanelId) ? referenceSourcePanelId
       : panelIds.includes(focusedPanel) ? focusedPanel : panelIds[0];
     const sourceTool = sourcePanelId ? layout.panelTools[sourcePanelId] ?? getPanelType(sourcePanelId) : "studio";
     const existingPanelId = panelIds.find((panelId) => (layout.panelTools[panelId] ?? getPanelType(panelId)) === targetTool);
     const targetPanelId = existingPanelId ?? sourcePanelId ?? createPanelId(targetTool);
-    if (sourceTool !== targetTool || chatDrawerOpen) {
+    if (recordReturn && (sourceTool !== targetTool || chatDrawerOpen)) {
       const parent = citationReturn?.identity === navigationIdentity && citationReturn.scope === citationScopeKey
         && citationReturn.targetPanelId === sourcePanelId && citationReturn.targetTool === sourceTool
         && (citationReturn.depth ?? 1) < 4 ? citationReturn : null;
       setCitationReturn({ identity: navigationIdentity, scope: citationScopeKey, targetPanelId, targetTool,
         sourcePanelId: sourcePanelId ?? targetPanelId, sourceTool, replaced: !existingPanelId, drawer: chatDrawerOpen,
         readingReturn: sourceTool === "overview" ? readingReturn : null, parent, depth: (parent?.depth ?? 0) + 1 });
-    }
+    } else if (!recordReturn) setCitationReturn(null);
     setOverviewReadingReturn(null);
     if (focusMode) updateFocusTool(targetTool);
     else setLayout((current) => ({
@@ -782,6 +786,38 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     if (!Number.isFinite(citationFocus.seconds) && !citationFocus.chapterId) return;
     openReferenceTool(studioScope === "series" ? "series-overview" : "overview", citationFocus.sourcePanelId);
   }, [citationFocus, citationScopeKey]);
+
+  useEffect(() => {
+    if (!pendingCitationSeek) return;
+    if (pendingCitationSeek.identity !== navigationIdentity) {
+      setPendingCitationSeek(null);
+      return;
+    }
+    const atOrigin = citationScopeKey === pendingCitationSeek.originScope;
+    const atTarget = citationScopeKey === pendingCitationSeek.targetScope;
+    if (!atOrigin && !atTarget) {
+      setPendingCitationSeek(null);
+      return;
+    }
+    if (!atTarget || handledCitationSeekRef.current === pendingCitationSeek.requestId) return;
+    const availablePreview = tools?.preview?.previewUrl ?? previewUrl;
+    if (tools && (tools.preview?.available === false || !availablePreview)) {
+      setPendingCitationSeek(null);
+      return;
+    }
+    if (!availablePreview) return;
+
+    handledCitationSeekRef.current = pendingCitationSeek.requestId;
+    const { reference, sourcePanelId } = pendingCitationSeek;
+    const { readingReturn, seriesId: _seriesId, videoId: _videoId, ...seekReference } = reference;
+    chat.openSeekReference?.({
+      ...seekReference,
+      seriesId: pendingCitationSeek.seriesId,
+      videoId: pendingCitationSeek.videoId,
+    });
+    openReferenceTool("preview", sourcePanelId, readingReturn, false);
+    setPendingCitationSeek(null);
+  }, [pendingCitationSeek, navigationIdentity, citationScopeKey, tools, previewUrl, chat.openSeekReference]);
 
   useEffect(() => {
     setPlaybackTime(null);
@@ -900,6 +936,43 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
         openReferenceTool("preview", sourcePanelId, readingReturn);
       } else {
         chat.openCitationReference?.({ ...seekReference, ...(sourcePanelId ? { sourcePanelId } : {}) });
+      }
+    });
+  }
+
+  function openChatCitationSeekReference(reference, sourcePanelId = null) {
+    if (!reference || !Number.isFinite(reference.seconds) || reference.seconds < 0 || !mediaPreviewEnabled) return;
+    requestNavigation(() => {
+      const target = findSavedNavigationTarget(library, {
+        seriesId: reference.seriesId || activeSeries?.id,
+        videoId: reference.videoId || selectedVideo?.id,
+      });
+      if (!target?.series?.id || !target?.video?.id || target.video.status === "source_missing"
+        || target.video.sourceType === "audio") return;
+      const isCurrentTarget = selectedContextType === "video" && activeSeries?.id === target.series.id
+        && selectedVideo?.id === target.video.id;
+      if (isCurrentTarget && (tools?.preview?.available === false
+        || !(tools?.preview?.previewUrl ?? previewUrl))) return;
+      const targetScope = `video:${target.series.id}:${target.video.id}`;
+      const requestId = `${++citationSeekRevisionRef.current}-${targetScope}-${reference.seconds}`;
+      setPendingCitationSeek({
+        identity: navigationIdentity,
+        requestId,
+        originScope: citationScopeKey,
+        targetScope,
+        seriesId: target.series.id,
+        videoId: target.video.id,
+        reference: {
+          ...reference,
+          seriesId: target.series.id,
+          videoId: target.video.id,
+        },
+        sourcePanelId,
+      });
+      if (selectedContextType !== "video"
+        || activeSeries?.id !== target.series.id
+        || selectedVideo?.id !== target.video.id) {
+        actions.selectVideo(target.series.id, target.video.id);
       }
     });
   }
@@ -1147,10 +1220,11 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
             ? { identity: navigationIdentity, seriesId: activeSeries.id, videoId: selectedVideo.id, setId } : null;
         }}
         onDismissMissingPracticeRecord={() => setSelectedPracticeRecordLocation(null)}
+        onOpenCitationSeek={reference => openChatCitationSeekReference(reference, panelId)}
         sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} onOpenPracticeVideo={(videoId) => openVideoTool(videoId, "practice")} embeddedInStudioPanel />;
     }
     if (toolId === "series-overview" || toolId === "series-mindmap") {
-      return <WorkspaceVideoScopePane page={navigationPage} learning={learning.current} sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} onOpenVideoSummary={(videoId) => openVideoTool(videoId, "ai-summary")} embeddedInStudioPanel />;
+      return <WorkspaceVideoScopePane page={navigationPage} learning={learning.current} onOpenCitationSeek={reference => openChatCitationSeekReference(reference, panelId)} sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} onOpenVideoSummary={(videoId) => openVideoTool(videoId, "ai-summary")} embeddedInStudioPanel />;
     }
     const target = readingTarget?.seriesId === activeSeries?.id && readingTarget?.videoId === selectedVideo?.id && readingTarget?.toolId === toolId ? readingTarget : null;
     const returnTarget = overviewReadingReturn?.identity === navigationIdentity && overviewReadingReturn.scope === citationScopeKey
@@ -1175,6 +1249,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
       onOpenReadingReference={reference => openSavedContent(savedReadingMarkNavigation(reference))}
       onOpenSearchSourcePreview={() => openSearchSourcePreview(target)}
       onOpenSeekReference={reference => openChatSeekReference(reference, panelId)}
+      onOpenCitationSeek={reference => openChatCitationSeekReference(reference, panelId)}
       sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} embeddedInStudioPanel playbackTime={playbackTime} followOverviewPlayback={followOverviewPlayback} onFollowOverviewPlaybackChange={setFollowOverviewPlayback} />;
   }
 

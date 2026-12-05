@@ -40,6 +40,7 @@ export function WorkspaceAiSummaryView({
   onEditingChange,
   noteImageContext,
   onSeek,
+  onOpenCitationSeek = null,
   onOpenCitationReference,
   onOpenTranscriptAtTime,
   aiSummaryTemplate,
@@ -339,7 +340,7 @@ export function WorkspaceAiSummaryView({
           <article data-learning-document data-reading-source-kind="ai_summary" data-reading-content-version={sourceVersion ?? undefined}
             data-reading-title={aiSummary.title} className="workspace-document workspace-summary-document pb-16">
             <h1 data-reading-field="title" className="mb-6 text-[24px] font-semibold leading-snug tracking-tight text-strong @[600px]:text-[30px]">{aiSummary.title}</h1>
-            <div data-reading-text data-reading-field="content" className="markdown-body text-[15.5px] text-body"><WorkspaceMarkdownMessage content={aiSummary.content} citations={aiSummary.citations} headingIds={outline.headingIds} noteImageContext={noteImageContext} onSeek={onSeek} onOpenCitationReference={onOpenCitationReference} onOpenTranscriptAtTime={onOpenTranscriptAtTime} /></div>
+            <div data-reading-text data-reading-field="content" className="markdown-body text-[15.5px] text-body"><WorkspaceMarkdownMessage content={aiSummary.content} citations={aiSummary.citations} headingIds={outline.headingIds} noteImageContext={noteImageContext} onSeek={onSeek} onOpenCitationSeek={onOpenCitationSeek} onOpenCitationReference={onOpenCitationReference} onOpenTranscriptAtTime={onOpenTranscriptAtTime} /></div>
           </article>
         </WorkspaceContentOutline>
       )}

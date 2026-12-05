@@ -97,7 +97,7 @@ function KnowledgeCardDirectory({ cards, gridRef }) {
   </nav>;
 }
 
-function KnowledgeCardDetails({ card, onOpenCitationReference }) {
+function KnowledgeCardDetails({ card, onOpenCitationReference, onOpenCitationSeek = null }) {
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const sourcesId = useId();
   const sourceMarker = "\n\n**回看依据**：";
@@ -108,12 +108,12 @@ function KnowledgeCardDetails({ card, onOpenCitationReference }) {
   const sourceCount = Array.isArray(card.citations) ? card.citations.length : 0;
   const sourcesMissing = !hasSources && sourceCount === 0;
   return <>
-    <WorkspaceMarkdownMessage content={body} citations={card.citations} onOpenCitationReference={onOpenCitationReference} />
+    <WorkspaceMarkdownMessage content={body} citations={card.citations} onOpenCitationReference={onOpenCitationReference} onOpenCitationSeek={onOpenCitationSeek} />
     {hasSources ? <div className="workspace-knowledge-sources mt-4 border-t border-line-soft pt-2">
       <button type="button" aria-expanded={sourcesOpen} aria-controls={sourcesId} onClick={() => setSourcesOpen((open) => !open)} className="flex min-h-10 w-full items-center justify-between gap-3 rounded-md text-left text-xs text-subtle hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
         <span>回看依据{sourceCount ? ` · ${sourceCount} 处` : " · 来源待核验"}</span><span>{sourcesOpen ? "收起" : "查看"}</span>
       </button>
-      <div id={sourcesId} hidden={!sourcesOpen} className="mt-2 text-xs"><WorkspaceMarkdownMessage content={sourceContent} citations={card.citations} onOpenCitationReference={onOpenCitationReference} /></div>
+      <div id={sourcesId} hidden={!sourcesOpen} className="mt-2 text-xs"><WorkspaceMarkdownMessage content={sourceContent} citations={card.citations} onOpenCitationReference={onOpenCitationReference} onOpenCitationSeek={onOpenCitationSeek} /></div>
     </div> : sourcesMissing ? <div className="workspace-knowledge-sources mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-soft pt-2 text-xs text-subtle">
       <span className="font-medium text-warning">来源待核验</span>
       <span>生成时未记录可回看的原文位置</span>
@@ -174,6 +174,7 @@ export function WorkspaceKnowledgeCardsView({
   onRetryKnowledgeCards,
   onGenerateKnowledgeCards,
   onClearKnowledgeCardsFeedback,
+  onOpenCitationSeek = null,
   onOpenCitationReference,
   pipeline = null,
   onRetryPipelineStage = null,
@@ -307,7 +308,7 @@ export function WorkspaceKnowledgeCardsView({
               <h3 tabIndex={-1} className="workspace-knowledge-title text-[17px] font-semibold leading-snug text-strong">{card.title}</h3>
             </div>
             {card.summary ? <div className="workspace-knowledge-summary"><WorkspaceMarkdownMessage content={card.summary} /></div> : null}
-            {card.details ? <div className="workspace-knowledge-details text-sm text-body"><KnowledgeCardDetails card={card} onOpenCitationReference={onOpenCitationReference} /></div> : null}
+            {card.details ? <div className="workspace-knowledge-details text-sm text-body"><KnowledgeCardDetails card={card} onOpenCitationReference={onOpenCitationReference} onOpenCitationSeek={onOpenCitationSeek} /></div> : null}
             {card.tags?.length ? (
               <ul aria-label="标签" className="workspace-knowledge-tags mt-auto flex flex-wrap gap-x-3 gap-y-1 pt-4">
                 {card.tags.map((tag) => (

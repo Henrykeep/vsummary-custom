@@ -111,6 +111,7 @@ export function WorkspaceChatPanel({
   onSelectChatSession,
   onStartNewChat,
   onOpenSeekReference,
+  onOpenCitationSeek = null,
   onOpenCitationReference,
   onOpenSettings,
   onSubmitChat,
@@ -241,10 +242,11 @@ export function WorkspaceChatPanel({
           isStreaming={message.streamingStatus === "running"}
           citations={message.citations}
           onOpenCitationReference={onOpenCitationReference}
+          onOpenCitationSeek={onOpenCitationSeek ?? onOpenSeekReference}
         />
       </Suspense>
     );
-  }, [onOpenSeekReference, onOpenCitationReference]);
+  }, [onOpenSeekReference, onOpenCitationSeek, onOpenCitationReference]);
 
   return (
     <div className="workspace-chat-panel @container flex h-full w-full min-w-0 flex-col bg-surface">

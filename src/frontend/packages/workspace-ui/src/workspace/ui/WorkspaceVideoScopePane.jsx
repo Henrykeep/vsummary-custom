@@ -31,6 +31,7 @@ export function WorkspaceVideoScopePane({
   onProcessLinkedVideo = null,
   onExternalSeek = null,
   onOpenSeekReference = null,
+  onOpenCitationSeek = null,
   onOpenVideoSummary = null,
   onOpenPracticeVideo = null,
   sourcePanelId = null,
@@ -49,6 +50,27 @@ export function WorkspaceVideoScopePane({
       Number.isFinite(reference.seconds)
       && (!reference.videoId || reference.videoId === shell.selectedVideo?.id)
     ) {
+      onExternalSeek?.(reference);
+    }
+  }
+
+  function openCitationSeek(reference) {
+    if (!reference || typeof reference.seconds !== "number" || !Number.isFinite(reference.seconds) || reference.seconds < 0) {
+      return;
+    }
+    if (onOpenCitationSeek) {
+      onOpenCitationSeek(reference);
+      return;
+    }
+    if (onOpenSeekReference) {
+      onOpenSeekReference(reference);
+      return;
+    }
+    if (
+      (!reference.seriesId || reference.seriesId === shell.activeSeries?.id)
+      && (!reference.videoId || reference.videoId === shell.selectedVideo?.id)
+    ) {
+      chat.openSeekReference?.(reference);
       onExternalSeek?.(reference);
     }
   }
@@ -180,6 +202,7 @@ export function WorkspaceVideoScopePane({
       onUpdateTranscript={actions.updateTranscript}
       onUploadSrt={actions.uploadSrt}
       onRestoreAutomaticTranscript={actions.restoreAutomaticTranscript}
+      onOpenCitationSeek={openCitationSeek}
       onOpenCitationReference={openReference}
     />
     </Suspense>
