@@ -23,6 +23,7 @@ from backend.api.dependencies import get_workspace_services
 from backend.api.routes.reviews import router as reviews_router
 from backend.core.context import WorkspaceContext
 from backend.core.errors import UserVisibleError
+from backend.video_summary.infrastructure.llm import practice_generator as generator_module
 from backend.video_summary.infrastructure.llm.practice_generator import ConfiguredPracticeGenerator, validate_variant_review
 from backend.video_summary.infrastructure.persistence.models import Base, Job, Series, Transcript, TranscriptSegment, Video, Workspace
 from backend.video_summary.infrastructure.persistence.practice_models import PracticeAttempt, PracticeSet
@@ -30,7 +31,7 @@ from backend.video_summary.infrastructure.persistence.review_models import Learn
 from backend.video_summary.infrastructure.persistence.review_repository import SqlReviewRepository
 from backend.video_summary.practice.contracts import GeneratedPractice, PracticeVariantRequest
 from backend.video_summary.practice.review_service import ReviewService
-from backend.video_summary.practice.service import validate_questions
+from backend.video_summary.practice.service import PracticeService, validate_questions
 from tests import test_practice as practice_fixtures
 
 
@@ -1167,11 +1168,32 @@ class VariantQualityTests(unittest.TestCase):
         review = _variant_review(self.payload, self.data)
         review["questions"][0]["substantive_scenario_change"] = False
         generator = ConfiguredPracticeGenerator(Path("D:/event/vsummary"))
-        generator._complete = AsyncMock(side_effect=[self.payload, _short_review(self.payload, self.data), review])
+        generation_calls = 0
+
+        async def complete(instructions, payload, response_model, **options):
+            nonlocal generation_calls
+            if instructions.startswith(generator_module.GENERATION_INSTRUCTIONS):
+                generation_calls += 1
+                return deepcopy(self.payload)
+            if instructions == generator_module.SHORT_ANSWER_REVIEW_INSTRUCTIONS:
+                return _short_review(self.payload, self.data)
+            if instructions == generator_module.VARIANT_REVIEW_INSTRUCTIONS:
+                return deepcopy(review)
+            self.fail(f"Unexpected generation instruction: {instructions}")
+
+        generator._complete = AsyncMock(side_effect=complete)
+        repository = Mock()
+        repository.execution_data.return_value = {
+            **self.data, "questions": [], "stale": False, "source_version": 1}
+        service = PracticeService(repository, generator)
         with patch.object(generator, "_settings", return_value=SimpleNamespace(agent_context=SimpleNamespace(window_tokens=200000, reserved_output_tokens=20000))):
             with self.assertRaises(UserVisibleError) as raised:
-                asyncio.run(generator.generate(self.data))
+                asyncio.run(service.generate("synthetic-owned-claim", Mock()))
         self.assertEqual(raised.exception.code, "practice_variant_review_rejected")
+        self.assertEqual(generation_calls, 2)
+        self.assertTrue(any(generator_module.REPAIR_GENERATION_INSTRUCTIONS in call.args[0]
+            for call in generator._complete.await_args_list))
+        repository.save_questions.assert_not_called()
 
 
 class ReviewMigrationTests(unittest.TestCase):

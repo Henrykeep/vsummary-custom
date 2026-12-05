@@ -79,6 +79,7 @@ given_assumptions没有实际明示的局部前提时必须为[]，不得为了�
 逐点解释为什么给分或扣分，并核对对应citation_ids的原字幕依据；参考答案和评分点也可能有误，不能仅因它们写了某结论就判学生错误。
 acceptable_equivalents只是非穷尽的等价表达示例；同义改写、不同推导顺序、有依据的替代解法都可给分，不得要求复述参考答案或命中词表。
 区分“答案未提供该要点”与“答案明确相反”；学生答案存在自相矛盾、关键条件不足，或评分点/参考答案与引文冲突时needs_review=true，不能凭自报高confidence强行裁决。
+如果学生答案只是乱码、占位文本、单个无意义字符串，或与题目任务无关且没有任何可辨识命题，这不是课程依据或评分点不确定；只要本评分点的课程依据可核验，就按未提供要点给0分，不得仅因学生证据为空而设needs_review=true。
 给出具体feedback、correct_points、missing_points以及confidence。资料不足、语义含糊、无法可靠评估时needs_review=true而不是猜测分数。
 只评估提供的非空答案，每个题号恰好一次，不修改参考答案、原始引文或最高分。返回结构化数据。"""
 
@@ -91,6 +92,7 @@ INDEPENDENT_GRADING_INSTRUCTIONS = """你是同质量模型的独立学习评阅
 given_assumptions没有实际明示的局部前提时必须为[]，不得为了填字段复述题意。每项必须是题干中实际已知条件的逐字连续片段，不加“题面条件：”等前缀，不改写、不包含提问任务、主题或待求结果；这些说明写在reason。例：询问ROS角色职责时填[]；“普通整数列表 numbers”可作输入类型条件，但“空列表时的结果”是任务；解方程组时可引用“2x + y = 7”“x - y = 2”，不引用“解方程组”或“写出推导过程”。
 acceptable_equivalents只是非穷尽示例，必须接受正确同义表达、替代解法和不同推导顺序；不要求关键词或示范算法一致。
 answer_consistency只能是consistent、contradictory、uncertain；contradictory表示完整答案中的结论自相矛盾，uncertain表示关键含义或条件不足。后两者或任一点课程依据不足时needs_review=true，不以高confidence强行确认分数。
+如果完整学生答案只是乱码、占位文本或明显与题目任务无关且没有可辨识命题，只要评分点的课程 grounding 可核验，就按未提供要点给0分；这不应单独成为answer_consistency=uncertain或needs_review=true的理由。
 返回逐点评分、完整理由、correct_points、missing_points、confidence及needs_review。两个模型判断一致仍不是正确性的证明；不要猜初评分或迎合生成器。返回结构化数据。"""
 
 
@@ -110,6 +112,14 @@ grounding独立核验新题用到的规则和边界，必须含assessment、reas
 REPAIR_GENERATION_INSTRUCTIONS = """上一轮整套题目未通过独立质量复核。请基于完整source重新出题，不要修改或复用失败题目。
 题干必须描述待解决的情景或问题，不能复述正确选项的结论，也不能与任一选项使用相同的完整判断句。每个错误选项都必须能被原文明确否定；原文未提及、含糊或只能推断为“不一定”的说法不能作为选项。
 每个正确项都要有直接、逐字的原文依据；引文必须逐字连续，segment_id必须是引文实际起始分段，可以只摘取一段短句，不得省略跨段中间的语气词或口头禅；每道题仍须保持独立自足、来源可核验和评分点完整。"""
+
+
+_REPAIRABLE_GENERATION_FAILURES = frozenset({
+    "practice_invalid_questions",
+    "practice_choice_review_rejected",
+    "practice_grounding_review_rejected",
+    "practice_variant_review_rejected",
+})
 
 
 def _discard_unrequested_variant_metadata(payload):
@@ -177,19 +187,11 @@ class ConfiguredPracticeGenerator:
                 self._remember_payload(cache_identity, result)
                 return result
             except UserVisibleError as error:
-                if attempt == 0 and error.code in {
-                    "practice_choice_review_rejected",
-                    "practice_grounding_review_rejected",
-                    "practice_variant_review_rejected",
-                } and any(
-                    marker in str(error.__cause__ or "")
-                    for marker in (
-                        "题干不明确",
-                        "公开内容透露答案",
-                        "选项存在无法由完整课程判定",
-                        "评分依据无法核验",
-                    )
-                ):
+                if attempt == 0 and error.code in _REPAIRABLE_GENERATION_FAILURES:
+                    # A repair generation is another paid request. Re-check the
+                    # current cancellation, lease, and source version first.
+                    if before_review is not None:
+                        await before_review()
                     continue
                 raise
 

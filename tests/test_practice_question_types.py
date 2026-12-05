@@ -466,17 +466,17 @@ class PracticeMixedServiceTests(unittest.IsolatedAsyncioTestCase):
             if failure_kind == "timeout":
                 router = _practice_router(payload, blind_error=review,
                     short=_short_review_payload(payload))
-                expected_calls = 3
             else:
                 router = _practice_router(payload, blind=_blind_review_payload(payload),
                     short=_short_review_payload(payload), choice=review)
-                expected_calls = 4
             generator._complete = AsyncMock(side_effect=router)
             with self.subTest(failure_kind=failure_kind), self.assertRaises(UserVisibleError) as raised:
                 await self.service.generate(object(), self.reporter)
             self.assertIsNone(_retry_delay_seconds(raised.exception))
-            self.assertLessEqual(generator._complete.await_count, expected_calls)
-            self.assertGreaterEqual(generator._complete.await_count, 2)
+            generation_calls = sum(call.args[0].startswith(GENERATION_INSTRUCTIONS)
+                for call in generator._complete.call_args_list)
+            self.assertEqual(generation_calls, 1 if failure_kind == "timeout" else 2)
+            self.assertEqual(generator._complete.await_count, 3 if failure_kind == "timeout" else 8)
         self.repository.save_questions.assert_not_called()
 
     async def test_real_generator_checks_new_staleness_before_paying_for_review(self):
@@ -744,15 +744,79 @@ class PracticeMixedGeneratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["questions"][1]["variant"])
         self.assertEqual(result["questions"][1]["type"], "short_answer")
 
-    async def test_invalid_generation_stops_before_additional_paid_review(self):
+    async def test_invalid_generation_gets_one_repair_attempt_before_reviews(self):
         self.payload["questions"][0]["sources"][0]["quote"] = "无法在原文核验的内容"
         self.generator._complete = AsyncMock(return_value=self.payload)
         before_review = AsyncMock()
         with self.assertRaises(UserVisibleError) as raised:
             await self.generator.generate(self.data, before_review=before_review)
         self.assertEqual(raised.exception.code, "practice_invalid_questions")
-        self.generator._complete.assert_awaited_once()
-        before_review.assert_not_awaited()
+        self.assertEqual(self.generator._complete.await_count, 2)
+        before_review.assert_awaited_once()
+
+    async def test_invalid_generation_can_succeed_on_the_repaired_attempt(self):
+        invalid = deepcopy(self.payload)
+        invalid["questions"][0]["sources"][0]["quote"] = "无法在原文核验的内容"
+        generation_calls = 0
+        valid_route = _practice_router(
+            self.payload,
+            blind=_blind_review_payload(self.payload),
+            choice=_review_payload(self.payload),
+            short=_short_review_payload(self.payload),
+        )
+
+        def route(instructions, payload, response_model, **kwargs):
+            nonlocal generation_calls
+            if instructions.startswith(GENERATION_INSTRUCTIONS):
+                generation_calls += 1
+                return invalid if generation_calls == 1 else self.payload
+            return valid_route(instructions, payload, response_model, **kwargs)
+
+        self.generator._complete = AsyncMock(side_effect=route)
+        before_review = AsyncMock()
+
+        result = await self.generator.generate(self.data, before_review=before_review)
+
+        self.assertEqual(result, self.payload)
+        self.assertEqual(generation_calls, 2)
+        review_calls = sum(not call.args[0].startswith(GENERATION_INSTRUCTIONS)
+            for call in self.generator._complete.call_args_list)
+        self.assertEqual(before_review.await_count, review_calls + 1)
+
+    async def test_each_structural_rejection_gets_one_clean_repair(self):
+        for code in (
+            "practice_invalid_questions",
+            "practice_choice_review_rejected",
+            "practice_grounding_review_rejected",
+            "practice_variant_review_rejected",
+        ):
+            self.generator._generate_attempt = AsyncMock(side_effect=[
+                UserVisibleError(code, "rejected"),
+                self.payload,
+            ])
+            before_repair = AsyncMock()
+            with self.subTest(code=code):
+                self.assertEqual(
+                    await self.generator.generate(self.data, before_review=before_repair),
+                    self.payload,
+                )
+                self.assertEqual(self.generator._generate_attempt.await_count, 2)
+                before_repair.assert_awaited_once()
+
+    async def test_cancellation_lease_or_stale_source_prevents_repair_generation(self):
+        for failure in (
+            GenerateCancelledError("cancelled"),
+            JobLeaseLostError("lease lost"),
+            ContentVersionConflictError("source changed"),
+        ):
+            self.generator._generate_attempt = AsyncMock(
+                side_effect=UserVisibleError("practice_invalid_questions", "rejected")
+            )
+            before_repair = AsyncMock(side_effect=failure)
+            with self.subTest(failure=type(failure)), self.assertRaises(type(failure)):
+                await self.generator.generate(self.data, before_review=before_repair)
+            self.generator._generate_attempt.assert_awaited_once()
+            before_repair.assert_awaited_once()
 
     async def test_failed_review_does_not_retry_generation_or_return_unchecked_questions(self):
         for failure in (TimeoutError("timeout"), ConnectionError("connection"), StructuredOutputValidationError("schema invalid")):
@@ -776,8 +840,7 @@ class PracticeMixedGeneratorTests(unittest.IsolatedAsyncioTestCase):
             await self.generator.generate(self.data)
         self.assertEqual(raised.exception.code, "practice_choice_review_rejected")
         self.assertEqual(self.payload["questions"][0]["correct_option_ids"], ["A"])
-        self.assertLessEqual(self.generator._complete.await_count, 3)
-        self.assertGreaterEqual(self.generator._complete.await_count, 2)
+        self.assertEqual(self.generator._complete.await_count, 6)
 
     async def test_review_rejection_triggers_one_clean_regeneration(self):
         rejected = _blind_review_payload(self.payload)

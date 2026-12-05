@@ -364,12 +364,9 @@ class PracticeIndependentWorkflowTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(case=case_id):
                 self.assertFalse(observed["production_accepted"])
                 self.assertEqual(observed["rejection"]["code"], "practice_choice_review_rejected")
-                self.assertNotIn("choice_review", [call["stage"] for call in observed["calls"]])
-                self.assertEqual([call["stage"] for call in observed["calls"][-2:]],
-                    ["generate", "choice_independent"])
-                expected_generation_calls = 2 if case_id == "ros-ambiguous-choice-review" else 1
-                self.assertEqual([call["stage"] for call in observed["calls"]].count("generate"),
-                    expected_generation_calls)
+                stages = [call["stage"] for call in observed["calls"]]
+                self.assertNotIn("choice_review", stages)
+                self.assertEqual(stages, ["generate", "choice_independent"] * 2)
 
     async def test_multiple_choice_preserves_both_equivalent_correct_options(self):
         case = deepcopy(self.cases["python-two-semantic-correct-options"])
@@ -389,7 +386,10 @@ class PracticeIndependentWorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.suite["courses"][case["course_id"]]["source"], self.independent, response=bad_reference)
         self.assertFalse(observed["production_accepted"])
         self.assertEqual(observed["rejection"]["code"], "practice_choice_review_rejected")
-        self.assertEqual(len(observed["calls"]), 3)
+        stages = [call["stage"] for call in observed["calls"]]
+        self.assertEqual(stages.count("generate"), 2)
+        self.assertEqual(stages.count("choice_independent"), 2)
+        self.assertEqual(stages.count("choice_review"), 2)
 
     async def test_weak_focus_requires_both_evidence_validated_judgments_not_just_an_agreed_label(self):
         data = self.grade_data("ros-partially-correct")

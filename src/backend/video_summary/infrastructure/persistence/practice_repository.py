@@ -320,11 +320,14 @@ class SqlPracticeRepository:
             PracticeSet.actor_id == context.actor_id, PracticeSet.request_id == str(request_id)))
         if existing is None:
             return None
-        if existing.request_hash != fingerprint or existing.deleted_at is not None or existing.video_id != video_id:
+        if existing.request_hash != fingerprint or existing.video_id != video_id:
             raise ControlPlaneConflictError("此请求标识已用于其他练习，请使用新的请求标识。")
         job = self._receipt_job(session, context, existing.job_id, video_id, "generate_video_practice")
         if not _job_payload_matches(job, existing.series_id, existing.video_id, existing.id):
             raise LookupError("练习请求与任务不匹配。")
+        if existing.deleted_at is not None and not (
+                job.status in {"failed", "cancelled"} and not existing.questions):
+            raise ControlPlaneConflictError("此请求标识已用于其他练习，请使用新的请求标识。")
         return _envelope(job, set_id=existing.id)
 
     @staticmethod
@@ -433,7 +436,7 @@ class SqlPracticeRepository:
             self._video(session, series_id, video_id)
             query = select(PracticeSet).where(PracticeSet.workspace_id == context.workspace_id,
                 PracticeSet.actor_id == context.actor_id, PracticeSet.series_id == series_id,
-                PracticeSet.video_id == video_id, PracticeSet.deleted_at.is_(None))
+                PracticeSet.video_id == video_id)
             attempt = None
             if kind == "generate":
                 practice = session.scalar(query.where(PracticeSet.request_id == str(request_id)))
@@ -444,13 +447,17 @@ class SqlPracticeRepository:
                 attempt = session.scalar(select(PracticeAttempt).where(
                     PracticeAttempt.workspace_id == context.workspace_id, PracticeAttempt.actor_id == context.actor_id,
                     PracticeAttempt.request_id == str(request_id)))
-                practice = session.scalar(query.where(PracticeSet.id == attempt.set_id)) if attempt is not None else None
+                practice = session.scalar(query.where(PracticeSet.id == attempt.set_id,
+                    PracticeSet.deleted_at.is_(None))) if attempt is not None else None
                 if practice is None or attempt is None:
                     raise LookupError("未找到已提交的练习请求。")
                 job_id = attempt.job_id
             operation = "generate_video_practice" if kind == "generate" else "grade_video_practice"
             job = self._receipt_job(session, context, job_id, video_id, operation)
             if not _job_payload_matches(job, series_id, video_id, practice.id, attempt.id if attempt is not None else None):
+                raise LookupError("未找到已提交的练习请求。")
+            if (kind == "generate" and practice.deleted_at is not None
+                    and not (job.status in {"failed", "cancelled"} and not practice.questions)):
                 raise LookupError("未找到已提交的练习请求。")
             return _envelope(job, set_id=practice.id, attempt_id=attempt.id if attempt is not None else None)
 
@@ -472,6 +479,8 @@ class SqlPracticeRepository:
             for row, job in rows:
                 if not _job_payload_matches(job, series_id, video_id, row.id):
                     continue
+                if job.status in {"failed", "cancelled"} and not row.questions:
+                    continue
                 if job.status in ACTIVE:
                     active_job_id = job.id
                 result.append({"id": row.id, "title": row.title, **_record_times(row),
@@ -489,6 +498,8 @@ class SqlPracticeRepository:
             row = self._owned_set(session, context, series_id, video_id, set_id)
             video = self._video(session, series_id, video_id)
             job = self._generation_job(session, context, row)
+            if job.status in {"failed", "cancelled"} and not row.questions:
+                raise LookupError("未找到练习。")
             variant_focus_ids = _variant_focus_ids(row.options.get("variant_origin"), row.source_version)
             attempts = session.execute(select(PracticeAttempt, Job).join(Job,
                 _read_job_join(PracticeAttempt, context, video_id, "grade_video_practice")).where(PracticeAttempt.set_id == row.id,
@@ -511,9 +522,21 @@ class SqlPracticeRepository:
     @staticmethod
     def _attempt_summary(item, job, stale=False):
         result = item.result if job.status == "succeeded" and item.result else {}
+        answers = result.get("answers")
+        needs_review = bool(stale or (
+            any(
+                isinstance(answer, dict)
+                and isinstance(answer.get("answer"), str)
+                and bool(answer["answer"].strip())
+                and bool(answer.get("needs_review"))
+                for answer in answers
+            )
+            if isinstance(answers, list)
+            else result.get("needs_review", False)
+        ))
         return {"id": item.id, **_record_times(item), "status": job.status,
             "job_id": job.id, "score": None if stale else result.get("score"), "max_score": result.get("max_score"),
-            "needs_review": stale or result.get("needs_review", False),
+            "needs_review": needs_review,
             "error": job.failure_detail if job.status == "failed" else None}
 
     def get_attempt(self, context, series_id, video_id, set_id, attempt_id):
