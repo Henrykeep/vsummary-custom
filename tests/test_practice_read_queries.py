@@ -64,13 +64,19 @@ class PracticeReadQueryTests(unittest.TestCase):
                 questions=deepcopy([_question()] if questions is None else questions), created_at=RECORD_TIME, updated_at=RECORD_TIME))
         return SimpleNamespace(set_id=set_id, job_id=job_id, status=status)
 
-    def add_attempt(self, practice, *, status="succeeded", actor_id="student", workspace_id="workspace-1"):
+    def add_attempt(self, practice, *, status="succeeded", actor_id="student", workspace_id="workspace-1",
+                    answers=None, result=None):
         attempt_id = str(uuid4())
         job_id = self.next_job_id()
-        result = {"score": 10, "max_score": 10, "needs_review": False,
+        stored_result = {"score": 10, "max_score": 10, "needs_review": False,
             "answers": [{"question_id": "question-1", "answer": "A", "reference_answer": PRIVATE_MARKER,
                 "score": 10, "needs_review": False, "rubric_scores": [{"rubric_id": "point-1", "earned_points": 10,
                     "description": PRIVATE_MARKER, "needs_review": False}]}]}
+        if result is not None:
+            stored_result = deepcopy(result)
+        stored_answers = [{"question_id": "question-1", "answer": "A", "private_metadata": PRIVATE_MARKER}]
+        if answers is not None:
+            stored_answers = deepcopy(answers)
         with self.sessions.begin() as session:
             session.add(Job(id=job_id, workspace_id=workspace_id, actor_id=actor_id, resource_type="video", resource_id="video-1",
                 operation="grade_video_practice", status=status,
@@ -79,8 +85,8 @@ class PracticeReadQueryTests(unittest.TestCase):
             session.flush()
             session.add(PracticeAttempt(id=attempt_id, set_id=practice.set_id, workspace_id=workspace_id, actor_id=actor_id,
                 request_id=str(uuid4()), request_hash="attempt-fingerprint", job_id=job_id,
-                answers=[{"question_id": "question-1", "answer": "A", "private_metadata": PRIVATE_MARKER}],
-                result=deepcopy(result), created_at=RECORD_TIME, updated_at=RECORD_TIME))
+                answers=stored_answers,
+                result=deepcopy(stored_result), created_at=RECORD_TIME, updated_at=RECORD_TIME))
         return SimpleNamespace(attempt_id=attempt_id, job_id=job_id, status=status)
 
     def next_job_id(self):
@@ -182,16 +188,18 @@ class PracticeReadQueryTests(unittest.TestCase):
 
     def test_list_keeps_sorting_status_errors_question_counts_and_active_job(self):
         succeeded = self.add_set()
-        failed = self.add_set(status="failed", source_version=2, questions=[])
+        hidden_failed = self.add_set(status="failed", source_version=2, questions=[])
+        failed = self.add_set(status="failed", source_version=2)
         running = self.add_set(status="running", questions=[])
         result = self.list_sets()
         self.assertEqual([item["id"] for item in result["sets"]], [running.set_id, failed.set_id, succeeded.set_id])
+        self.assertNotIn(hidden_failed.set_id, {item["id"] for item in result["sets"]})
         self.assertEqual(result["active_job_id"], running.job_id)
         self.assertTrue(result["supports_request_lookup"])
         self.assertEqual(result["supported_question_types"], ["single_choice", "short_answer", "multiple_choice"])
         by_id = {item["id"]: item for item in result["sets"]}
         self.assertEqual(by_id[succeeded.set_id]["question_count"], 1)
-        self.assertEqual(by_id[failed.set_id]["question_count"], 3)
+        self.assertEqual(by_id[failed.set_id]["question_count"], 1)
         self.assertTrue(by_id[failed.set_id]["stale"])
         self.assertEqual(by_id[failed.set_id]["error"], "生成失败")
         for record in (succeeded, running):
@@ -236,6 +244,43 @@ class PracticeReadQueryTests(unittest.TestCase):
         self.assertIsNone(detail["answers"][0]["rubric_scores"][0]["earned_points"])
         with self.sessions() as session:
             self.assertEqual(session.get(PracticeAttempt, attempted.attempt_id).result["score"], 10)
+
+    def test_legacy_empty_answers_do_not_make_the_whole_attempt_need_review(self):
+        practice = self.add_set()
+        legacy_result = {
+            "score": None,
+            "max_score": 30,
+            "needs_review": True,
+            "grading_version": "practice-rubric-v2",
+            "answers": [
+                {"question_id": "question-1", "answer": "", "score": None, "needs_review": True},
+                {"question_id": "question-2", "answer": "   ", "score": None, "needs_review": True},
+                {"question_id": "question-3", "answer": "bzd", "score": None, "needs_review": True},
+            ],
+        }
+        attempted = self.add_attempt(practice, result=legacy_result)
+
+        detail = self.get_attempt(practice, attempted)
+
+        self.assertTrue(detail["needs_review"])
+        self.assertEqual(
+            [answer["assessment_status"] for answer in detail["answers"]],
+            ["unanswered", "unanswered", "needs_review"],
+        )
+        self.assertEqual(
+            [answer["needs_review"] for answer in detail["answers"]],
+            [False, False, True],
+        )
+
+        empty_only = deepcopy(legacy_result)
+        empty_only["answers"] = empty_only["answers"][:2]
+        empty_attempt = self.add_attempt(practice, result=empty_only)
+        empty_detail = self.get_attempt(practice, empty_attempt)
+        self.assertFalse(empty_detail["needs_review"])
+        self.assertTrue(all(answer["assessment_status"] == "unanswered"
+            for answer in empty_detail["answers"]))
+        by_id = {item["id"]: item for item in self.get_set(practice)["attempts"]}
+        self.assertFalse(by_id[empty_attempt.attempt_id]["needs_review"])
 
     def variant_set(self, *, variant=None, origin=None, source_version=3):
         question = _question()

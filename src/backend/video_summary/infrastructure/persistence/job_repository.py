@@ -741,6 +741,7 @@ class SqlJobRepository:
                 "generate_transcript",
                 "generate_video_ai_summary",
                 "generate_video_ai_summary_pipeline",
+                "process_agent_video",
             }
         ):
             return claim.id
@@ -760,8 +761,8 @@ class SqlJobRepository:
             pinned = payload.get("_checkpoint_job_id")
             if isinstance(pinned, str) and pinned:
                 return pinned
-            previous_id = session.scalar(
-                select(Job.id)
+            eligible = (
+                select(Job)
                 .where(
                     Job.workspace_id == claim.workspace_id,
                     Job.resource_type == "video",
@@ -772,10 +773,18 @@ class SqlJobRepository:
                     Job.status.in_(("failed", "cancelled")),
                     Job.result_content_version.is_(None),
                 )
-                .order_by(Job.created_at.desc(), Job.id.desc())
-                .limit(1)
             )
-            checkpoint_job_id = previous_id or claim.id
+            previous = session.scalar(eligible.order_by(Job.created_at.desc(), Job.id.desc()).limit(1))
+            checkpoint_job_id = previous.id if previous is not None else claim.id
+            if previous is not None:
+                inherited = (previous.request_payload or {}).get("_checkpoint_job_id")
+                if isinstance(inherited, str) and inherited:
+                    ancestor = session.scalar(eligible.where(Job.id == inherited))
+                    if ancestor is not None:
+                        # Continue the directory the previous attempt actually used.
+                        # Do not chase older pins: legacy attempts may have written
+                        # newer successful steps into this intermediate directory.
+                        checkpoint_job_id = ancestor.id
             payload["_checkpoint_job_id"] = checkpoint_job_id
             current.request_payload = payload
             return checkpoint_job_id
@@ -1183,6 +1192,7 @@ class SqlJobRepository:
             job.failure_code = None
             job.failure_detail = None
             self._finish_attempt(session, claim, now, outcome="cancelled")
+            self._hide_empty_practice_set(session, job, now)
             self._append_event(session, job.id, "cancelled", "cancelled", None, detail)
 
     def succeed(self, claim: ClaimedJob, *, detail: str) -> bool:
@@ -1206,6 +1216,7 @@ class SqlJobRepository:
                 job.failure_code = None
                 job.failure_detail = None
                 self._finish_attempt(session, claim, now, outcome="cancelled")
+                self._hide_empty_practice_set(session, job, now)
                 self._append_event(session, job.id, "cancelled", "cancelled", None, "任务已取消")
                 return True
             job.status = "succeeded"
@@ -1236,6 +1247,7 @@ class SqlJobRepository:
                 job.failure_code = None
                 job.failure_detail = None
                 self._finish_attempt(session, claim, now, outcome="cancelled")
+                self._hide_empty_practice_set(session, job, now)
                 self._append_event(session, job.id, "cancelled", "cancelled", None, "任务已取消")
                 return
             job.failure_code = failure_code
@@ -1252,6 +1264,7 @@ class SqlJobRepository:
                 job.status = "failed"
                 job.active_key = None
                 job.finished_at = now
+                self._hide_empty_practice_set(session, job, now)
                 self._append_event(session, job.id, "failed", "failed", None, failure_detail)
 
     def get(self, job_id: str, *, workspace_id: str | None = None,
@@ -1299,6 +1312,7 @@ class SqlJobRepository:
             job.status = "cancelled"
             job.active_key = None
             job.finished_at = now
+            self._hide_empty_practice_set(session, job, now)
             self._append_event(session, job.id, "cancelled", "cancelled", None, "任务在执行前被取消")
         else:
             job.status = "cancelling"
@@ -1443,6 +1457,7 @@ class SqlJobRepository:
                 job.finished_at = now
                 job.failure_code = None
                 job.failure_detail = None
+                self._hide_empty_practice_set(session, job, now)
                 self._append_event(session, job.id, "cancelled", "cancelled", None, "Worker lease 过期后确认取消")
             elif job.attempt_count < job.max_attempts:
                 job.status = "retrying"
@@ -1454,7 +1469,38 @@ class SqlJobRepository:
                 job.finished_at = now
                 job.failure_code = "lease_lost"
                 job.failure_detail = "Worker lease expired and retry budget is exhausted."
+                self._hide_empty_practice_set(session, job, now)
                 self._append_event(session, job.id, "failed", "lease_lost", None, job.failure_detail)
+
+    @staticmethod
+    def _hide_empty_practice_set(session: Session, job: Job, now: datetime) -> None:
+        if job.operation != "generate_video_practice" or job.status not in {"failed", "cancelled"}:
+            return
+        payload = job.request_payload or {}
+        set_id = payload.get("set_id")
+        if (not isinstance(set_id, str)
+                or payload.get("video_id") != job.resource_id
+                or not isinstance(payload.get("series_id"), str)):
+            return
+        from backend.video_summary.infrastructure.persistence.practice_models import PracticeSet
+
+        practice = session.scalar(
+            select(PracticeSet)
+            .where(
+                PracticeSet.id == set_id,
+                PracticeSet.workspace_id == job.workspace_id,
+                PracticeSet.actor_id == job.actor_id,
+                PracticeSet.series_id == payload["series_id"],
+                PracticeSet.video_id == job.resource_id,
+                PracticeSet.job_id == job.id,
+                PracticeSet.deleted_at.is_(None),
+            )
+            .with_for_update()
+        )
+        if practice is None or practice.questions:
+            return
+        practice.deleted_at = now
+        practice.source_snapshot = {}
 
     @staticmethod
     def _append_event(

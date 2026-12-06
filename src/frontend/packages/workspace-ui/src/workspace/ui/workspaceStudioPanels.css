@@ -105,27 +105,45 @@
 }
 
 .workspace-desktop-pane-header {
-  min-height: 40px;
-  flex-wrap: wrap;
+  min-height: 38px;
+  flex-wrap: nowrap;
   gap: 0 8px;
+  background: rgb(var(--surface));
 }
 
 .workspace-pane-navigation {
-  min-height: 40px;
-  flex: 1 1 130px;
+  min-height: 38px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .workspace-pane-actions {
-  max-width: 100%;
+  max-width: 65%;
   overflow-x: auto;
   scrollbar-width: thin;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .workspace-pane-split-actions,
+  .workspace-desktop-pane-header .workspace-mosaic-action {
+    opacity: 0.45;
+    transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
+  }
+
+  .workspace-mosaic-window:hover .workspace-pane-split-actions,
+  .workspace-mosaic-window:focus-within .workspace-pane-split-actions,
+  .workspace-mosaic-window:hover .workspace-desktop-pane-header .workspace-mosaic-action,
+  .workspace-mosaic-window:focus-within .workspace-desktop-pane-header .workspace-mosaic-action {
+    opacity: 1;
+  }
 }
 
 .workspace-mobile-study-panes {
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-rows: minmax(17rem, min(43%, calc(100cqw * 9 / 16 + 8rem))) minmax(16rem, 1fr);
+  grid-template-rows: minmax(15rem, 44%) minmax(16rem, 1fr);
+  grid-template-rows: minmax(15rem, min(44%, calc(100cqw * 9 / 16 + 6.25rem))) minmax(16rem, 1fr);
   overflow-y: auto;
 }
 
@@ -133,9 +151,139 @@
   border-bottom: 1px solid rgb(var(--line));
 }
 
+@media (min-width: 640px) and (orientation: landscape) {
+  .workspace-mobile-study-panes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .workspace-mobile-study-panes > :first-child {
+    border-bottom: 0;
+    border-right: 1px solid rgb(var(--line));
+  }
+}
+
+.workspace-learning-split .workspace-reading-pane > div {
+  padding: 16px 22px 20px;
+  gap: 10px;
+}
+
+.workspace-learning-split .workspace-reading-pane > div.p-0 {
+  padding: 0;
+  gap: 0;
+}
+
+.workspace-learning-split .workspace-reading-pane:has(.workspace-video-player) > div {
+  padding: 14px 16px;
+  gap: 8px;
+  background: rgb(var(--sunken) / 0.55);
+}
+
+.workspace-learning-split .workspace-document > h1 {
+  font-family: var(--font-editorial);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.38;
+  letter-spacing: -0.02em;
+  margin-bottom: 18px;
+  color: rgb(var(--strong));
+}
+
+@media (max-width: 639px) {
+  .workspace-learning-split .workspace-reading-pane > div {
+    padding: 10px 14px 12px;
+  }
+
+  .workspace-learning-split .workspace-reading-pane > div.p-0 {
+    padding: 0;
+  }
+}
+
+@media (max-width: 1280px) {
+  .workspace-learning-split .workspace-mosaic .workspace-mosaic-window .mosaic-window-toolbar {
+    min-height: 36px;
+  }
+
+  .workspace-learning-split .workspace-pane-header,
+  .workspace-learning-split .workspace-desktop-pane-header {
+    height: auto;
+    min-height: 36px;
+    flex-wrap: nowrap;
+    padding-inline: 10px;
+    gap: 6px;
+  }
+
+  .workspace-learning-split .workspace-pane-navigation {
+    min-height: 36px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .workspace-learning-split .workspace-pane-breadcrumb-separator,
+  .workspace-learning-split .workspace-pane-drag-handle,
+  .workspace-learning-split .workspace-pane-split-actions {
+    display: none;
+  }
+
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb:not(.workspace-back-button--context-return) {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb:not(.workspace-back-button--context-return) > span {
+    display: none;
+  }
+
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--context-return {
+    height: 32px;
+    padding-inline: 6px;
+    color: rgb(var(--accent));
+    background: rgb(var(--accent) / 0.08);
+  }
+
+  .workspace-learning-split .workspace-studio-surface .workspace-mosaic-action {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+  }
+
+  .workspace-learning-split .workspace-reading-footer {
+    padding-block: 4px;
+    min-height: 36px;
+  }
+}
+
 @container mosaic-tabs (max-width: 479px) {
   .workspace-mosaic .mosaic-tab-bar-tabs {
     flex-basis: 100%;
     border-bottom: 1px solid rgb(var(--line-soft));
+  }
+}
+
+@media (pointer: coarse) {
+  .workspace-learning-split .workspace-pane-header,
+  .workspace-learning-split .workspace-desktop-pane-header,
+  .workspace-learning-split .workspace-pane-navigation,
+  .workspace-learning-split .workspace-studio-surface .workspace-mosaic-action,
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb,
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb:not(.workspace-back-button--context-return),
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--context-return {
+    min-height: 40px;
+    height: 40px;
+  }
+
+  .workspace-learning-split .workspace-studio-surface .workspace-mosaic-action,
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb,
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--breadcrumb:not(.workspace-back-button--context-return) {
+    width: auto;
+    min-width: 40px;
+  }
+
+  .workspace-learning-split .workspace-pane-leading-actions .workspace-back-button--context-return {
+    padding-inline: 10px;
   }
 }

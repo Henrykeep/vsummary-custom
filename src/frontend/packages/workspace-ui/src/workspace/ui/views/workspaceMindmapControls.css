@@ -11,13 +11,14 @@
 .workspace-mindmap-toolbar {
   display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
+  gap: 4px 8px;
   min-width: 0;
-  padding: 8px 16px;
+  padding: 6px 12px;
   border-bottom: 1px solid rgb(var(--line-soft));
-  background: rgb(var(--surface));
+  background: var(--workspace-toolbar-bg);
+  backdrop-filter: var(--ui-toolbar-blur);
+  -webkit-backdrop-filter: var(--ui-toolbar-blur);
 }
 
 .workspace-mindmap-controls {
@@ -28,19 +29,54 @@
   gap: 4px 12px;
 }
 
+.workspace-mindmap-tools-panel {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border-bottom: 1px solid rgb(var(--line-soft));
+  background: rgb(var(--sunken));
+}
+
+.workspace-mindmap-tools-panel[hidden],
+.workspace-mindmap-details-panel[hidden] { display: none; }
+
+.workspace-mindmap-tools-toggle { margin-left: auto; }
+.workspace-mindmap-tools-toggle[aria-expanded="true"] {
+  background: rgb(var(--soft));
+  color: rgb(var(--strong));
+}
+.workspace-mindmap-tools-toggle[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+
 .workspace-mindmap-view-controls {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: 2px 12px;
-  margin-left: auto;
+  min-width: 0;
 }
 
 .workspace-mindmap-zoom {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  gap: 2px;
   font-size: 12px;
+}
+
+.workspace-mindmap-canvas {
+  background: rgb(var(--surface));
+}
+
+.mindmap-svg {
+  touch-action: none;
+  cursor: grab;
+}
+
+.mindmap-svg:active {
+  cursor: grabbing;
+}
+
+.mindmap-svg .markmap-node.mindmap-selected > foreignObject > div {
+  color: rgb(var(--workspace-accent-color));
+  font-weight: 600;
 }
 
 .workspace-mindmap-pan-hint {
@@ -72,7 +108,7 @@
 .workspace-mindmap-depth-select > button {
   min-height: 40px;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
   box-shadow: none;
   font-size: 13px;
 }
@@ -85,11 +121,12 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 6px 10px;
+  border-radius: var(--ui-radius-control);
   color: rgb(var(--body));
   font-size: 13px;
   white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .workspace-mindmap-zoom-action {
@@ -101,13 +138,15 @@
 }
 
 .workspace-mindmap-control-action:hover,
-.workspace-mindmap-zoom-action:hover {
+.workspace-mindmap-zoom-action:hover,
+.workspace-mindmap-details-toggle:hover {
   background: rgb(var(--sunken));
   color: rgb(var(--strong));
 }
 
 .workspace-mindmap-control-action:focus-visible,
-.workspace-mindmap-zoom-action:focus-visible {
+.workspace-mindmap-zoom-action:focus-visible,
+.workspace-mindmap-details-toggle:focus-visible {
   outline: 2px solid rgb(var(--workspace-accent-color));
   outline-offset: 2px;
 }
@@ -118,15 +157,53 @@
   opacity: .5;
 }
 
-.workspace-mindmap-details {
+.workspace-mindmap-inspector {
+  display: flex;
   flex: 0 1 auto;
+  flex-direction: column;
   min-height: 0;
-  max-height: 35%;
-  overflow: auto;
+  max-height: 38%;
   border-top: 1px solid rgb(var(--line-soft));
-  padding: 12px 20px 16px;
-  background: rgb(var(--surface));
+  background: var(--workspace-toolbar-bg);
+  backdrop-filter: var(--ui-toolbar-blur);
+  -webkit-backdrop-filter: var(--ui-toolbar-blur);
 }
+
+.workspace-mindmap-details-toggle {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 12px;
+  text-align: left;
+  font-size: 13px;
+  color: rgb(var(--body));
+}
+
+.workspace-mindmap-details-label {
+  flex: 0 0 auto;
+  color: rgb(var(--subtle));
+}
+
+.workspace-mindmap-details-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-mindmap-details-toggle > svg { flex: 0 0 auto; }
+.workspace-mindmap-details-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+
+.workspace-mindmap-details-panel {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.workspace-mindmap-details { padding: 0 12px 12px; }
 
 .workspace-mindmap-details-header {
   display: flex;
@@ -138,8 +215,9 @@
 .workspace-mindmap-details-header h3 {
   flex: 1 1 180px;
   color: rgb(var(--strong));
-  font-size: 15px;
-  font-weight: 600;
+  font-family: var(--font-editorial);
+  font-size: 15.5px;
+  font-weight: var(--ui-heading-weight);
   overflow-wrap: anywhere;
 }
 
@@ -173,15 +251,30 @@
   outline-offset: 3px;
 }
 
+/* Touch tablets pan/pinch directly on the SVG canvas and rely on mm.fit() to
+   frame large real-course maps cleanly. Inflating SVG label line-height under
+   pointer: coarse doubles tree height and crushes full-fit scale; keep canvas
+   gestures isolated via touch-action: none and keep real UI controls >= 40px. */
+@media (pointer: coarse) {
+  .mindmap-svg {
+    touch-action: none;
+  }
+
+  .workspace-mindmap-zoom-action,
+  .workspace-mindmap-control-action,
+  .workspace-mindmap-details-toggle {
+    min-height: 40px;
+  }
+
+  .workspace-mindmap-zoom-action {
+    min-width: 40px;
+  }
+}
+
 @container mindmap (max-width: 639px) {
   .workspace-mindmap-toolbar {
     gap: 4px;
-    padding: 6px 8px;
-  }
-
-  .workspace-mindmap-details {
-    padding: 10px 12px 12px;
-    max-height: 40%;
+    padding: 4px;
   }
 
   .workspace-mindmap-controls {
@@ -189,12 +282,7 @@
     gap: 4px;
   }
 
-  .workspace-mindmap-view-controls {
-    width: 100%;
-    margin-left: 0;
-    border-top: 1px solid rgb(var(--line-soft));
-    padding-top: 4px;
-  }
+  .workspace-mindmap-pan-hint { display: none; }
 
   .workspace-mindmap-depth {
     gap: 6px;

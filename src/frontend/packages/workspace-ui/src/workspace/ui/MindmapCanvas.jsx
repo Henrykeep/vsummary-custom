@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Markmap } from "markmap-view";
 import * as d3 from "d3";
-import { Minus, Plus, Scan } from "lucide-react";
+import { ChevronDown, Minus, Plus, Scan, SlidersHorizontal } from "lucide-react";
 import { MindmapNodeDetails } from "./shared/MindmapNodeDetails";
 
 /**
  * markmap 默认值不适合这里的窄面板场景，统一在这里覆盖：
  *
- * - 初始取景按实际面板大小决定；手动移动或缩放后不再自动重置视角。
+ * - 初始显示整张图；手动移动或缩放后不再自动重置视角。
  * - fitRatio: 默认 0.95，配合外层卡片内边距会形成两层留白，收紧到 0.98。
  * - colorFreezeLevel: 默认按完整层级路径取色（如 0.2.1，每层都换色），
  *   导致橙/粉/紫/青混排、颜色无任何含义。截断路径再取色后，
@@ -30,36 +30,8 @@ const labelStyles = ".mindmap-svg .markmap-foreign>div>div{max-width:100%;overfl
 
 function layoutForWidth(width) {
   if (width >= 640) return { maxWidth: 240, spacingHorizontal: 48 };
+  if (width >= 420) return { maxWidth: 196, spacingHorizontal: 30 };
   return { maxWidth: width < 360 ? 112 : 144, spacingHorizontal: 24 };
-}
-
-function frameInitialView(map, selectedId) {
-  const { width, height } = map.svg.node().getBoundingClientRect();
-  const { x1, x2, y1, y2 } = map.state.rect;
-  const treeWidth = x2 - x1;
-  const treeHeight = y2 - y1;
-  if (!width || !height || !treeWidth || !treeHeight) return;
-  const fitScale = Math.min(width / treeWidth, height / treeHeight) * map.options.fitRatio;
-  if (fitScale >= 0.875) {
-    map.options.autoFit = true;
-    map.fit();
-    return;
-  }
-  map.options.autoFit = false;
-  const selected = selectedId && map.g.selectAll("g.markmap-node").data().find((node) => node.payload?.id === selectedId);
-  const rootRect = map.state.data.state.rect;
-  const selectedRect = selected?.state.rect;
-  let anchor = rootRect;
-  if (selectedRect) {
-    const x = Math.min(rootRect.x, selectedRect.x);
-    const y = Math.min(rootRect.y, selectedRect.y);
-    const together = { x, y, width: Math.max(rootRect.x + rootRect.width, selectedRect.x + selectedRect.width) - x,
-      height: Math.max(rootRect.y + rootRect.height, selectedRect.y + selectedRect.height) - y };
-    if (together.width <= width - 32 && together.height <= height - 32) anchor = together;
-  }
-  const x = treeWidth <= width ? (width - treeWidth) / 2 - x1 : Math.min(16 - x1, Math.max(width - 16 - x2, 16 - anchor.x));
-  const y = treeHeight <= height ? (height - treeHeight) / 2 - y1 : Math.min(16 - y1, Math.max(height - 16 - y2, (height - anchor.height) / 2 - anchor.y));
-  map.svg.call(map.zoom.transform, d3.zoomIdentity.translate(x, y));
 }
 
 function findNode(root, id) {
@@ -75,13 +47,20 @@ function findNode(root, id) {
 export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, theme, controls, children, sourceNavigation = true }) {
   const svgRef = useRef(null);
   const mmRef = useRef(null);
-  const camera = useRef("initial");
+  const camera = useRef("fit");
+  const toolsButtonRef = useRef(null);
+  const [toolsOpenFor, setToolsOpenFor] = useState(null);
+  const [detailsOpenFor, setDetailsOpenFor] = useState(null);
+  const toolsOpen = toolsOpenFor === root;
+  const detailsOpen = detailsOpenFor === root;
   const [localSelection, setLocalSelection] = useState(null);
   const currentNode = findNode(root, localSelection?.root === root ? localSelection.id : selectedNodeId) || root;
   const activeNodeId = currentNode?.id;
   const selection = useRef({ selectedNodeId: activeNodeId });
   const [scale, setScale] = useState(1);
   const helpId = useId();
+  const toolsId = useId();
+  const detailsId = useId();
 
   useEffect(() => {
     selection.current = { selectedNodeId: activeNodeId };
@@ -111,7 +90,7 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
     mm.svg.append("style").attr("data-mindmap-label-style", "").text(labelStyles);
     mmRef.current = mm;
     if (markmapRef) markmapRef.current = mm;
-    camera.current = "initial";
+    camera.current = "fit";
     let ready = false;
     let resizeRevision = 0;
     const frameOnResize = async () => {
@@ -125,9 +104,10 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
       if (!ready || mmRef.current !== mm || !element.isConnected || revision !== resizeRevision) return;
       mm.options.autoFit = camera.current === "fit";
       if (camera.current === "fit") mm.fit();
-      if (camera.current === "initial") frameInitialView(mm, selection.current.selectedNodeId);
     };
-    mm.zoom.on("start.mindmap-view", (event) => {
+    // A pointer down also starts a D3 gesture when the user only clicks a node.
+    // Keep fitting until the gesture actually moves or zooms the canvas.
+    mm.zoom.on("zoom.mindmap-view", (event) => {
       if (event.sourceEvent) {
         camera.current = "manual";
         mm.options.autoFit = false;
@@ -152,6 +132,7 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
       const nodeData = d3.select(nodeElement).datum();
       if (!nodeData) return;
       setLocalSelection({ root, id: nodeData.payload?.id });
+      setDetailsOpenFor(root);
     };
     const syncAccessibleNodes = () => {
       element.querySelectorAll("g.markmap-node").forEach((node) => {
@@ -309,10 +290,17 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
     svg.call(map.zoom.translateBy, pan[0] / current, pan[1] / current);
   }
 
+  function closeToolsOnEscape(event) {
+    if (event.key !== "Escape" || !toolsOpen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setToolsOpenFor(null);
+    toolsButtonRef.current?.focus();
+  }
+
   return (
     <div className="workspace-mindmap-canvas flex h-full w-full min-h-0 min-w-0 flex-col">
-      <div className="workspace-mindmap-toolbar">
-        {controls}
+      <div className="workspace-mindmap-toolbar" onKeyDown={closeToolsOnEscape}>
         <div className="workspace-mindmap-view-controls">
           <div role="group" aria-label="导图缩放" className="workspace-mindmap-zoom">
             <button type="button" className={zoomButtonClass} aria-label="缩小导图" title="缩小导图" onClick={() => zoomBy(1 / 1.4)} disabled={scale <= 0.1}><Minus size={16} aria-hidden="true" /></button>
@@ -322,15 +310,32 @@ export function MindmapCanvas({ root, selectedNodeId, onSelectNode, markmapRef, 
           </div>
           <span className="workspace-mindmap-pan-hint" aria-hidden="true">拖动可移动</span>
         </div>
+        {controls ? <button ref={toolsButtonRef} type="button" className="workspace-mindmap-control-action workspace-mindmap-tools-toggle"
+          aria-expanded={toolsOpen} aria-controls={toolsId} aria-label={toolsOpen ? "收起导图工具" : "展开导图工具"}
+          onClick={() => setToolsOpenFor(toolsOpen ? null : root)}>
+          <SlidersHorizontal size={15} aria-hidden="true" /><span>工具</span><ChevronDown size={13} aria-hidden="true" />
+        </button> : null}
         <span id={helpId} className="sr-only">拖动或用方向键移动画布，点击全图可看到整个导图。按 Tab 选择知识点，按 Enter 或空格阅读解释；在知识点上按左右方向键收起或展开分支，再通过查看对应原文回到课程。</span>
         {children}
       </div>
+      {controls ? <div id={toolsId} hidden={!toolsOpen} className="workspace-mindmap-tools-panel" onKeyDown={closeToolsOnEscape}>
+        {controls}
+      </div> : null}
       <div className="relative min-h-0 flex-1">
         <svg ref={svgRef} role="group" tabIndex={0} aria-label="思维导图画布" aria-describedby={helpId} onKeyDown={panWithKeyboard}
           className="mindmap-svg absolute inset-0 h-full w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60"
           style={{ background: "transparent", userSelect: "none", WebkitUserSelect: "none" }} />
       </div>
-      <MindmapNodeDetails node={currentNode} onOpenSource={sourceNavigation ? onSelectNode : null} sourceNavigation={sourceNavigation} />
+      <div className="workspace-mindmap-inspector">
+        <button type="button" className="workspace-mindmap-details-toggle" aria-expanded={detailsOpen} aria-controls={detailsId}
+          aria-label={detailsOpen ? "收起知识点详情" : "展开知识点详情"} onClick={() => setDetailsOpenFor(detailsOpen ? null : root)}>
+          <span className="workspace-mindmap-details-label">知识点</span><span className="workspace-mindmap-details-title">{currentNode.title}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+        <div id={detailsId} hidden={!detailsOpen} className="workspace-mindmap-details-panel">
+          <MindmapNodeDetails node={currentNode} onOpenSource={sourceNavigation ? onSelectNode : null} sourceNavigation={sourceNavigation} />
+        </div>
+      </div>
     </div>
   );
 }

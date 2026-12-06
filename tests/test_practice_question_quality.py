@@ -56,7 +56,7 @@ class LearnerFacingQuestionQualityTests(unittest.TestCase):
             with self.subTest(prompt=prompt):
                 self.assertIsNone(source_meta_reason(prompt))
 
-    def test_invalid_generation_is_rejected_before_another_paid_review(self):
+    def test_invalid_generation_is_retried_once_then_rejected_without_reviews(self):
         data = _source_data()
         payload = _generation_payload(data)
         payload["questions"][0]["prompt"] = "结合字幕提出的思路，说明闭环控制。"
@@ -71,7 +71,7 @@ class LearnerFacingQuestionQualityTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "practice_invalid_questions")
         self.assertFalse(_is_retryable(raised.exception))
         self.assertIsNone(_retry_delay_seconds(raised.exception))
-        self.assertEqual(complete.await_count, 1)
+        self.assertEqual(complete.await_count, 2)
 
     def test_independent_review_retains_learner_facing_quality_requirements(self):
         from backend.video_summary.infrastructure.llm.practice_generator import (

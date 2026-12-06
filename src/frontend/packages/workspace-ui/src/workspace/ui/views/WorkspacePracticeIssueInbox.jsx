@@ -157,22 +157,28 @@ export function WorkspacePracticeIssueInbox({ open, api, owner, storage = null, 
           onClick={inbox.reload}><RefreshCw size={15} strokeWidth={1.65} aria-hidden="true" /></button>
       </div>
       <div className="practice-inbox-filters">
-        <label htmlFor={`${id}-course`}>课程<select id={`${id}-course`} value={inbox.filters.series_id ?? ""} disabled={disabled}
-          onChange={event => changeFilters({ series_id: event.target.value })}>
-          <option value="">全部课程</option>
-          {inbox.filters.series_id && !courses.some(course => course.id === inbox.filters.series_id) ? <option value={inbox.filters.series_id}>原筛选课程（暂不在课程库）</option> : null}
-          {courses.map(course => <option key={course.id} value={course.id}>{course.title || "未命名课程"}</option>)}
-        </select></label>
+        <div className="practice-inbox-field">
+          <label htmlFor={`${id}-course`}>课程</label>
+          <select id={`${id}-course`} value={inbox.filters.series_id ?? ""} disabled={disabled}
+            onChange={event => changeFilters({ series_id: event.target.value })}>
+            <option value="">全部课程</option>
+            {inbox.filters.series_id && !courses.some(course => course.id === inbox.filters.series_id) ? <option value={inbox.filters.series_id}>原筛选课程（暂不在课程库）</option> : null}
+            {courses.map(course => <option key={course.id} value={course.id}>{course.title || "未命名课程"}</option>)}
+          </select>
+        </div>
         <button type="button" className="practice-inbox-filter-trigger" aria-expanded={expandedFilters} aria-controls={`${id}-filters`} disabled={disabled}
           onClick={() => setFilterState({ binding: inbox.binding, expanded: !expandedFilters })}>
           <SlidersHorizontal size={14} strokeWidth={1.65} aria-hidden="true" />更多筛选{extraFilterCount ? <span aria-label={`已应用 ${extraFilterCount} 项更多筛选`}>{extraFilterCount}</span> : null}
         </button>
       </div>
       {expandedFilters ? <div id={`${id}-filters`} className="practice-inbox-more-filters">
-        <label htmlFor={`${id}-target`}>疑问对象<select id={`${id}-target`} value={inbox.filters.target ?? ""} disabled={disabled}
-          onChange={event => changeFilters({ target: event.target.value })}>
-          <option value="">全部对象</option>{Object.entries(PRACTICE_ISSUE_TARGET_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select></label>
+        <div className="practice-inbox-field">
+          <label htmlFor={`${id}-target`}>疑问对象</label>
+          <select id={`${id}-target`} value={inbox.filters.target ?? ""} disabled={disabled}
+            onChange={event => changeFilters({ target: event.target.value })}>
+            <option value="">全部对象</option>{Object.entries(PRACTICE_ISSUE_TARGET_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </div>
         <button type="button" className="practice-inbox-date-trigger" aria-expanded={date.expanded} aria-controls={`${id}-dates`} disabled={disabled}
           onClick={() => setDateState({ binding: inbox.binding, inputs: date.inputs, expanded: !date.expanded, error: "" })}>
           <CalendarDays size={14} strokeWidth={1.65} aria-hidden="true" />{inbox.filters.created_from ? `${appliedDates.start} — ${appliedDates.end}` : "保存日期"}

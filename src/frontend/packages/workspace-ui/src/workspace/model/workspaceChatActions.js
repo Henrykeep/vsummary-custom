@@ -219,10 +219,11 @@ export function createWorkspaceChatActions({
     if (typeof reference.seconds !== "number" && !reference.chapterId) {
       return;
     }
-    if (typeof reference.seconds === "number") {
+    const hasValidSeconds = Number.isFinite(reference.seconds) && reference.seconds >= 0;
+    if (hasValidSeconds) {
       dispatchPlayerSeek(reference);
     }
-    if (reference.chapterId || typeof reference.seconds === "number") {
+    if (reference.chapterId || hasValidSeconds) {
       dispatch({
         type: "citation_focus_requested",
         focus: {
@@ -234,7 +235,7 @@ export function createWorkspaceChatActions({
   }
 
   function onOpenSeekReference(reference) {
-    if (!reference || typeof reference.seconds !== "number") {
+    if (!reference || !Number.isFinite(reference.seconds) || reference.seconds < 0) {
       return;
     }
     dispatchPlayerSeek(reference);

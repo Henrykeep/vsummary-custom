@@ -10,6 +10,7 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
   const [open, setOpen] = useState(false);
   const [minimapHovered, setMinimapHovered] = useState(false);
   const [minimapPinned, setMinimapPinned] = useState(false);
+  const [minimapHost, setMinimapHost] = useState(null);
   const minimapOpen = minimapHovered || minimapPinned;
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
@@ -17,6 +18,7 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
   const minimapTriggerRef = useRef(null);
   const minimapPopoverRef = useRef(null);
   const desktopAsideRef = useRef(null);
+  const outlineRef = useRef(null);
   const [menuMaxHeight, setMenuMaxHeight] = useState(null);
   const panelId = useId();
   const minimapPanelId = useId();
@@ -24,6 +26,13 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
   const { layout, studioOutlineEl, setHasStudioOutline } = useReadingLayoutOutlineContext();
   const isImmersive = layout === "immersive";
   const isStudioPortal = layout === "studio" && Boolean(studioOutlineEl) && items.length > 0;
+
+  useLayoutEffect(() => {
+    const outline = outlineRef.current;
+    // Keep the minimap attached to the visible reading pane while its document
+    // scrolls. The learning dock and studio companion are sibling columns.
+    setMinimapHost(isImmersive && outline ? outline.closest(".workspace-focus-content") ?? outline : null);
+  }, [isImmersive, items.length > 0]);
 
   useEffect(() => {
     if (!setHasStudioOutline) return undefined;
@@ -111,7 +120,7 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
   const singleColumnDesktop = isImmersive || isStudioPortal;
 
   return (
-    <div className={`workspace-content-outline @container w-full${isImmersive ? " is-immersive" : ""}${isStudioPortal ? " is-studio-portaled" : ""}`}>
+    <div ref={outlineRef} className={`workspace-content-outline @container w-full${isImmersive ? " is-immersive" : ""}${isStudioPortal ? " is-studio-portaled" : ""}`}>
       <div className={`workspace-content-outline-layout flex flex-col ${
         singleColumnDesktop
           ? "@[820px]:mx-auto @[820px]:max-w-[68ch]"
@@ -120,7 +129,7 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
         {!isStudioPortal ? (
           <div ref={menuRef} onKeyDown={closeOnEscape} onBlur={(event) => {
             if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-          }} className={`sticky top-0 z-20 mb-4 bg-surface py-1 ${isImmersive ? "lg:hidden" : "@[820px]:hidden"}`}>
+          }} className={`workspace-content-outline-sticky sticky top-0 z-20 mb-4 bg-surface py-1 ${isImmersive ? "lg:hidden" : "@[820px]:hidden"}`}>
             <button
               ref={triggerRef}
               type="button"
@@ -158,7 +167,7 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
           </aside>
         ) : null}
 
-        {isImmersive ? (
+        {isImmersive && minimapHost ? createPortal(
           <div
             ref={minimapRef}
             className="workspace-outline-minimap-wrap"
@@ -205,7 +214,7 @@ export function WorkspaceContentOutline({ label = "正文目录", items = [], ac
                 </div>
               ) : null}
             </AnimatePresence>
-          </div>
+          </div>, minimapHost
         ) : null}
 
         {isStudioPortal

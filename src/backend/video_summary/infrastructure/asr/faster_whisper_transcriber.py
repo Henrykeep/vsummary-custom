@@ -13,6 +13,7 @@ import importlib.util
 import os
 import sys
 from pathlib import Path
+from threading import Lock
 from typing import Callable
 
 from backend.shared.cache_safety import require_unredirected
@@ -29,8 +30,8 @@ class FasterWhisperTranscriber:
     """faster-whisper 转写器：在 GPU/CPU 上把音频转写为 `Transcript` 段。
 
     业务目的：单视频生成流程的核心步骤之一，把 16kHz 单声道音频切成带时间戳
-    的段落供后续总结/检索使用。本类在构造时就把模型加载到内存，因此调用方
-    通常以"全局单例/单 process 持有"的方式复用。
+    的段落供后续总结/检索使用。首次实际转写时才加载模型；已有字幕和转写缓存
+    可直接使用 cache_identity，避免无用的原生模型初始化。
 
     Attributes:
         cache_identity: 由类名 + 关键参数（模型、设备、计算精度、转写模式、语言、提示词）
@@ -46,7 +47,7 @@ class FasterWhisperTranscriber:
         language: str = "auto",
         initial_prompt: str = "",
     ) -> None:
-        """加载 faster-whisper 模型并预编译解码参数。
+        """校验本地模型配置并预编译解码参数，延迟到转写时加载权重。
 
         Args:
             model_size: 模型标识或本地模型目录路径；由
@@ -87,20 +88,24 @@ class FasterWhisperTranscriber:
         self._configured_language = language
         self._decode_options = _build_decode_options(transcription_mode, initial_prompt)
         self._simplify_chinese: Callable[[str], str] | None = None
-        local_model = Path(model_size)
-        if not local_model.is_absolute():
-            raise RuntimeError("faster-whisper只允许完整的本地模型目录，请先在设置中下载或修复模型。")
-        require_unredirected(local_model)
-        required_local = ("model.bin", "config.json", "tokenizer.json")
-        if (not local_model.is_dir() or (os.name == "nt" and local_model.drive.casefold() == "c:")
-                or any(not require_unredirected(local_model / name).is_file() for name in required_local)):
-            raise RuntimeError("faster-whisper只允许完整的非系统盘本地模型目录，请先在设置中下载或修复模型。")
-        self._model = WhisperModel(
-            str(local_model),
-            device=resolved_device,
-            compute_type=compute_type,
-            local_files_only=True,
-        )
+        self._local_model = _validate_local_model(Path(model_size))
+        self._device = resolved_device
+        self._compute_type = compute_type
+        self._model_factory = WhisperModel
+        self._model = None
+        self._model_lock = Lock()
+
+    def _get_model(self):
+        if self._model is None:
+            with self._model_lock:
+                if self._model is None:
+                    # Files may have been removed/replaced since configuration.
+                    local_model = _validate_local_model(self._local_model)
+                    self._model = self._model_factory(
+                        str(local_model), device=self._device,
+                        compute_type=self._compute_type, local_files_only=True,
+                    )
+        return self._model
 
     def transcribe(
         self,
@@ -129,7 +134,7 @@ class FasterWhisperTranscriber:
             包含语言与 `TranscriptSegment` 列表的领域 `Transcript`。
         """
         output_stem.parent.mkdir(parents=True, exist_ok=True)
-        segments_iter, info = self._model.transcribe(
+        segments_iter, info = self._get_model().transcribe(
             str(audio_path),
             language=self._language,
             vad_filter=True,
@@ -160,6 +165,17 @@ class FasterWhisperTranscriber:
         if self._simplify_chinese is None:
             self._simplify_chinese = _load_chinese_simplifier()
         return self._simplify_chinese(normalized)
+
+
+def _validate_local_model(local_model: Path) -> Path:
+    if not local_model.is_absolute():
+        raise RuntimeError("faster-whisper只允许完整的本地模型目录，请先在设置中下载或修复模型。")
+    require_unredirected(local_model)
+    required_local = ("model.bin", "config.json", "tokenizer.json")
+    if (not local_model.is_dir() or (os.name == "nt" and local_model.drive.casefold() == "c:")
+            or any(not require_unredirected(local_model / name).is_file() for name in required_local)):
+        raise RuntimeError("faster-whisper只允许完整的非系统盘本地模型目录，请先在设置中下载或修复模型。")
+    return local_model
 
 
 def _load_chinese_simplifier() -> Callable[[str], str]:

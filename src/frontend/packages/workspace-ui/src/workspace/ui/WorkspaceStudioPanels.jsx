@@ -183,10 +183,10 @@ export function WorkspaceStudioPanels({ layout, panelTools, focusedPanel, onFocu
       <div className="workspace-pane-breadcrumb flex min-w-0 items-center gap-1">
         {leadingActions ? (
           <>
-            <div className="shrink-0" onPointerDown={(event) => event.stopPropagation()}>
+            <div className="workspace-pane-leading-actions shrink-0" onPointerDown={(event) => event.stopPropagation()}>
               {leadingActions}
             </div>
-            <span className="shrink-0 px-0.5 text-xs text-ghost" aria-hidden="true">/</span>
+            <span className="workspace-pane-breadcrumb-separator shrink-0 px-0.5 text-xs text-ghost" aria-hidden="true">/</span>
           </>
         ) : null}
         <button
@@ -308,7 +308,7 @@ export function WorkspaceStudioPanels({ layout, panelTools, focusedPanel, onFocu
                   <div className="workspace-pane-actions ml-auto flex min-w-0 items-center" onPointerDown={(event) => event.stopPropagation()}>
                     <div className="ml-auto flex shrink-0 items-center gap-1">
                       {panelActions}
-                      <div className="flex items-center gap-1">
+                      <div className="workspace-pane-split-actions flex items-center gap-1">
                         <button type="button" onClick={() => onSplit(panelId, "row")} className="workspace-mosaic-action" title="在右侧拆分面板" aria-label="在右侧拆分面板"><PanelRight size={15} /></button>
                         <button type="button" onClick={() => onSplit(panelId, "column")} className="workspace-mosaic-action" title="在下方拆分面板" aria-label="在下方拆分面板"><PanelBottom size={15} /></button>
                       </div>

@@ -47,12 +47,13 @@
 
 .workspace-chat-panel .workspace-chat-copy {
   min-height: 40px;
-  padding: 8px;
-  border-radius: 6px;
+  padding: 8px 10px;
+  border-radius: var(--ui-radius-control);
   background: transparent;
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .workspace-chat-panel .workspace-chat-copy:hover {
@@ -100,12 +101,13 @@
 
 .workspace-chat-recovery-actions button {
   min-height: 40px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border: 1px solid rgb(var(--color-warning-border));
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
   background: rgb(var(--surface));
   color: rgb(var(--body));
   font-size: 12px;
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .workspace-chat-recovery-actions button:focus-visible {
@@ -142,6 +144,9 @@
     min-height: 42px;
     padding-inline: 16px;
     border-bottom: 1px solid rgb(var(--line-soft));
+    background: var(--workspace-toolbar-bg);
+    backdrop-filter: var(--ui-toolbar-blur);
+    -webkit-backdrop-filter: var(--ui-toolbar-blur);
     transform: none;
   }
 
@@ -167,8 +172,22 @@
     width: 40px;
     height: 36px;
     justify-content: center;
+    border-radius: var(--ui-radius-control);
     color: rgb(var(--subtle));
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .workspace-chat-jump-nav [data-conversation-jump-item]:hover {
+    background: rgb(var(--soft));
+    color: rgb(var(--strong));
+  }
+
+  .workspace-chat-jump-nav [data-conversation-jump-item][aria-current="true"] {
+    background: rgb(var(--workspace-accent-color) / 0.12);
+    color: rgb(var(--workspace-accent-color));
+    font-weight: 600;
   }
 
   .workspace-chat-jump-number {
@@ -206,5 +225,17 @@
 
   .workspace-chat-composer textarea {
     padding-inline: 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .workspace-chat-jump-nav [data-conversation-jump-item] {
+    min-width: 40px;
+    min-height: 40px;
+    height: 40px;
+  }
+
+  .workspace-chat-composer textarea {
+    font-size: 16px;
   }
 }

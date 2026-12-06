@@ -78,28 +78,37 @@ describe("workspace shell interactions", () => {
     expect(onEnterLibraryHome).toHaveBeenCalledOnce();
   });
 
-  it("keeps one mobile pane visible without changing the saved split layout", () => {
-    const layout = { type: "split", direction: "row", children: ["preview::one", "practice::two"] };
-    const originalLayout = JSON.stringify(layout);
+  it("keeps one mobile pane visible for non-video splits and stacks a video study pair without mutating the saved split layout", () => {
+    const readingLayout = { type: "split", direction: "row", children: ["notes::one", "practice::two"] };
+    const originalReadingLayout = JSON.stringify(readingLayout);
     const onFocus = vi.fn();
     const onLayoutChange = vi.fn();
     const onReturn = vi.fn();
-    const properties = { layout, panelTools: {}, onFocus, onLayoutChange, narrow: true,
+    const properties = { layout: readingLayout, panelTools: {}, onFocus, onLayoutChange, narrow: true,
       renderPanel: (_panelId, type) => <div>内容：{type}</div>,
       renderPanelLeadingActions: () => <button type="button" onClick={onReturn}>返回视频工具</button>,
     };
-    const { rerender } = render(<WorkspaceStudioPanels {...properties} focusedPanel="preview::one" />);
-    expect(screen.getByText("内容：preview")).toBeVisible();
+    const { rerender, container } = render(<WorkspaceStudioPanels {...properties} focusedPanel="notes::one" />);
+    expect(screen.getByText("内容：notes")).toBeVisible();
     expect(screen.queryByText("内容：practice")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "学习检验", pressed: false }));
     expect(onFocus).toHaveBeenCalledWith("practice::two");
     rerender(<WorkspaceStudioPanels {...properties} focusedPanel="practice::two" />);
     expect(screen.getByText("内容：practice")).toBeVisible();
-    expect(screen.queryByText("内容：preview")).not.toBeInTheDocument();
+    expect(screen.queryByText("内容：notes")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "返回视频工具" }));
     expect(onReturn).toHaveBeenCalledOnce();
     expect(onLayoutChange).not.toHaveBeenCalled();
-    expect(JSON.stringify(layout)).toBe(originalLayout);
+    expect(JSON.stringify(readingLayout)).toBe(originalReadingLayout);
+
+    const studyPairLayout = { type: "split", direction: "row", children: ["preview::one", "practice::two"] };
+    const originalStudyPair = JSON.stringify(studyPairLayout);
+    rerender(<WorkspaceStudioPanels {...properties} layout={studyPairLayout} focusedPanel="preview::one" />);
+    expect(container.querySelector(".workspace-mobile-study-panes")).toBeInTheDocument();
+    expect(screen.getByText("内容：preview")).toBeVisible();
+    expect(screen.getByText("内容：practice")).toBeVisible();
+    expect(onLayoutChange).not.toHaveBeenCalled();
+    expect(JSON.stringify(studyPairLayout)).toBe(originalStudyPair);
   });
 
   it("preserves desktop pane anchors, split directions and close action", () => {

@@ -736,20 +736,87 @@ class PracticeApiIntegrationTests(unittest.TestCase):
             self.assertEqual(session.scalar(select(func.count()).select_from(PracticeAttempt)), 1)
             self.assertEqual(session.scalar(select(func.count()).select_from(Job)), 2)
 
-    def test_failed_generation_detail_preserves_error_after_reload(self):
-        submitted = self._submit()
+    def test_failed_empty_generation_is_hidden_while_its_request_receipt_remains_recoverable(self):
+        request_id = str(uuid4())
+        submitted = self.client.post(self.base + "/generate", json={
+            "request_id": request_id,
+            "question_count": 3,
+        }).json()
         with self.sessions.begin() as session:
-            job = session.get(Job, submitted["job_id"])
-            job.status = "failed"
-            job.failure_detail = "模型返回的练习或引用校验未通过，未保存不可靠题目。"
+            original = session.get(PracticeSet, submitted["set_id"])
+            other_set_id = str(uuid4())
+            session.add(PracticeSet(
+                id=other_set_id,
+                workspace_id=original.workspace_id,
+                actor_id=original.actor_id,
+                series_id=original.series_id,
+                video_id=original.video_id,
+                request_id=str(uuid4()),
+                request_hash="other-request",
+                job_id=original.job_id,
+                title=original.title,
+                source_version=original.source_version,
+                source_snapshot={},
+                options=deepcopy(original.options),
+                questions=[],
+            ))
+        self.generator.generate.side_effect = UserVisibleError(
+            "practice_invalid_questions",
+            "模型返回的练习或引用校验未通过，未保存不可靠题目。",
+        )
+
+        self._run_job(submitted["job_id"], expected_status="failed")
+
+        self.assertEqual(self.client.get(self.base).json()["sets"], [])
+        self.assertEqual(self.client.get(self.base + "/" + submitted["set_id"]).status_code, 404)
+        lookup = self.client.get(self.base + f"/requests/{request_id}?kind=generate")
+        self.assertEqual(lookup.status_code, 200)
+        self.assertEqual(lookup.json()["status"], "failed")
+        replay = self.client.post(self.base + "/generate", json={
+            "request_id": request_id,
+            "question_count": 3,
+        })
+        self.assertEqual(replay.status_code, 202)
+        self.assertEqual(replay.json()["job_id"], submitted["job_id"])
+        self.assertEqual(replay.json()["set_id"], submitted["set_id"])
+        with self.sessions() as session:
+            hidden = session.get(PracticeSet, submitted["set_id"])
+            unrelated = session.get(PracticeSet, other_set_id)
+            self.assertIsNotNone(hidden.deleted_at)
+            self.assertEqual(hidden.source_snapshot, {})
+            self.assertIsNone(unrelated.deleted_at)
+
+    def test_cancelled_empty_generation_is_hidden_and_receipt_recoverable(self):
+        request_id = str(uuid4())
+        submitted = self.client.post(self.base + "/generate", json={
+            "request_id": request_id,
+            "question_count": 3,
+        }).json()
+
+        self.jobs.request_cancel(
+            submitted["job_id"],
+            workspace_id=self.context.workspace_id,
+            actor_id=self.context.actor_id,
+        )
+
+        self.assertEqual(self.client.get(self.base).json()["sets"], [])
+        lookup = self.client.get(self.base + f"/requests/{request_id}?kind=generate")
+        self.assertEqual(lookup.status_code, 200)
+        self.assertEqual(lookup.json()["status"], "cancelled")
+        with self.sessions() as session:
+            self.assertIsNotNone(session.get(PracticeSet, submitted["set_id"]).deleted_at)
+
+    def test_retrying_empty_generation_stays_visible(self):
+        submitted = self._submit()
+        self.generator.generate.side_effect = ConnectionError("temporary provider failure")
+
+        self._run_job(submitted["job_id"], expected_status="retrying")
+
         listing = self.client.get(self.base).json()
-        response = self.client.get(self.base + "/" + submitted["set_id"])
-        self.assertEqual(response.status_code, 200)
-        detail = response.json()
-        self.assertEqual(detail["error"], listing["sets"][0]["error"])
-        self.assertIn("校验未通过", detail["error"])
-        self.assertEqual(detail["status"], "failed")
-        self.assertEqual(detail["questions"], [])
+        self.assertEqual([item["id"] for item in listing["sets"]], [submitted["set_id"]])
+        self.assertEqual(listing["sets"][0]["status"], "retrying")
+        with self.sessions() as session:
+            self.assertIsNone(session.get(PracticeSet, submitted["set_id"]).deleted_at)
 
     def test_actor_isolation_and_malformed_uuid(self):
         submitted, practice = self._ready()
@@ -985,6 +1052,9 @@ class PracticePromptTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("参考答案和评分点也可能有误", GRADING_INSTRUCTIONS)
         self.assertIn("自相矛盾", GRADING_INSTRUCTIONS)
         self.assertIn("needs_review=true", GRADING_INSTRUCTIONS)
+        self.assertIn("乱码、占位文本、单个无意义字符串", GRADING_INSTRUCTIONS)
+        self.assertIn("按未提供要点给0分", GRADING_INSTRUCTIONS)
+        self.assertIn("answer_consistency=uncertain", INDEPENDENT_GRADING_INSTRUCTIONS)
 
     async def test_grading_and_independent_review_receive_saved_equivalents_and_complete_sources(self):
         generator = ConfiguredPracticeGenerator(Path("D:/event/vsummary"))
@@ -1069,6 +1139,125 @@ class PracticeMigrationTests(unittest.TestCase):
                 module.downgrade()
                 self.assertTrue(connection.dialect.has_table(connection, "videos"))
                 self.assertFalse(connection.dialect.has_table(connection, "practice_sets"))
+
+    def test_terminal_empty_practice_cleanup_is_bound_to_job_and_set(self):
+        path = Path(__file__).resolve().parents[1] / (
+            "src/backend/video_summary/infrastructure/persistence/migrations/versions/"
+            "0032_hide_empty_practice.py"
+        )
+        spec = importlib.util.spec_from_file_location("practice_terminal_cleanup_migration", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(engine)
+        sessions = sessionmaker(engine, expire_on_commit=False)
+        source_snapshot = {"segments": [{"text": "private source"}]}
+        sets = {}
+        with sessions.begin() as session:
+            session.add(Workspace(id="workspace-1", owner_scope_id="owner-1", title="workspace"))
+            session.flush()
+            session.add(Series(id="series-1", workspace_id="workspace-1", title="series", position=0))
+            session.flush()
+            session.add(Video(
+                id="video-1",
+                series_id="series-1",
+                title="video",
+                source_kind="video",
+                content_version=1,
+            ))
+            session.flush()
+            for status, questions in (
+                ("failed", []),
+                ("cancelled", []),
+                ("retrying", []),
+                ("succeeded", []),
+                ("failed", [{"id": "question-1", "prompt": "kept"}]),
+            ):
+                job_id = new_ulid()
+                set_id = str(uuid4())
+                session.add(Job(
+                    id=job_id,
+                    workspace_id="workspace-1",
+                    actor_id="student-1",
+                    resource_type="video",
+                    resource_id="video-1",
+                    operation="generate_video_practice",
+                    status=status,
+                    request_payload={
+                        "series_id": "series-1",
+                        "video_id": "video-1",
+                        "set_id": set_id,
+                    },
+                ))
+                session.flush()
+                session.add(PracticeSet(
+                    id=set_id,
+                    workspace_id="workspace-1",
+                    actor_id="student-1",
+                    series_id="series-1",
+                    video_id="video-1",
+                    request_id=str(uuid4()),
+                    request_hash=f"request-{set_id}",
+                    job_id=job_id,
+                    title=f"practice-{status}",
+                    source_version=1,
+                    source_snapshot=deepcopy(source_snapshot),
+                    options={"question_count": 1, "difficulty": "basic"},
+                    questions=deepcopy(questions),
+                ))
+                sets[(status, bool(questions))] = set_id
+            mismatched_job_id = new_ulid()
+            mismatched_set_id = str(uuid4())
+            session.add(Job(
+                id=mismatched_job_id,
+                workspace_id="workspace-1",
+                actor_id="student-1",
+                resource_type="video",
+                resource_id="video-1",
+                operation="generate_video_practice",
+                status="failed",
+                request_payload={
+                    "series_id": "series-1",
+                    "video_id": "video-1",
+                    "set_id": "different-set",
+                },
+            ))
+            session.flush()
+            session.add(PracticeSet(
+                id=mismatched_set_id,
+                workspace_id="workspace-1",
+                actor_id="student-1",
+                series_id="series-1",
+                video_id="video-1",
+                request_id=str(uuid4()),
+                request_hash=f"request-{mismatched_set_id}",
+                job_id=mismatched_job_id,
+                title="practice-mismatch",
+                source_version=1,
+                source_snapshot=deepcopy(source_snapshot),
+                options={"question_count": 1, "difficulty": "basic"},
+                questions=[],
+            ))
+            sets[("mismatch", False)] = mismatched_set_id
+
+        with engine.begin() as connection:
+            with patch.object(module, "op", Operations(MigrationContext.configure(connection))):
+                module.upgrade()
+
+        with sessions() as session:
+            instants = {key: session.get(PracticeSet, value) for key, value in sets.items()}
+        for key in (("failed", False), ("cancelled", False)):
+            self.assertIsNotNone(instants[key].deleted_at)
+            self.assertEqual(instants[key].source_snapshot, {})
+        for key in (
+            ("retrying", False),
+            ("succeeded", False),
+            ("failed", True),
+            ("mismatch", False),
+        ):
+            self.assertIsNone(instants[key].deleted_at)
+            self.assertEqual(instants[key].source_snapshot, source_snapshot)
 
 
 if __name__ == "__main__":

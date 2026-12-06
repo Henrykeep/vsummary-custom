@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 const SERIES_ID = "integration-series";
 const VIDEO_TITLE = "第一课：分布式发现";
@@ -14,6 +14,12 @@ const ROADMAP_QUOTE = "发现成功只是第一步，还需要核对主题名称
 const ROADMAP_CONTENT = ROADMAP_HEADINGS.map((heading, index) => `## ${heading}\n\n${index === 0 ? ROADMAP_QUOTE : "每一步都应保留观察结果，避免把发现成功误认为通信一定成功。"}\n\n${"根据实际网络环境记录可靠性、延迟和丢包条件，再逐项验证通信机制。".repeat(15)}`).join("\n\n");
 const SAVED_SOURCE_QUOTE = "异步发现的适用条件与边界，需要对照原文逐项核验。";
 const MANUAL_NOTE_CONTENT = "## 下次练习\n\n记录发现成功但没有收到数据时的现象，再核对服务质量配置。";
+const UI_STYLE_PRESETS = {
+  claude: { accent: "194 94 60", canvas: "249 247 242", radius: "16px" },
+  ios: { accent: "0 122 255", canvas: "242 242 247", radius: "20px" },
+  openai: { accent: "13 138 106", canvas: "249 249 249", radius: "16px" },
+  studio: { accent: "79 91 213", canvas: "246 247 251", radius: "12px" },
+};
 const isolatedPages = new WeakMap();
 
 function contentDigest(value) {
@@ -61,7 +67,7 @@ function summary(videoId) {
   };
 }
 
-async function mockWorkspace(page, { focusMode = false, withOverview = false, populatedTools = false, mindmapReadFailure = false, ragDownloading = false, asrRecovery = false, practiceRecovery = false, mixedPractice = false, emptyPractice = false, legacyPracticeBackend = false, practiceSubmissionFailure = null, practiceLookupStatus = null, practiceJobStatus = null, practiceStorageUnavailable = false, practiceCancellation = false, activeTasks = false, summaryGeneration = false, summaryInitiallyMissing = false, summaryToolsFailure = false, summaryReadFailure = false, summarySubmissionFailure = null, summaryJobStatus = null, summaryStorageUnavailable = false, rubricFeedback = false, groundingFeedback = false, roadmapReading = false } = {}) {
+async function mockWorkspace(page, { focusMode = false, withOverview = false, populatedTools = false, mindmapReadFailure = false, ragDownloading = false, asrRecovery = false, practiceRecovery = false, mixedPractice = false, emptyPractice = false, legacyPracticeBackend = false, practiceSubmissionFailure = null, practiceLookupStatus = null, practiceJobStatus = null, practiceStorageUnavailable = false, practiceCancellation = false, activeTasks = false, summaryGeneration = false, summaryInitiallyMissing = false, summaryToolsFailure = false, summaryReadFailure = false, summarySubmissionFailure = null, summaryJobStatus = null, summaryStorageUnavailable = false, rubricFeedback = false, groundingFeedback = false, roadmapReading = false, citationPreview = false } = {}) {
   const unexpected = [];
   const paidRequests = [];
   const pageErrors = [];
@@ -225,6 +231,22 @@ async function mockWorkspace(page, { focusMode = false, withOverview = false, po
       return original.call(this, key, value);
     };
   });
+  const fulfillCitationPreview = async (route) => {
+    const media = await readFile(path.resolve("tests/e2e/fixtures/citation-preview.mp4"));
+    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? "");
+    if (!range) {
+      return route.fulfill({ contentType: "video/mp4", headers: { "Accept-Ranges": "bytes", "Content-Length": String(media.length) }, body: media });
+    }
+    const start = Number(range[1]);
+    const end = Math.min(Number(range[2] || media.length - 1), media.length - 1);
+    if (start > end || start >= media.length) return route.fulfill({ status: 416, headers: { "Content-Range": `bytes */${media.length}` } });
+    return route.fulfill({
+      status: 206,
+      contentType: "video/mp4",
+      headers: { "Accept-Ranges": "bytes", "Content-Length": String(end - start + 1), "Content-Range": `bytes ${start}-${end}/${media.length}` },
+      body: media.subarray(start, end + 1),
+    });
+  };
   const mockRoute = async (route) => {
     const request = route.request();
     const address = new URL(request.url());
@@ -232,8 +254,18 @@ async function mockWorkspace(page, { focusMode = false, withOverview = false, po
       unexpected.push(request.url());
       return route.abort();
     }
+    if (citationPreview && address.pathname === "/__citation-preview.mp4" && request.method() === "GET") return fulfillCitationPreview(route);
     if (address.pathname === "/__isolated-workspace-teardown.html") return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><html><head><title>Isolated workspace closed</title></head><body></body></html>" });
-    if (!address.pathname.startsWith("/api/")) return route.continue();
+    if (address.protocol !== "http:" && address.protocol !== "https:") return route.continue();
+    if (!address.pathname.startsWith("/api/")) {
+      if (process.env.WORKSPACE_BROWSER_BUILD) {
+        const root = path.resolve(process.env.WORKSPACE_BROWSER_BUILD);
+        const file = path.resolve(root, address.pathname === "/" ? "index.html" : `.${decodeURIComponent(address.pathname)}`);
+        if (!file.startsWith(`${root}${path.sep}`)) return route.abort();
+        return route.fulfill({ path: file });
+      }
+      return route.continue();
+    }
     const pathname = address.pathname;
     const method = request.method();
     const body = ["POST", "PUT", "PATCH"].includes(method) ? request.postDataJSON() : null;
@@ -443,6 +475,10 @@ async function mockWorkspace(page, { focusMode = false, withOverview = false, po
     const videoMatch = pathname.match(new RegExp(`^/api/videos/${SERIES_ID}/(video-[12])/(.+)$`));
     if (videoMatch) {
       const [, videoId, resource] = videoMatch;
+      if (citationPreview && resource === "preview" && method === "GET") return fulfillCitationPreview(route);
+      if (citationPreview && resource === "preview.m3u8" && method === "GET") {
+        return route.fulfill({ status: 404, contentType: "application/vnd.apple.mpegurl", body: "" });
+      }
       if (resource === "learning-progress" && method === "GET") {
         learning.gets.push(videoId);
         return respond(learningEnvelope(videoId));
@@ -514,7 +550,8 @@ async function mockWorkspace(page, { focusMode = false, withOverview = false, po
           return respond({ detail: "工具状态暂时不可用" }, 503);
         }
         const tool = (id, generated = false) => ({ id, title: id, available: true, generated, status: generated ? "ready" : "idle" });
-        return respond({ series_id: SERIES_ID, video_id: videoId, overview: tool("overview", true), ai_summary: tool("ai-summary", !summaryInitiallyMissing || aiSummary.completed), knowledge_cards: tool("knowledge-cards", populatedTools), mindmap: tool("mindmap", populatedTools), notes: tool("notes", populatedTools), preview: tool("preview") });
+        return respond({ series_id: SERIES_ID, video_id: videoId, overview: tool("overview", true), ai_summary: tool("ai-summary", !summaryInitiallyMissing || aiSummary.completed), knowledge_cards: tool("knowledge-cards", populatedTools), mindmap: tool("mindmap", populatedTools), notes: tool("notes", populatedTools),
+          preview: { ...tool("preview"), ...(citationPreview ? { preview_url: "/__citation-preview.mp4" } : {}) } });
       }
       if (resource === "summary" && method === "GET") {
         return respond(summaryPayload(videoId));
@@ -525,6 +562,7 @@ async function mockWorkspace(page, { focusMode = false, withOverview = false, po
         if (aiSummary.completed && aiSummary.failResult) return respond({ detail: "概括已完成但读取暂时失败" }, 503);
         return respond(aiSummaryPayload(videoId));
       }
+      if (resource === "ai-summary/checkpoint" && method === "GET") return respond({ resumable: false });
       if (summaryGeneration && resource === "ai-summary/generate" && method === "POST") {
         aiSummary.requests.push(body);
         if (aiSummary.submissionFailure === 409) return respond({ detail: { code: "ai_summary_active_conflict", message: "该视频已有AI概括任务正在执行，请等待后再提交。" } }, 409);
@@ -1223,6 +1261,7 @@ for (const mode of ["series-video", "playground"]) {
       });
       await page.goto("/");
       await page.getByRole("button", { name: mode === "playground" ? "打开单个视频" : "打开 ROS 2 集成课程", exact: true }).click();
+      await page.getByRole("button", { name: "展开视频列表", exact: true }).click();
       const trigger = page.getByRole("button", { name: mode === "playground" ? "添加 Playground 媒体" : "添加视频", exact: true });
       await trigger.click();
       const parent = page.getByRole("dialog", { name: mode === "playground" ? "添加 Playground 媒体" : "添加视频到 ROS 2 集成课程", exact: true });
@@ -1716,8 +1755,10 @@ test("content tools mindmap read errors recover by GET and do not generate again
   await page.screenshot({ path: path.resolve("../../.cache/ui-ref/content-refined-mindmap-read-error-390.png"), animations: "disabled" });
   recorded.restoreMindmapRead();
   await page.getByRole("button", { name: "重新读取导图", exact: true }).click();
-  await expect(page.getByRole("group", { name: "导图工具", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "展开导图工具", exact: true })).toBeVisible();
   expect(recorded.contentTools.mindmapReads).toBe(initialVideoReads + 1);
+  await page.getByRole("button", { name: "展开导图工具", exact: true }).click();
+  await expect(page.getByRole("group", { name: "导图工具", exact: true })).toBeVisible();
   const depth = page.getByRole("button", { name: "生成层级", exact: true });
   await depth.click();
   await expect(page.getByRole("listbox")).toBeVisible();
@@ -1727,7 +1768,8 @@ test("content tools mindmap read errors recover by GET and do not generate again
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "重新生成思维导图", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "重新生成思维导图", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "展开导图工具", exact: true })).toBeFocused();
+  await expect(page.getByRole("group", { name: "导图工具", exact: true })).toBeHidden();
   await expectMindmapLayout(page);
   await page.screenshot({ path: path.resolve("../../.cache/ui-ref/content-refined-mindmap-390.png"), animations: "disabled" });
   recorded.contentTools.mindmapFailure = true;
@@ -1738,8 +1780,10 @@ test("content tools mindmap read errors recover by GET and do not generate again
   const initialSeriesReads = recorded.contentTools.seriesMindmapReads;
   recorded.restoreMindmapRead();
   await page.getByRole("button", { name: "重新读取系列导图", exact: true }).click();
-  await expect(page.getByRole("group", { name: "导图工具", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "展开导图工具", exact: true })).toBeVisible();
   expect(recorded.contentTools.seriesMindmapReads).toBe(initialSeriesReads + 1);
+  await page.getByRole("button", { name: "展开导图工具", exact: true }).click();
+  await expect(page.getByRole("group", { name: "导图工具", exact: true })).toBeVisible();
   for (const label of ["生成层级", "重新生成全局思维导图", "导出 SVG"]) {
     const button = page.getByRole("button", { name: label, exact: true });
     const bounds = await button.evaluate((element) => ({ width: element.offsetWidth, height: element.offsetHeight }));
@@ -1880,17 +1924,26 @@ async function openPractice(page) {
   await expect(page.getByRole("region", { name: "评阅结果" })).toBeVisible();
 }
 
-test("real workspace connects series practice, legacy citations, transcript and back navigation", async ({ page }) => {
+async function expectCitationPlayback(page, seconds = 12) {
+  await expect(page.getByRole("tab", { name: "视频预览", exact: true })).toHaveAttribute("aria-selected", "true");
+  const video = page.locator("video:visible").first();
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((element) => element.currentTime)).toBeCloseTo(seconds, 0);
+  await video.evaluate((element) => element.pause());
+  await expect(page.getByText(SOURCE_TEXT, { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^返回(?:AI 概括|学习检验|AI 对话|分析助手|AI 整理逐字稿)$/ })).toHaveCount(0);
+}
+
+test("real workspace seeks practice citations without opening their transcript", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const recorded = await mockWorkspace(page);
+  const recorded = await mockWorkspace(page, { citationPreview: true });
   await openPractice(page);
-  await expect(page.locator("a.citation-marker:visible").first()).toBeVisible();
-  await page.locator("a.citation-marker:visible").first().click();
-  await expect(page.getByText(SOURCE_TEXT, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "返回学习检验", exact: true }).click();
-  await expect(page.getByRole("region", { name: "评阅结果" })).toBeVisible();
-  await page.getByRole("button", { name: "返回视频工具", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "视频工具", exact: true })).toBeVisible();
+  const citationMarker = page.locator("a.citation-marker:visible").first();
+  await expect(citationMarker).toBeVisible();
+  await citationMarker.click();
+  await expectCitationPlayback(page);
+  expect(recorded.reading.sources).toHaveLength(0);
+  await page.getByRole("button", { name: "展开视频列表", exact: true }).click();
   await page.getByRole("button", { name: `打开 ${NEXT_VIDEO_TITLE}`, exact: true }).click();
   await page.getByRole("tab", { name: "学习检验", exact: true }).click();
   await expect(page.getByRole("button", { name: "生成练习题", exact: true })).toBeVisible();
@@ -1898,19 +1951,19 @@ test("real workspace connects series practice, legacy citations, transcript and 
   expectIsolated(recorded);
 });
 
-test("real workspace opens a transcript from practice source buttons and recovered chat", async ({ page }) => {
+test("real workspace keeps explicit source buttons on transcript while chat citations seek playback", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const recorded = await mockWorkspace(page);
+  const recorded = await mockWorkspace(page, { citationPreview: true });
   await openPractice(page);
   await page.getByRole("button", { name: "回看出处 · 0:12", exact: true }).click();
   await expect(page.getByText(SOURCE_TEXT, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "返回学习检验", exact: true }).click();
   await page.getByRole("button", { name: "返回视频工具", exact: true }).click();
   await page.getByRole("button", { name: "对话聊天", exact: true }).click();
+  const explicitSourceReads = recorded.reading.sources.length;
   await page.locator("a.citation-marker").first().click();
-  await expect(page.getByText(SOURCE_TEXT, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "返回AI 对话", exact: true }).click();
-  await expect(page.getByText("节点发现可以回看原文", { exact: false })).toBeVisible();
+  await expectCitationPlayback(page);
+  expect(recorded.reading.sources).toHaveLength(explicitSourceReads);
   expectIsolated(recorded);
 });
 
@@ -1928,33 +1981,31 @@ test("real mobile workspace uses an existing transcript pane and returns to prac
   expectIsolated(recorded);
 });
 
-test("real workspace closes the chat drawer to reveal its series citation and restores it", async ({ page }) => {
+test("real workspace closes the chat drawer to seek its series citation", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const recorded = await mockWorkspace(page);
+  const recorded = await mockWorkspace(page, { citationPreview: true });
   await page.goto("/");
   await page.getByRole("button", { name: "打开 ROS 2 集成课程", exact: true }).click();
   await page.getByRole("button", { name: "打开分析助手", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "分析助手", exact: true });
   await drawer.locator("a.citation-marker").click();
   await expect(drawer).not.toBeVisible();
-  await expect(page.getByText(SOURCE_TEXT, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "返回分析助手", exact: true }).click();
-  await expect(drawer).toBeVisible();
+  await expectCitationPlayback(page);
+  expect(recorded.reading.sources).toHaveLength(0);
   expectIsolated(recorded);
 });
 
-test("real workspace returns from an AI summary citation without contaminating the next video", async ({ page }) => {
+test("real workspace seeks an AI summary citation without contaminating the next video", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const recorded = await mockWorkspace(page);
+  const recorded = await mockWorkspace(page, { citationPreview: true });
   await page.goto(`/?series=${SERIES_ID}&video=video-1`);
   await page.getByRole("tab", { name: "AI 概括", exact: true }).click();
   await page.locator("a.citation-marker").first().click();
-  await expect(page.getByText(SOURCE_TEXT, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "返回AI 概括", exact: true }).click();
-  await expect(page.getByText("课程解释了分布式发现", { exact: false })).toBeVisible();
-  await page.locator("a.citation-marker").first().click();
+  await expectCitationPlayback(page);
+  expect(recorded.reading.sources).toHaveLength(0);
+  await page.getByRole("button", { name: "展开视频列表", exact: true }).click();
   await page.getByRole("button", { name: `打开 ${NEXT_VIDEO_TITLE}`, exact: true }).click();
-  await expect(page.getByRole("button", { name: "返回AI 概括", exact: true })).toHaveCount(0);
+  await expectCitationPlayback(page, 0);
   await expect(page.getByRole("button", { name: "返回视频工具", exact: true })).toBeVisible();
   expectIsolated(recorded);
 });
@@ -2778,7 +2829,7 @@ for (const viewport of [{ width: 320, height: 720 }, { width: 390, height: 844 }
     await expect(menu.getByRole("menuitem").first()).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(menu).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "专注学习", exact: true })).toBeFocused();
+    await expect(page.getByRole("button", { name: "复制当前学习位置链接", exact: true })).toBeFocused();
     await exportButton.focus();
     await page.keyboard.press("ArrowDown");
     await expect(menu.getByRole("menuitem").first()).toBeFocused();
@@ -2834,18 +2885,174 @@ test("refined export menu escapes a short split pane and stays bounded when resi
   expectIsolated(recorded);
 });
 
+test.describe("equal study panels and a collapsible learning dock", () => {
+  test.use({ hasTouch: true, reducedMotion: "reduce" });
+  for (const viewport of [{ width: 1366, height: 914 }, { width: 1024, height: 768 }, { width: 912, height: 684 }, { width: 390, height: 844 }]) {
+    test(`paired learning layout ${viewport.width} keeps content clear and the video mounted`, async ({ page }, testInfo) => {
+      await page.setViewportSize(viewport);
+      const recorded = await mockWorkspace(page, { populatedTools: true, roadmapReading: true });
+      await page.addInitScript(() => localStorage.setItem("vsummary:local-installation:video-include.workspace-layout:video", JSON.stringify({
+        version: 2, sidebarWidth: 300, chatDrawerWidth: 480,
+        studioLayout: { type: "split", direction: "row", children: ["preview::layout", "ai-summary::layout"], splitPercentages: [32, 68] }, panelTools: {},
+      })));
+      const json = (route, value) => route.fulfill({ contentType: "application/json", body: JSON.stringify(value) });
+      await page.context().route("**/api/videos/*/*/tools", route => {
+        const tool = id => ({ id, title: id, available: true, generated: true, status: "ready" });
+        return json(route, { series_id: SERIES_ID, video_id: "video-1", overview: tool("overview"), ai_summary: tool("ai-summary"),
+          mindmap: tool("mindmap"), knowledge_cards: tool("knowledge-cards"), notes: tool("notes"),
+          preview: { ...tool("preview"), preview_url: "/__layout-preview.mp4" } });
+      });
+      await page.context().route("**/__layout-preview.mp4", route => route.fulfill({ contentType: "video/mp4",
+        path: path.resolve("tests/e2e/fixtures/layout-preview.mp4") }));
+      const largeMap = process.env.WORKSPACE_BROWSER_MAP ? JSON.parse(await readFile(process.env.WORKSPACE_BROWSER_MAP, "utf8")) : { id: "root", title: "分布式通信的完整学习地图", children: Array.from({ length: 6 }, (_, branch) => ({
+        id: `branch-${branch}`, title: `第 ${branch + 1} 章：机制与验证`, children: Array.from({ length: 8 }, (_, index) => ({
+          id: `node-${branch}-${index}`, title: `要点 ${index + 1}：核对边界条件与实践步骤`, summary: "保留条件与观察结果，回到原文核验。", children: [],
+        })),
+      })) };
+      const countNodes = node => 1 + (node.children ?? []).reduce((count, child) => count + countNodes(child), 0);
+      const nodeCount = countNodes(largeMap);
+      await page.context().route("**/api/videos/*/*/mindmap", route => json(route, largeMap));
+      await page.goto(`/?series=${SERIES_ID}&video=video-1&tool=ai-summary`);
+      const dock = page.getByRole("complementary", { name: "学习导航", exact: true });
+      await expect(dock).toBeVisible();
+      await expect(page.locator(".workspace-learning-header")).toHaveCount(0);
+      await expect(page.locator("video")).toHaveCount(1);
+      await expect(page.getByRole("heading", { name: "分布式发现学习稿", exact: true })).toBeVisible();
+      await page.evaluate(() => { window.__layoutVideo = document.querySelector("video"); });
+      const panes = page.locator("[data-workspace-pane-id]");
+      await expect(panes).toHaveCount(2);
+      const measure = async () => page.evaluate(() => {
+        const box = element => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom }; };
+        return { panes: [...document.querySelectorAll("[data-workspace-pane-id]")].map(box),
+          dock: box(document.querySelector(".workspace-learning-dock")), toolbar: box(document.querySelector(".workspace-app-toolbar")),
+          noHorizontalOverflow: document.documentElement.scrollWidth <= innerWidth };
+      });
+      const initial = await measure();
+      expect(initial.noHorizontalOverflow).toBe(true);
+      expect(initial.toolbar.height).toBeLessThanOrEqual(44);
+      if (viewport.width >= 640) {
+        expect(Math.abs(initial.panes[0].width - initial.panes[1].width)).toBeLessThanOrEqual(2);
+        expect(Math.abs(initial.panes[0].y - initial.panes[1].y)).toBeLessThanOrEqual(1);
+        expect(initial.panes[0].y).toBeLessThanOrEqual(104);
+        expect(initial.panes[1].right).toBeLessThanOrEqual(initial.dock.x + 1);
+        expect(initial.panes[0].width).toBeGreaterThan(viewport.width * 0.44);
+        await expect(dock.getByRole("tablist")).toHaveAttribute("aria-orientation", "vertical");
+        const railFits = await dock.locator(".workspace-learning-rail").evaluate((rail) => rail.scrollHeight <= rail.clientHeight + 2);
+        expect(railFits).toBe(true);
+        if (viewport.width <= 1280) {
+          await page.getByRole("button", { name: "展开视频列表", exact: true }).click();
+          await expect(page.locator("[data-workspace-sidebar-backdrop]")).toBeVisible();
+          const withDrawer = await measure();
+          expect(Math.abs(withDrawer.panes[0].width - initial.panes[0].width)).toBeLessThanOrEqual(2);
+          await page.keyboard.press("Escape");
+          await expect(page.locator("[data-workspace-sidebar-backdrop]")).toHaveCount(0);
+        }
+      } else {
+        await expect(dock.getByRole("tablist")).toHaveAttribute("aria-orientation", "horizontal");
+      }
+      await page.screenshot({ path: testInfo.outputPath("summary.png"), animations: "disabled" });
+      await dock.getByRole("tab", { name: "思维导图", exact: true }).click();
+      const map = page.getByRole("group", { name: "思维导图画布", exact: true });
+      await expect(map).toBeVisible();
+      expect(await map.evaluate((svg) => getComputedStyle(svg).touchAction)).toBe("none");
+      await expect(page.locator("video")).toHaveCount(1);
+      expect(await page.evaluate(() => document.querySelector("video") === window.__layoutVideo)).toBe(true);
+      await expect(page.getByRole("button", { name: "重新生成思维导图", exact: true })).toBeHidden();
+      const expectMapFits = async () => expect.poll(() => map.evaluate((svg, count) => {
+        const bounds = svg.getBoundingClientRect();
+        const labels = [...svg.querySelectorAll(".markmap-node foreignObject")];
+        return labels.length === count && labels.every(label => {
+          const r = label.getBoundingClientRect();
+          return r.width > 0 && r.left >= bounds.left - 1 && r.right <= bounds.right + 1 && r.top >= bounds.top - 1 && r.bottom <= bounds.bottom + 1;
+        });
+      }, nodeCount)).toBe(true);
+      await expectMapFits();
+      await page.screenshot({ path: testInfo.outputPath("mindmap.png"), animations: "disabled" });
+      await page.getByRole("button", { name: "展开导图工具", exact: true }).click();
+      await expect(page.getByRole("button", { name: "重新生成思维导图", exact: true })).toBeVisible();
+      await expectMapFits();
+      const tools = await page.locator(".workspace-mindmap-tools-panel").boundingBox();
+      expect((await map.boundingBox()).y).toBeGreaterThanOrEqual(tools.y + tools.height - 1);
+      await page.getByRole("button", { name: "收起导图工具", exact: true }).click();
+      await dock.getByRole("button", { name: "折叠学习导航", exact: true }).click();
+      await expect(dock.getByRole("button", { name: "展开学习导航", exact: true })).toHaveAttribute("aria-expanded", "false");
+      const collapsed = await measure();
+      if (viewport.width >= 640) {
+        expect(collapsed.dock.width).toBeLessThan(initial.dock.width);
+        expect(collapsed.panes[0].width).toBeGreaterThan(initial.panes[0].width);
+        expect(Math.abs(collapsed.panes[0].width - collapsed.panes[1].width)).toBeLessThanOrEqual(2);
+        const hit = await dock.getByRole("tab", { name: "思维导图", exact: true }).boundingBox();
+        expect(hit.width).toBeGreaterThanOrEqual(39);
+        expect(hit.height).toBeGreaterThanOrEqual(40);
+        const collapsedComplete = await dock.locator(".workspace-learning-dock-progress .workspace-learning-completed").evaluate((btn) => {
+          const label = btn.querySelector('span[aria-hidden="true"]:last-child');
+          const r = btn.getBoundingClientRect();
+          return { labelDisplay: label ? getComputedStyle(label).display : "none", width: r.width, height: r.height };
+        });
+        expect(collapsedComplete.labelDisplay).toBe("none");
+        expect(collapsedComplete.height).toBeGreaterThanOrEqual(40);
+        expect(collapsedComplete.height).toBeLessThanOrEqual(44);
+      }
+      await expectMapFits();
+      await page.screenshot({ path: testInfo.outputPath("collapsed.png"), animations: "disabled" });
+      await dock.getByRole("tab", { name: "学习检验", exact: true }).click();
+      await expect(page.locator(".workspace-practice")).toBeVisible();
+      expect(await page.evaluate(() => document.querySelector("video") === window.__layoutVideo)).toBe(true);
+      await dock.getByRole("tab", { name: "AI 概括", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "分布式发现学习稿", exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.querySelector("video") === window.__layoutVideo)).toBe(true);
+      await writeFile(testInfo.outputPath("geometry.json"), JSON.stringify({ viewport, initial, collapsed }, null, 2));
+      expectIsolated(recorded);
+    });
+  }
+});
+
+for (const viewport of [{ width: 1024, height: 768 }, { width: 1366, height: 914 }, { width: 1440, height: 560 }]) {
+  test(`immersive outline keeps expanded and collapsed dock clickable ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const recorded = await mockWorkspace(page, { focusMode: true, roadmapReading: true });
+    await page.addInitScript(() => localStorage.setItem("vsummary:local-installation:vsummary.readingLayout.v1", "immersive"));
+    await page.goto(`/?series=${SERIES_ID}&video=video-1&tool=ai-summary`);
+    const dock = page.getByRole("complementary", { name: "学习导航", exact: true });
+    await expect(page.locator(".workspace-outline-minimap-trigger")).toBeVisible();
+    const pane = page.locator(".workspace-focus-content");
+    for (const collapsed of [false, true]) {
+      if (collapsed) await dock.getByRole("button", { name: "折叠学习导航", exact: true }).click();
+      const minimapBox = await page.locator(".workspace-outline-minimap-trigger").boundingBox();
+      const paneBox = await pane.boundingBox();
+      expect(minimapBox.x + minimapBox.width).toBeLessThanOrEqual(paneBox.x + paneBox.width);
+      const tabs = dock.getByRole("tab");
+      for (const tab of await tabs.all()) {
+        await tab.scrollIntoViewIfNeeded();
+        expect(await tab.evaluate(element => {
+          const r = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        })).toBe(true);
+      }
+      await page.locator(".workspace-outline-minimap-trigger").click();
+      await page.getByRole("button", { name: ROADMAP_HEADINGS[3], exact: true }).click();
+      await expect(page.getByRole("heading", { name: ROADMAP_HEADINGS[3], exact: true })).toBeInViewport();
+      await dock.getByRole("tab", { name: "笔记", exact: true }).click();
+      await expect(dock.getByRole("tab", { name: "笔记", exact: true })).toHaveAttribute("aria-selected", "true");
+      await dock.getByRole("tab", { name: "AI 概括", exact: true }).click();
+      await expect(page.locator(".workspace-outline-minimap-trigger")).toBeVisible();
+    }
+    expectIsolated(recorded);
+  });
+}
+
 test("shared learning navigation keeps keyboard targets visible in a short desktop and after resizing", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 560 });
   const recorded = await mockWorkspace(page, { focusMode: true });
   await page.goto(`/?series=${SERIES_ID}&video=video-1&tool=ai-summary`);
   const dock = page.getByRole("tablist", { name: "本课学习功能", exact: true });
-  await expect(dock).toHaveAttribute("aria-orientation", "horizontal");
+  await expect(dock).toHaveAttribute("aria-orientation", "vertical");
   const summaryTab = dock.getByRole("tab", { name: "AI 概括", exact: true });
   const transcriptTab = dock.getByRole("tab", { name: "AI 整理逐字稿", exact: true });
   await expect(summaryTab).toHaveAttribute("aria-selected", "true");
   expect(await transcriptTab.locator("span").evaluate((label) => parseFloat(getComputedStyle(label).fontSize))).toBeGreaterThanOrEqual(12);
   await summaryTab.focus();
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
   await expect(transcriptTab).toBeFocused();
   await expect(summaryTab).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("End");
@@ -4738,4 +4945,61 @@ test("learning transfer keeps missing lineage, permission scope, retry and late 
   await expect(page.getByText(TRANSFER_ORIGINAL_ANSWER, { exact: true })).toHaveCount(0);
   expectTransferReadOnly(recorded, reads);
   await finishTransferEvidence(page, testInfo, "learning-transfer-boundary-final-requests", recorded, reads);
+});
+
+test.describe("UI style presets", () => {
+  const viewports = [
+    { width: 320, height: 844 },
+    { width: 390, height: 844 },
+    { width: 1100, height: 740 },
+    { width: 1440, height: 900 },
+  ];
+
+  for (const style of Object.keys(UI_STYLE_PRESETS)) {
+    for (const viewport of viewports) {
+      test(`${style} keeps the library and course within ${viewport.width}px`, async ({ page }, testInfo) => {
+        await page.setViewportSize(viewport);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const recorded = await mockWorkspace(page);
+        await page.addInitScript((styleId) => localStorage.setItem("vsummary:ui-style", styleId), style);
+
+        const measureSurface = () => page.evaluate(() => {
+          const root = getComputedStyle(document.documentElement);
+          return {
+            accent: root.getPropertyValue("--workspace-accent-color").trim(),
+            bodyScrollWidth: document.body.scrollWidth,
+            canvas: root.getPropertyValue("--canvas").trim(),
+            radius: root.getPropertyValue("--ui-radius-card").trim(),
+            style: document.documentElement.dataset.uiStyle,
+            viewportWidth: window.innerWidth,
+            documentScrollWidth: document.documentElement.scrollWidth,
+          };
+        });
+
+        await page.goto("/");
+        await expect(page.getByRole("button", { name: "打开 ROS 2 集成课程", exact: true })).toBeVisible();
+        const library = await measureSurface();
+        expect(library).toMatchObject({ style, ...UI_STYLE_PRESETS[style] });
+        expect(library.documentScrollWidth).toBeLessThanOrEqual(library.viewportWidth);
+        expect(library.bodyScrollWidth).toBeLessThanOrEqual(library.viewportWidth);
+
+        await page.goto(`/?series=${SERIES_ID}&video=video-1`);
+        await expect(page.getByRole("heading", { name: VIDEO_TITLE, exact: true })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "章节导读", exact: true })).toBeVisible();
+        const course = await measureSurface();
+        expect(course).toMatchObject({ style, ...UI_STYLE_PRESETS[style] });
+        expect(course.documentScrollWidth).toBeLessThanOrEqual(course.viewportWidth);
+        expect(course.bodyScrollWidth).toBeLessThanOrEqual(course.viewportWidth);
+
+        const metrics = { course, library, viewport };
+        await testInfo.attach("responsive theme metrics", { body: JSON.stringify(metrics, null, 2), contentType: "application/json" });
+        await page.screenshot({
+          path: path.resolve(`../../.cache/ui-style-presets/${style}-${viewport.width}.png`),
+          animations: "disabled",
+        });
+        await expect.poll(() => recorded.activeRoutes.size).toBe(0);
+        expectIsolated(recorded);
+      });
+    }
+  }
 });

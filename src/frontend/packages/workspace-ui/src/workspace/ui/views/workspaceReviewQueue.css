@@ -37,6 +37,7 @@
 
 .workspace-review-queue .review-queue-primary {
   border-color: transparent;
+  border-radius: var(--ui-radius-control);
   color: rgb(var(--on-inverse));
   background: rgb(var(--inverse));
 }
@@ -100,8 +101,8 @@
 }
 
 .workspace-review-queue .review-queue-assessment {
-  padding: 3px 7px;
-  border-radius: 5px;
+  padding: 3px 9px;
+  border-radius: var(--ui-radius-pill);
   background: rgb(var(--sunken));
   font-weight: 500;
 }
@@ -111,9 +112,10 @@
   align-items: flex-start;
   gap: 8px;
   margin-top: 14px;
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: rgb(var(--sunken));
+  padding: 12px 14px;
+  border: 1px solid rgb(var(--line-soft));
+  border-radius: var(--ui-radius-panel);
+  background: rgb(var(--sunken) / 0.72);
   color: rgb(var(--subtle));
   font-size: 12px;
   line-height: 1.75;
@@ -144,9 +146,11 @@
 .workspace-review-queue .review-queue-question {
   margin-top: 16px;
   color: rgb(var(--strong));
-  font-size: 18px;
-  font-weight: 500;
-  line-height: 1.6;
+  font-family: var(--font-editorial);
+  font-size: 19px;
+  font-weight: var(--ui-heading-weight);
+  letter-spacing: var(--ui-heading-tracking);
+  line-height: 1.55;
 }
 
 .workspace-review-queue .review-queue-points {

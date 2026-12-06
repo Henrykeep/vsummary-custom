@@ -446,11 +446,15 @@ class BilibiliDownloader:
             if process.stdout is None:
                 raise RuntimeError("无法读取 yt-dlp 输出。")
             recent_output: deque[str] = deque(maxlen=50)
+            last_error = ""
             with watch_process_cancellation(process, lambda: _download_cancel_requested(reporter)) as cancelled:
                 for line in process.stdout:
                     stripped_line = line.rstrip()
                     if stripped_line:
                         recent_output.append(stripped_line)
+                    # A failed video stream may be followed by a long audio download.
+                    if stripped_line.lstrip().startswith("ERROR:"):
+                        last_error = stripped_line
                     if _download_cancel_requested(reporter):
                         process.terminate()
                         raise DownloadCancelled("下载已取消")
@@ -476,15 +480,11 @@ class BilibiliDownloader:
                 if cancelled.is_set():
                     raise DownloadCancelled("下载已取消")
             if process.returncode != 0:
-                diagnostic = next(
-                    (line for line in reversed(recent_output) if line.lstrip().startswith("ERROR:")),
-                    "",
-                )
-                failure = classify_download_error(diagnostic)
+                failure = classify_download_error(last_error)
                 LOGGER.warning(
                     "yt-dlp failure: code=%s diagnostic=%s",
                     getattr(failure, "code", "bilibili_risk_control"),
-                    safe_download_diagnostic(recent_output, returncode=process.returncode),
+                    safe_download_diagnostic((*recent_output, last_error), returncode=process.returncode),
                 )
                 raise failure from RuntimeError(f"yt-dlp 退出码 {process.returncode}")
         except DownloadCancelled:

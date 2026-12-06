@@ -165,4 +165,229 @@ describe("main video player layout contract, not browser pixel geometry", () => 
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 120)); });
     expect(video).toHaveAttribute("controls");
   });
+
+  it("caps Safari < 16 fallback frame height with aspect-ratio so short split panes never clip native controls", () => {
+    const css = readFileSync(
+      new NodeURL("../../src/frontend/packages/workspace-ui/src/workspace/ui/workspaceVideoPlayer.css", import.meta.url),
+      "utf8",
+    );
+    const root = postcss.parse(css);
+    let hasAspectRatioCap = false;
+    let hasStageMaxHeight = false;
+    root.walkAtRules("supports", (outer) => {
+      if (!outer.params.includes("not (width: 1cqw)")) return;
+      outer.walkAtRules("supports", (inner) => {
+        if (!inner.params.includes("aspect-ratio: 16 / 9")) return;
+        inner.walkRules((rule) => {
+          const decls = new Map();
+          rule.walkDecls((decl) => decls.set(decl.prop, decl.value.replace(/\s+/g, "")));
+          if (rule.selector.includes(".workspace-video-stage") && decls.get("max-height") === "calc(100%-var(--player-control-height))") {
+            hasStageMaxHeight = true;
+          }
+          if (rule.selector.includes(".workspace-video-frame")
+            && decls.get("max-height") === "100%"
+            && decls.get("padding-top") === "0"
+            && decls.get("aspect-ratio") === "16/9") {
+            hasAspectRatioCap = true;
+          }
+        });
+      });
+    });
+    expect(hasStageMaxHeight).toBe(true);
+    expect(hasAspectRatioCap).toBe(true);
+  });
+
+  it("infers source type only from explicit container extensions instead of hardcoding video/mp4", () => {
+    const mp4 = render(<WorkspaceVideoPlayer videoSource="/media/lesson.mp4" />);
+    expect(mp4.container.querySelector("source")).toHaveAttribute("type", "video/mp4");
+    mp4.unmount();
+
+    const webm = render(<WorkspaceVideoPlayer videoSource="/media/lesson.webm?v=1" />);
+    expect(webm.container.querySelector("source")).toHaveAttribute("type", "video/webm");
+    webm.unmount();
+
+    const preview = render(<WorkspaceVideoPlayer videoSource="/api/videos/s1/v1/preview" />);
+    expect(preview.container.querySelector("source")).not.toHaveAttribute("type");
+  });
+
+  it("shows calm slow-loading guidance without technical jargon and clears it once media is ready", () => {
+    vi.useFakeTimers();
+    try {
+      const mounted = render(<WorkspaceVideoPlayer videoSource="/api/videos/s1/v1/preview" />);
+      const video = mounted.container.querySelector("video");
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+      act(() => { vi.advanceTimersByTime(550); });
+      const loadingStatus = screen.getByRole("status");
+      expect(loadingStatus).toHaveTextContent("正在加载视频");
+      expect(loadingStatus.textContent).not.toMatch(/readyState|networkState/i);
+
+      act(() => { vi.advanceTimersByTime(6000); });
+      expect(screen.getByRole("status")).toHaveTextContent("当前网络较慢");
+      expect(screen.getByRole("button", { name: "重试加载" })).toBeVisible();
+
+      mediaState.readyState = 3;
+      mediaState.duration = 120;
+      fireEvent.canPlay(video);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("surfaces media error code on failure and refreshes the source URL with a cache-busting parameter on retry", () => {
+    const mounted = render(<WorkspaceVideoPlayer videoSource="/api/videos/s1/v1/preview?token=abc#t=10" />);
+    const initialVideo = mounted.container.querySelector("video");
+    expect(initialVideo.querySelector("source")).toHaveAttribute("src", "/api/videos/s1/v1/preview?token=abc#t=10");
+
+    Object.defineProperty(initialVideo, "error", { configurable: true, value: { code: 4 } });
+    fireEvent.error(initialVideo);
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("当前浏览器暂不支持该视频源或无权访问");
+    expect(alert.textContent).not.toMatch(/readyState|networkState/i);
+    const details = alert.querySelector("details");
+    expect(details).toBeInTheDocument();
+    expect(details).not.toHaveAttribute("open");
+    expect(details).toHaveTextContent("媒体错误码：4");
+
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    const retriedVideo = mounted.container.querySelector("video");
+    expect(retriedVideo).not.toBe(initialVideo);
+    const retriedSrc = retriedVideo.querySelector("source")?.getAttribute("src") ?? "";
+    expect(retriedSrc).toMatch(/^\/api\/videos\/s1\/v1\/preview\?token=abc&reload=\d+#t=10$/);
+  });
+
+  it("restores the prior playback position after error and retry on the remounted video", () => {
+    mediaState.readyState = 1;
+    mediaState.duration = 3038;
+    const mounted = render(<WorkspaceVideoPlayer videoSource="/api/videos/s1/v1/preview" resumeSeconds={1007.45} resumeScopeKey="actor:a" />);
+    const initialVideo = mounted.container.querySelector("video");
+    expect(initialVideo.currentTime).toBe(1007.45);
+
+    Object.defineProperty(initialVideo, "error", { configurable: true, value: { code: 2 } });
+    fireEvent.error(initialVideo);
+
+    mediaState.readyState = 0;
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    const retriedVideo = mounted.container.querySelector("video");
+    expect(retriedVideo).not.toBe(initialVideo);
+    expect(retriedVideo.currentTime).toBe(0);
+
+    mediaState.readyState = 1;
+    fireEvent.loadedMetadata(retriedVideo);
+    expect(retriedVideo.currentTime).toBe(1007.45);
+  });
+
+  it("lets a newer explicit seek override a pending retry position and never carries retry position across lesson or actor changes", () => {
+    mediaState.readyState = 1;
+    mediaState.duration = 3038;
+    const mounted = render(<WorkspaceVideoPlayer videoSource="/api/videos/s1/v1/preview" resumeSeconds={1007.45} resumeScopeKey="actor:a" />);
+    const initialVideo = mounted.container.querySelector("video");
+    expect(initialVideo.currentTime).toBe(1007.45);
+
+    Object.defineProperty(initialVideo, "error", { configurable: true, value: { code: 2 } });
+    fireEvent.error(initialVideo);
+    mediaState.readyState = 0;
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+
+    // 1) Explicit seek takes priority over the saved retry position.
+    mounted.rerender(
+      <WorkspaceVideoPlayer
+        videoSource="/api/videos/s1/v1/preview"
+        resumeSeconds={1007.45}
+        resumeScopeKey="actor:a"
+        playerSeekRequest={{ seconds: 42, requestId: "seek-after-retry" }}
+      />,
+    );
+    const retriedVideo = mounted.container.querySelector("video");
+    mediaState.readyState = 1;
+    fireEvent.loadedMetadata(retriedVideo);
+    expect(retriedVideo.currentTime).toBe(42);
+
+    // 2) Switching lesson clears pending retry position so the new lesson starts at 0.
+    Object.defineProperty(retriedVideo, "error", { configurable: true, value: { code: 2 } });
+    fireEvent.error(retriedVideo);
+    mediaState.readyState = 0;
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    mounted.rerender(<WorkspaceVideoPlayer videoSource="/api/videos/s1/v2/preview" resumeScopeKey="actor:a" />);
+    const nextLessonVideo = mounted.container.querySelector("video");
+    mediaState.readyState = 1;
+    fireEvent.loadedMetadata(nextLessonVideo);
+    expect(nextLessonVideo.currentTime).toBe(0);
+
+    // 3) Switching actor on the same video uses only the new actor's resumeSeconds, never the old actor's retry time.
+    nextLessonVideo.currentTime = 500;
+    fireEvent.timeUpdate(nextLessonVideo);
+    Object.defineProperty(nextLessonVideo, "error", { configurable: true, value: { code: 2 } });
+    fireEvent.error(nextLessonVideo);
+    mediaState.readyState = 0;
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    mounted.rerender(<WorkspaceVideoPlayer videoSource="/api/videos/s1/v2/preview" resumeSeconds={12} resumeScopeKey="actor:b" />);
+    const actorBVideo = mounted.container.querySelector("video");
+    mediaState.readyState = 1;
+    fireEvent.loadedMetadata(actorBVideo);
+    expect(actorBVideo.currentTime).toBe(12);
+  });
+
+  it("preserves explicit seek back to 0s across error and retry instead of reverting to an older resumeSeconds bookmark", () => {
+    mediaState.readyState = 4;
+    mediaState.duration = 3038;
+    const mounted = render(
+      <WorkspaceVideoPlayer videoSource="/api/videos/s1/v1/preview" resumeSeconds={1008.47} resumeScopeKey="actor:a" />,
+    );
+    const initialVideo = mounted.container.querySelector("video");
+    expect(initialVideo.currentTime).toBe(1008.47);
+
+    // User natively seeks back to 0s while loaded, then an error occurs (even if browser resets readyState to 0).
+    initialVideo.currentTime = 0;
+    fireEvent.timeUpdate(initialVideo);
+    Object.defineProperty(initialVideo, "error", { configurable: true, value: { code: 2 } });
+    mediaState.readyState = 0;
+    fireEvent.error(initialVideo);
+
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    const retriedVideo = mounted.container.querySelector("video");
+    expect(retriedVideo).not.toBe(initialVideo);
+    mediaState.readyState = 4;
+    fireEvent.loadedMetadata(retriedVideo);
+    expect(retriedVideo.currentTime).toBe(0);
+  });
+
+  it("switches actors on a retried ready video without remounting or losing the new actor's resume position", () => {
+    mediaState.readyState = 1;
+    mediaState.duration = 3038;
+    const mounted = render(
+      <WorkspaceVideoPlayer videoSource="/api/videos/s1/v1/preview" resumeSeconds={1008.47} resumeScopeKey="actor:a" />,
+    );
+    const initialVideo = mounted.container.querySelector("video");
+    Object.defineProperty(initialVideo, "error", { configurable: true, value: { code: 2 } });
+    fireEvent.error(initialVideo);
+
+    mediaState.readyState = 0;
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    const retriedVideo = mounted.container.querySelector("video");
+    expect(retriedVideo).not.toBe(initialVideo);
+    mediaState.readyState = 4;
+    fireEvent.loadedMetadata(retriedVideo);
+    expect(retriedVideo.currentTime).toBe(1008.47);
+
+    // Switch actor while retried video is already ready: must keep the same video node and seek to actor B's position.
+    mounted.rerender(
+      <WorkspaceVideoPlayer videoSource="/api/videos/s1/v1/preview" resumeSeconds={12} resumeScopeKey="actor:b" />,
+    );
+    const afterActorSwitch = mounted.container.querySelector("video");
+    expect(afterActorSwitch).toBe(retriedVideo);
+    expect(afterActorSwitch.currentTime).toBe(12);
+
+    // Switching to another lesson drops the old retry token on the first render without a stale ?reload= mount.
+    mounted.rerender(
+      <WorkspaceVideoPlayer videoSource="/api/videos/s1/v2/preview" resumeSeconds={0} resumeScopeKey="actor:b" />,
+    );
+    const nextLessonVideo = mounted.container.querySelector("video");
+    expect(nextLessonVideo).not.toBe(retriedVideo);
+    expect(nextLessonVideo.querySelector("source")).toHaveAttribute("src", "/api/videos/s1/v2/preview");
+  });
 });

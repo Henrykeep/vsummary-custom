@@ -5,12 +5,12 @@ import { WorkspaceVideoScopePane } from "./WorkspaceVideoScopePane";
 
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
 import { WorkspaceVideoPlayer } from "./WorkspaceVideoPlayer";
-import { WorkspaceLearningHeader } from "./WorkspaceLearningHeader";
+import { WorkspaceLearningDock, WorkspaceLearningHeader } from "./WorkspaceLearningHeader";
 
 
 
 import { loadWorkspacePresentation, persistWorkspacePresentation, resolveFocusTool } from "./workspacePresentation";
-import { activateStudioPanel, addStudioPanelTab, getVideoStudyPanelPair, getVisibleStudioPanelIds, isVideoStudyReadingTool } from "./workspacePanelNavigation";
+import { activateStudioPanel, addStudioPanelTab, canEqualizeStudioPanels, equalizeStudioPanels, getVideoStudyPanelPair, getVisibleStudioPanelIds, isVideoStudyReadingTool } from "./workspacePanelNavigation";
 import { hasPendingWorkspaceEdits, hasUnsavedWorkspaceEdits } from "./shared/useWorkspaceNavigationGuard";
 
 
@@ -18,7 +18,8 @@ import { WorkspaceConfirmDialog } from "./shared/WorkspaceConfirmDialog";
 import { WorkspaceRenameDialog } from "./shared/WorkspaceRenameDialog";
 import { motion, AnimatePresence } from "framer-motion";
 import { useFocusTrap } from "../../shared/lib/useFocusTrap";
-import { matchesNarrowViewport, useNarrowViewport } from "../../shared/lib/useNarrowViewport";
+import { matchesCompactSplitViewport, matchesNarrowViewport, useCompactSplitViewport, useNarrowViewport, usePhoneViewport } from "../../shared/lib/useNarrowViewport";
+import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
 import { WorkspaceStateBlock } from "./shared/WorkspaceStateBlock";
 import { WorkspaceBackButton } from "./shared/WorkspaceBackButton";
 import { WorkspaceExportMenu } from "./shared/WorkspaceToolHeader";
@@ -132,6 +133,8 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     setSummaryTemplatesByScope((current) => ({ ...current, [summaryTemplateScope]: template }));
   };
   const isNarrow = useNarrowViewport();
+  const isPhone = usePhoneViewport();
+  const isCompactSplit = useCompactSplitViewport();
   const learning = useLearningProgress({ api, storage: state.preferenceStorage ?? host.storage, workspaceId: library?.workspace?.id,
     seriesId: selectedContextType === "video" ? activeSeries?.id : null,
     videoId: selectedContextType === "video" ? selectedVideo?.id : null,
@@ -149,18 +152,22 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     return () => setReaderOwner?.(null);
   }, [readerOwner, setReaderOwner]);
   const [resumeNavigationError, setResumeNavigationError] = useState("");
-  // Phones show one pane at a time: the main area first, the sidebar on demand, and picking a
-  // video hands the screen back to the main area.
-  const [isSidebarOpen, setIsSidebarOpen] = useState(() => !matchesNarrowViewport());
-  useEffect(() => {
-    if (isNarrow && selectedVideo) setIsSidebarOpen(false);
-  }, [isNarrow, selectedVideo?.id]);
-  const studioScope = selectedContextType === "series" ? "series" : "video";
-  const [layoutsByScope, setLayoutsByScope] = useState(() => ({
-    video: loadWorkspaceLayout("video", state.preferenceStorage),
-    series: loadWorkspaceLayout("series", state.preferenceStorage),
-  }));
   const [presentation, setPresentation] = useState(() => loadWorkspacePresentation(state.preferenceStorage));
+  const useOverlaySidebar = isNarrow || (presentation.mode === "split" && isCompactSplit);
+  // Split study gives the two panes the available screen; the course list stays
+  // one click away and can still be opened deliberately.
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => !matchesNarrowViewport()
+    && loadWorkspacePresentation(state.preferenceStorage).mode !== "split");
+  const activeVideoId = selectedContextType === "video" ? selectedVideo?.id ?? null : null;
+  useEffect(() => {
+    if (useOverlaySidebar && activeVideoId) setIsSidebarOpen(false);
+  }, [useOverlaySidebar, activeVideoId]);
+  const studioScope = selectedContextType === "series" ? "series" : "video";
+  const [layoutsByScope, setLayoutsByScope] = useState(() => Object.fromEntries(["video", "series"].map(scope => {
+    const saved = loadWorkspaceLayout(scope, state.preferenceStorage);
+    return [scope, { ...saved, studioLayout: presentation.mode === "split" && saved.studioLayout?.direction === "row"
+      ? equalizeStudioPanels(saved.studioLayout) : saved.studioLayout }];
+  })));
   const readingLayoutStorage = state.preferenceStorage ?? host.storage ?? null;
   const [readingLayout, setReadingLayout] = useReadingLayoutMode(readingLayoutStorage);
   const wideStudioViewport = useWideStudioViewport();
@@ -180,6 +187,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   const focusTool = resolveFocusTool(presentation, studioScope, mediaPreviewEnabled);
   const readingFooterHasProgress = focusMode && selectedContextType === "video" && Boolean(selectedVideo)
     && ((focusTool === "ai-summary" && Boolean(shell.aiSummary)) || (focusTool === "overview" && Boolean(summary)));
+  const splitProgressNeedsAttention = !focusMode && (learning.current?.error || learning.current?.storageError || learning.current?.conflict);
   const savedLayout = layoutsByScope[studioScope];
   const splitLayout = mediaPreviewEnabled ? savedLayout : {...savedLayout, panelTools: {
     ...savedLayout.panelTools,
@@ -199,6 +207,9 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   const [citationReturn, setCitationReturn] = useState(null);
   const [overviewReadingReturn, setOverviewReadingReturn] = useState(null);
   const handledCitationRef = useRef(null);
+  const [pendingCitationSeek, setPendingCitationSeek] = useState(null);
+  const handledCitationSeekRef = useRef(null);
+  const citationSeekRevisionRef = useRef(0);
   const [importModalState, setImportModalState] = useState(null);
   const [utilityDialog, setUtilityDialog] = useState(null);
   const [pendingSavedNavigation, setPendingSavedNavigation] = useState(null);
@@ -333,6 +344,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     onSelectChatSession: chat.selectChatSession,
     onStartNewChat: chat.startNewChat,
     onOpenSeekReference: openChatSeekReference,
+    onOpenCitationSeek: openChatCitationSeekReference,
     onOpenCitationReference: openChatCitationReference,
     onOpenSettings: () => actions.openSettingsPanel("network"),
     onSubmitChat: chat.submit,
@@ -476,6 +488,30 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     return () => document.removeEventListener("keydown", openSearch);
   }, [api, state.settingsPanelOpen, state.usagePageOpen, importModalState, utilityDialog, chatDrawerOpen]);
 
+  useEffect(() => {
+    if (!useOverlaySidebar || !isSidebarOpen) return undefined;
+    const closeSidebarOnEscape = (event) => {
+      if (
+        event.key !== "Escape"
+        || event.defaultPrevented
+        || state.settingsPanelOpen
+        || state.usagePageOpen
+        || chatDrawerOpen
+        || importModalState
+        || utilityDialog
+        || pendingDelete
+        || pendingRename
+        || pendingNavigation
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setIsSidebarOpen(false);
+    };
+    window.addEventListener("keydown", closeSidebarOnEscape);
+    return () => window.removeEventListener("keydown", closeSidebarOnEscape);
+  }, [useOverlaySidebar, isSidebarOpen, state.settingsPanelOpen, state.usagePageOpen, chatDrawerOpen, importModalState, utilityDialog, pendingDelete, pendingRename, pendingNavigation]);
+
   function openSavedContent(candidate, { skipGuard = false, isCurrent = null } = {}) {
     const execute = () => {
       if (isCurrent && !isCurrent()) {
@@ -529,6 +565,9 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
           studioLayout: activateStudioPanel(current[scope].studioLayout, targetPanel) ?? targetPanel,
           panelTools: { ...current[scope].panelTools, [targetPanel]: toolId } } }));
         setFocusedPanel(targetPanel);
+        if (matchesCompactSplitViewport()) {
+          setIsSidebarOpen(false);
+        }
       }
       if (target.videoId) actions.selectVideo(target.seriesId, target.videoId);
       else actions.selectSeries(target.seriesId);
@@ -575,7 +614,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
         const existingPanel = panelIds.find(id => (splitLayout.panelTools[id] ?? getPanelType(id)) === activeTool);
         targetPanel = existingPanel ?? createPanelId(activeTool);
         const studyPair = getVideoStudyPanelPair(splitLayout.studioLayout, splitLayout.panelTools);
-        const target = studyPair && isVideoStudyReadingTool(activeTool) ? studyPair.readingPanelId
+        const target = studyPair && activeTool !== "preview" ? studyPair.readingPanelId
           : panelIds.includes(splitFocusedPanel) ? splitFocusedPanel
           : getVisibleStudioPanelIds(splitLayout.studioLayout)[0] ?? panelIds[0];
         const singlePanel = typeof splitLayout.studioLayout === "string" ? splitLayout.studioLayout : null;
@@ -593,10 +632,11 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
               : singleTool === "preview" ? targetPanel : studioLayout;
             studioLayout = { type: "split", direction: "row", children: [videoPanel, readingPanel] };
           }
-          return { ...current, studioLayout,
+          return { ...current, studioLayout: studioLayout?.direction === "row" ? equalizeStudioPanels(studioLayout) : studioLayout,
             panelTools: existingPanel ? current.panelTools : { ...current.panelTools, [targetPanel]: activeTool } };
         });
         setFocusedPanel(targetPanel);
+        setIsSidebarOpen(false);
       }
       setPresentation((current) => ({ ...current, mode, tools: { ...current.tools, [studioScope]: activeTool } }));
       focusPaneAnchor(targetPanel, "[data-workspace-pane-title]");
@@ -710,21 +750,21 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     } else if (citationScopeKey !== fromScope) setPendingSavedNavigation(null);
   }, [pendingSavedNavigation, citationScopeKey, chat.openCitationReference, focusedPanel]);
 
-  function openReferenceTool(targetTool, referenceSourcePanelId, readingReturn = null) {
+  function openReferenceTool(targetTool, referenceSourcePanelId, readingReturn = null, recordReturn = true) {
     const panelIds = getStudioPanelIds(layout.studioLayout);
     const sourcePanelId = panelIds.includes(referenceSourcePanelId) ? referenceSourcePanelId
       : panelIds.includes(focusedPanel) ? focusedPanel : panelIds[0];
     const sourceTool = sourcePanelId ? layout.panelTools[sourcePanelId] ?? getPanelType(sourcePanelId) : "studio";
     const existingPanelId = panelIds.find((panelId) => (layout.panelTools[panelId] ?? getPanelType(panelId)) === targetTool);
     const targetPanelId = existingPanelId ?? sourcePanelId ?? createPanelId(targetTool);
-    if (sourceTool !== targetTool || chatDrawerOpen) {
+    if (recordReturn && (sourceTool !== targetTool || chatDrawerOpen)) {
       const parent = citationReturn?.identity === navigationIdentity && citationReturn.scope === citationScopeKey
         && citationReturn.targetPanelId === sourcePanelId && citationReturn.targetTool === sourceTool
         && (citationReturn.depth ?? 1) < 4 ? citationReturn : null;
       setCitationReturn({ identity: navigationIdentity, scope: citationScopeKey, targetPanelId, targetTool,
         sourcePanelId: sourcePanelId ?? targetPanelId, sourceTool, replaced: !existingPanelId, drawer: chatDrawerOpen,
         readingReturn: sourceTool === "overview" ? readingReturn : null, parent, depth: (parent?.depth ?? 0) + 1 });
-    }
+    } else if (!recordReturn) setCitationReturn(null);
     setOverviewReadingReturn(null);
     if (focusMode) updateFocusTool(targetTool);
     else setLayout((current) => ({
@@ -746,6 +786,38 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     if (!Number.isFinite(citationFocus.seconds) && !citationFocus.chapterId) return;
     openReferenceTool(studioScope === "series" ? "series-overview" : "overview", citationFocus.sourcePanelId);
   }, [citationFocus, citationScopeKey]);
+
+  useEffect(() => {
+    if (!pendingCitationSeek) return;
+    if (pendingCitationSeek.identity !== navigationIdentity) {
+      setPendingCitationSeek(null);
+      return;
+    }
+    const atOrigin = citationScopeKey === pendingCitationSeek.originScope;
+    const atTarget = citationScopeKey === pendingCitationSeek.targetScope;
+    if (!atOrigin && !atTarget) {
+      setPendingCitationSeek(null);
+      return;
+    }
+    if (!atTarget || handledCitationSeekRef.current === pendingCitationSeek.requestId) return;
+    const availablePreview = tools?.preview?.previewUrl ?? previewUrl;
+    if (tools && (tools.preview?.available === false || !availablePreview)) {
+      setPendingCitationSeek(null);
+      return;
+    }
+    if (!availablePreview) return;
+
+    handledCitationSeekRef.current = pendingCitationSeek.requestId;
+    const { reference, sourcePanelId } = pendingCitationSeek;
+    const { readingReturn, seriesId: _seriesId, videoId: _videoId, ...seekReference } = reference;
+    chat.openSeekReference?.({
+      ...seekReference,
+      seriesId: pendingCitationSeek.seriesId,
+      videoId: pendingCitationSeek.videoId,
+    });
+    openReferenceTool("preview", sourcePanelId, readingReturn, false);
+    setPendingCitationSeek(null);
+  }, [pendingCitationSeek, navigationIdentity, citationScopeKey, tools, previewUrl, chat.openSeekReference]);
 
   useEffect(() => {
     setPlaybackTime(null);
@@ -868,6 +940,43 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     });
   }
 
+  function openChatCitationSeekReference(reference, sourcePanelId = null) {
+    if (!reference || !Number.isFinite(reference.seconds) || reference.seconds < 0 || !mediaPreviewEnabled) return;
+    requestNavigation(() => {
+      const target = findSavedNavigationTarget(library, {
+        seriesId: reference.seriesId || activeSeries?.id,
+        videoId: reference.videoId || selectedVideo?.id,
+      });
+      if (!target?.series?.id || !target?.video?.id || target.video.status === "source_missing"
+        || target.video.sourceType === "audio") return;
+      const isCurrentTarget = selectedContextType === "video" && activeSeries?.id === target.series.id
+        && selectedVideo?.id === target.video.id;
+      if (isCurrentTarget && (tools?.preview?.available === false
+        || !(tools?.preview?.previewUrl ?? previewUrl))) return;
+      const targetScope = `video:${target.series.id}:${target.video.id}`;
+      const requestId = `${++citationSeekRevisionRef.current}-${targetScope}-${reference.seconds}`;
+      setPendingCitationSeek({
+        identity: navigationIdentity,
+        requestId,
+        originScope: citationScopeKey,
+        targetScope,
+        seriesId: target.series.id,
+        videoId: target.video.id,
+        reference: {
+          ...reference,
+          seriesId: target.series.id,
+          videoId: target.video.id,
+        },
+        sourcePanelId,
+      });
+      if (selectedContextType !== "video"
+        || activeSeries?.id !== target.series.id
+        || selectedVideo?.id !== target.video.id) {
+        actions.selectVideo(target.series.id, target.video.id);
+      }
+    });
+  }
+
   function setPanelTool(panelId, toolId) {
     if ((!mediaPreviewEnabled && toolId === 'preview') || !STUDIO_PANEL_TYPES.has(toolId) || !isPanelAllowedForScope(toolId, studioScope)) return;
     if (panelId && (layout.panelTools[panelId] ?? getPanelType(panelId)) === toolId) return;
@@ -898,8 +1007,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   function selectLearningTool(toolId) {
     const visibleLayout = isNarrow ? activateStudioPanel(layout.studioLayout, focusedPanel) : layout.studioLayout;
     const studyPair = focusMode ? null : getVideoStudyPanelPair(visibleLayout, layout.panelTools);
-    const panelId = studyPair && toolId === "preview" ? studyPair.videoPanelId
-      : studyPair && isVideoStudyReadingTool(toolId) ? studyPair.readingPanelId : focusedPanel;
+    const panelId = studyPair ? toolId === "preview" ? studyPair.videoPanelId : studyPair.readingPanelId : focusedPanel;
     if (!focusMode && panelId !== focusedPanel && (layout.panelTools[panelId] ?? getPanelType(panelId)) === toolId) {
       requestNavigation(() => {
         setFocusedPanel(panelId);
@@ -933,6 +1041,9 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
           studioLayout: activateStudioPanel(current.video.studioLayout, targetPanel) ?? targetPanel,
           panelTools: { ...current.video.panelTools, [targetPanel]: targetTool } } }));
         setFocusedPanel(targetPanel);
+        if (matchesCompactSplitViewport()) {
+          setIsSidebarOpen(false);
+        }
       }
       actions.selectVideo(record.series_id, record.video_id);
       if (isNarrow) setIsSidebarOpen(false);
@@ -1109,10 +1220,11 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
             ? { identity: navigationIdentity, seriesId: activeSeries.id, videoId: selectedVideo.id, setId } : null;
         }}
         onDismissMissingPracticeRecord={() => setSelectedPracticeRecordLocation(null)}
+        onOpenCitationSeek={reference => openChatCitationSeekReference(reference, panelId)}
         sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} onOpenPracticeVideo={(videoId) => openVideoTool(videoId, "practice")} embeddedInStudioPanel />;
     }
     if (toolId === "series-overview" || toolId === "series-mindmap") {
-      return <WorkspaceVideoScopePane page={navigationPage} learning={learning.current} sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} onOpenVideoSummary={(videoId) => openVideoTool(videoId, "ai-summary")} embeddedInStudioPanel />;
+      return <WorkspaceVideoScopePane page={navigationPage} learning={learning.current} onOpenCitationSeek={reference => openChatCitationSeekReference(reference, panelId)} sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} onOpenVideoSummary={(videoId) => openVideoTool(videoId, "ai-summary")} embeddedInStudioPanel />;
     }
     const target = readingTarget?.seriesId === activeSeries?.id && readingTarget?.videoId === selectedVideo?.id && readingTarget?.toolId === toolId ? readingTarget : null;
     const returnTarget = overviewReadingReturn?.identity === navigationIdentity && overviewReadingReturn.scope === citationScopeKey
@@ -1137,6 +1249,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
       onOpenReadingReference={reference => openSavedContent(savedReadingMarkNavigation(reference))}
       onOpenSearchSourcePreview={() => openSearchSourcePreview(target)}
       onOpenSeekReference={reference => openChatSeekReference(reference, panelId)}
+      onOpenCitationSeek={reference => openChatCitationSeekReference(reference, panelId)}
       sourcePanelId={panelId} panelToolId={toolId} onPanelSelectTool={(nextTool) => setPanelTool(panelId, nextTool)} embeddedInStudioPanel playbackTime={playbackTime} followOverviewPlayback={followOverviewPlayback} onFollowOverviewPlaybackChange={setFollowOverviewPlayback} />;
   }
 
@@ -1200,7 +1313,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
             <button
               type="button"
               onClick={() => openChatCitationReference({ seconds: Number.isFinite(playbackTime) ? playbackTime : 0 }, panelId)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-accent transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:bg-accent/15"
+              className="workspace-learning-jump-transcript inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-accent transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:hover:bg-accent/15"
             >
               <Captions size={14} aria-hidden="true" />
               查看当前逐字稿
@@ -1217,7 +1330,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
     }
     if (currentSavedContentReturn?.scope === citationScopeKey) {
       const label = { reviews: "复习安排", search: "搜索结果", tasks: "下载与生成任务", marks: "摘录与书签", issues: "练习疑问", evidence: "学习证据" }[currentSavedContentReturn.dialog];
-      return <WorkspaceBackButton onClick={() => requestNavigation(() => openUtilityDialog(currentSavedContentReturn.dialog, true))} label={`返回${label}`} visibleLabel={label} compactLabel={label} variant="breadcrumb" />;
+      return <WorkspaceBackButton onClick={() => requestNavigation(() => openUtilityDialog(currentSavedContentReturn.dialog, true))} label={`返回${label}`} visibleLabel={label} compactLabel={label} variant="breadcrumb" className="workspace-back-button--context-return" />;
     }
     if (citationReturn?.identity === navigationIdentity && citationReturn.scope === citationScopeKey && citationReturn.targetPanelId === panelId
       && citationReturn.targetTool === toolId) {
@@ -1249,7 +1362,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
               && navigationContextRef.current.seriesId === activeSeries?.id && navigationContextRef.current.videoId === selectedVideo?.id });
         }
         setCitationReturn(citationReturn.parent ?? null);
-      })} label={`返回${returnLabel}`} visibleLabel={returnLabel} compactLabel={returnLabel} variant="breadcrumb" />;
+      })} label={`返回${returnLabel}`} visibleLabel={returnLabel} compactLabel={returnLabel} variant="breadcrumb" className="workspace-back-button--context-return" />;
     }
     if (focusMode) return null;
     const parentLabel = studioScope === "series" ? "系列工具" : "视频工具";
@@ -1283,23 +1396,31 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
   }
 
   return (
-    <WorkspaceNavigationScope value={navigationScopeId}><div ref={containerRef} data-workspace-navigation-scope={navigationScopeId} className="workspace-app-shell relative flex h-dvh w-full overflow-hidden bg-canvas text-strong transition-colors">
+    <WorkspaceNavigationScope value={navigationScopeId}><div ref={containerRef} data-workspace-navigation-scope={navigationScopeId} data-workspace-mode={presentation.mode} className="workspace-app-shell relative flex h-dvh w-full overflow-hidden bg-canvas text-strong transition-colors">
       {/* Left Sidebar: the open series' videos. The home page is a full-width grid of series instead. */}
       {activeSeries ? (<>
+      {useOverlaySidebar && isSidebarOpen ? (
+        <div
+          aria-hidden="true"
+          data-workspace-sidebar-backdrop
+          onClick={() => setIsSidebarOpen(false)}
+          className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[2px] transition-opacity"
+        />
+      ) : null}
       <aside
         style={
-          isSidebarOpen && !isNarrow
+          isSidebarOpen && !useOverlaySidebar
             ? { width: `${layout.sidebarWidth}px` }
             : undefined
         }
         className={`workspace-sidebar-surface flex shrink-0 flex-col overflow-hidden bg-canvas ${
-          isNarrow
-            ? `absolute inset-0 z-40 w-full transition-transform duration-300 ease-in-out ${isSidebarOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"}`
+          useOverlaySidebar
+            ? `absolute inset-y-0 left-0 z-40 w-full sm:w-[340px] sm:max-w-[85vw] sm:border-r sm:border-line sm:shadow-[0_18px_60px_rgba(0,0,0,0.18)] transition-transform duration-300 ease-in-out ${isSidebarOpen ? "translate-x-0" : "-translate-x-full pointer-events-none"}`
             : `relative z-10 transition-all duration-300 ease-in-out ${isSidebarOpen ? "opacity-100" : "w-0 opacity-0 m-0"}`
         }`}
         inert={!isSidebarOpen || chatDrawerOpen ? true : undefined}
       >
-        {isNarrow ? (
+        {useOverlaySidebar ? (
           <button
             type="button"
             onClick={() => setIsSidebarOpen(false)}
@@ -1328,9 +1449,12 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
               onEnterLibraryHome={() => requestNavigation(actions.enterLibraryHome)}
               onSelectSeriesContext={() => requestNavigation(() => {
                 actions.selectSeriesContext();
-                if (isNarrow) setIsSidebarOpen(false);
+                if (useOverlaySidebar) setIsSidebarOpen(false);
               })}
-              onSelectVideo={(...args) => requestNavigation(() => actions.selectVideo(...args))}
+              onSelectVideo={(...args) => requestNavigation(() => {
+                actions.selectVideo(...args);
+                if (useOverlaySidebar) setIsSidebarOpen(false);
+              })}
               onGenerateVideo={actions.generateVideo}
               onProcessLinkedVideo={actions.processLinkedVideo}
               processingMode={shell.processingMode}
@@ -1407,7 +1531,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
         </div>
         {sidebarFooter && <div className="shrink-0 border-t border-line/70 px-4 py-3">{sidebarFooter}</div>}
       </aside>
-      {!isNarrow && isSidebarOpen ? (
+      {!useOverlaySidebar && isSidebarOpen ? (
         <div
           role="separator"
           tabIndex={0}
@@ -1498,11 +1622,11 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                   </nav> : null}
                   onSelectVideo={(seriesId, videoId) => {
                     actions.selectVideo(seriesId, videoId);
-                    if (isNarrow) setIsSidebarOpen(false);
+                    if (useOverlaySidebar) setIsSidebarOpen(false);
                   }}
                   onSelectSeries={(seriesId) => {
                     actions.selectSeries(seriesId);
-                    if (isNarrow) setIsSidebarOpen(false);
+                    if (useOverlaySidebar) setIsSidebarOpen(false);
                   }}
                   onAddSeries={() => setImportModalState({ mode: "series" })}
                   onRefreshLibrary={actions.refreshLibrary}
@@ -1525,9 +1649,15 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
             </AnimatePresence>
           ) : isPlaygroundHome ? (
             <div className="flex h-full items-center justify-center p-8"><WorkspaceStateBlock title="选择一个视频开始分析" dashed /></div>
-          ) : <div className="workspace-learning-stage">
-            <div className="workspace-learning-sheet" data-reading-layout={focusMode ? readingLayout : "compact"}>
-              <WorkspaceLearningHeader
+          ) : (
+            <WorkspaceErrorBoundary
+              title="课程页面加载遇到问题"
+              resetKey={`${activeSeries.id}:${selectedVideo?.id ?? ""}:${activeTool}`}
+              onReset={() => actions.enterLibraryHome?.()}
+            >
+            <div className="workspace-learning-stage">
+            <div className="workspace-learning-sheet" data-workspace-mode={presentation.mode} data-reading-layout={focusMode ? readingLayout : "compact"}>
+              {focusMode ? <WorkspaceLearningHeader
                 activeSeries={activeSeries} selectedVideo={selectedVideo} scope={studioScope}
                 mode={presentation.mode} toolId={activeTool} panelId={focusPanelId}
                 progress={selectedContextType === "video"
@@ -1536,7 +1666,8 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                   : null}
                 layoutControl={focusMode ? <WorkspaceReadingLayoutSwitcher value={readingLayout} onChange={setReadingLayout} /> : null}
                 readingLayout={focusMode ? readingLayout : "compact"}
-                showNavigation
+                showNavigation={false}
+                showModes={false}
                 mediaPreviewEnabled={mediaPreviewEnabled}
                 onSelectTool={selectLearningTool}
                 onModeChange={changePresentationMode}
@@ -1550,14 +1681,17 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                       onClick={() => void copyCurrentLocationLink()}
                       aria-label="复制当前学习位置链接"
                       title="复制当前学习位置链接"
-                      className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-subtle transition-colors duration-150 hover:bg-sunken hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                      className="workspace-learning-copy-link inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-subtle transition-colors duration-150 hover:bg-sunken hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                     >
                       {locationCopied ? <Check size={14} strokeWidth={1.7} aria-hidden="true" /> : <Link2 size={14} strokeWidth={1.7} aria-hidden="true" />}
                       <span>{locationCopied ? "已复制" : "复制链接"}</span>
                     </button>
                   </>
                 ) : null}
-              />
+              /> : <h1 className="sr-only">{selectedVideo?.title || activeSeries?.title || "课程学习"}</h1>}
+              {splitProgressNeedsAttention && selectedContextType === "video" ? <div className="workspace-learning-split-progress">
+                <Suspense fallback={null}><WorkspaceLearningProgress variant="inline" learning={learning.current} onReloadContent={actions.retryVideoContent} /></Suspense>
+              </div> : null}
               <ReadingLayoutOutlineContext.Provider value={readingOutlineContextValue}>
               <div className="workspace-learning-body">
                 {focusMode ? (
@@ -1573,6 +1707,7 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                         onSelectTool={selectLearningTool}
                         outlineSlotRef={setStudioOutlineEl}
                         hasOutline={hasStudioOutline}
+                        showTools={false}
                       />
                     ) : null}
                   </>
@@ -1599,10 +1734,23 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
                     </Suspense>
                   </div>
                 )}
+                <WorkspaceLearningDock scope={studioScope} toolId={activeTool} mediaPreviewEnabled={mediaPreviewEnabled}
+                  onSelectTool={selectLearningTool} mode={presentation.mode} onModeChange={changePresentationMode}
+                  storage={state.preferenceStorage ?? host.storage}
+                  progress={!focusMode && !splitProgressNeedsAttention && selectedContextType === "video"
+                    ? <Suspense fallback={null}><WorkspaceLearningProgress variant="inline" learning={learning.current} onReloadContent={actions.retryVideoContent} /></Suspense> : null}
+                  onEqualize={!focusMode && canEqualizeStudioPanels(layout.studioLayout)
+                    ? () => {
+                      const equalize = () => setLayout(current => ({ ...current, studioLayout: equalizeStudioPanels(current.studioLayout) }));
+                      if (layout.studioLayout.direction === "row") equalize();
+                      else requestNavigation(equalize);
+                    } : null} />
               </div>
               </ReadingLayoutOutlineContext.Provider>
             </div>
-          </div>}
+          </div>
+          </WorkspaceErrorBoundary>
+          )}
 
           {/* Loading Overlay when generating AI Summary */}
           <AnimatePresence>
@@ -1633,71 +1781,71 @@ export function WorkspacePage({ page, panels = {}, toolbarExtras = null, toolbar
             setPendingNavigation(null);
           }}
         />
-
-        {/* Settings Overlay */}
-        <AnimatePresence>
-          {state.settingsPanelOpen && SettingsPanel && (
-            <motion.div
-              ref={settingsModalRef}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              role="dialog"
-              aria-modal="true"
-              aria-label="界面设置"
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.defaultPrevented && isTopmostSettings()) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  actions.closeSettingsPanel();
-                }
-              }}
-              style={{ zIndex: settingsLayer }}
-              className="absolute inset-0 z-50 bg-black/20 backdrop-blur-md flex justify-center items-center p-4 md:p-8"
-            >
-              <Suspense fallback={<WorkspaceModalLoadingState />}>
-                <SettingsPanel page={page} />
-              </Suspense>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Usage Overlay */}
-        <AnimatePresence>
-          {state.usagePageOpen && UsagePanel && (
-            <motion.div
-              ref={usageModalRef}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              role="dialog"
-              aria-modal="true"
-              aria-label="API 用量统计"
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.defaultPrevented && isTopmostUsage()) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  actions.closeUsagePage();
-                }
-              }}
-              style={{ zIndex: usageLayer }}
-              className="absolute inset-0 z-50 bg-black/20 backdrop-blur-md flex justify-center items-center p-4 md:p-8"
-            >
-              <Suspense fallback={<WorkspaceModalLoadingState />}>
-                <UsagePanel page={page} />
-              </Suspense>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </main>
+
+      {/* Settings Overlay */}
+      <AnimatePresence>
+        {state.settingsPanelOpen && SettingsPanel && (
+          <motion.div
+            ref={settingsModalRef}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="界面设置"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.defaultPrevented && isTopmostSettings()) {
+                event.preventDefault();
+                event.stopPropagation();
+                actions.closeSettingsPanel();
+              }
+            }}
+            style={{ zIndex: settingsLayer }}
+            className="fixed inset-0 z-50 bg-black/20 backdrop-blur-md flex justify-center items-center p-4 md:p-8"
+          >
+            <Suspense fallback={<WorkspaceModalLoadingState />}>
+              <SettingsPanel page={page} />
+            </Suspense>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Usage Overlay */}
+      <AnimatePresence>
+        {state.usagePageOpen && UsagePanel && (
+          <motion.div
+            ref={usageModalRef}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="API 用量统计"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.defaultPrevented && isTopmostUsage()) {
+                event.preventDefault();
+                event.stopPropagation();
+                actions.closeUsagePage();
+              }
+            }}
+            style={{ zIndex: usageLayer }}
+            className="fixed inset-0 z-50 bg-black/20 backdrop-blur-md flex justify-center items-center p-4 md:p-8"
+          >
+            <Suspense fallback={<WorkspaceModalLoadingState />}>
+              <UsagePanel page={page} />
+            </Suspense>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {chatScopeActive && (chatDrawerOpen || chatDrawerMounted) ? <Suspense fallback={null}><ChatDrawer
         isOpen={chat.drawerOpen}
         onClose={chat.closeDrawer}
         restoreFocusRef={chatDrawerTriggerRef}
-        fullWidth={isNarrow}
+        fullWidth={isPhone}
         width={layout.chatDrawerWidth}
         onWidthChange={updateChatDrawerWidth}
         {...chatPanelProps}

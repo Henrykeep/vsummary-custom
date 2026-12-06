@@ -10,9 +10,12 @@
   align-items: center;
   gap: 10px;
   min-height: 48px;
-  margin-block: -10px -8px;
-  padding-block: 4px;
-  background: rgb(var(--surface));
+  margin-block: -10px 4px;
+  padding-block: 6px 8px;
+  border-bottom: 1px solid rgb(var(--line-soft));
+  background: rgb(var(--surface) / 0.88);
+  backdrop-filter: var(--ui-toolbar-blur);
+  -webkit-backdrop-filter: var(--ui-toolbar-blur);
 }
 
 .workspace-knowledge-directory-label {
@@ -28,14 +31,14 @@
 
 .workspace-knowledge-directory-select > button {
   min-height: 40px;
-  border-radius: 6px;
-  padding: 8px 10px;
+  border-radius: var(--ui-radius-control);
+  padding: 8px 12px;
   font-size: 13px;
 }
 
 .workspace-knowledge-directory-menu [role="option"] {
   min-height: 40px;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
 }
 
 .workspace-knowledge-directory-menu [role="option"] .truncate {
@@ -60,9 +63,10 @@
 .workspace-knowledge-card .workspace-knowledge-copy {
   min-height: 40px;
   margin-right: -8px;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
   background: transparent;
   font-weight: 500;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .workspace-knowledge-card .workspace-knowledge-copy:hover {
@@ -75,17 +79,23 @@
 }
 
 .workspace-knowledge-title {
+  font-family: var(--font-editorial);
+  font-weight: var(--ui-heading-weight);
+  letter-spacing: var(--ui-heading-tracking);
   text-wrap: pretty;
 }
 
 .workspace-knowledge-summary {
   margin-top: 14px;
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: rgb(var(--sunken) / 0.75);
+  padding: 13px 16px;
+  border: 1px solid rgb(var(--line-soft));
+  border-left: 3px solid rgb(var(--workspace-accent-color) / 0.65);
+  border-radius: var(--ui-radius-control);
+  background: rgb(var(--sunken) / 0.65);
   color: rgb(var(--strong));
   font-size: 14px;
   font-weight: 500;
+  line-height: 1.65;
 }
 
 .workspace-knowledge-details {

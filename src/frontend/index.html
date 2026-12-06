@@ -4,6 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>cookie</title>
+    <script>
+      (function () {
+        try {
+          var s = localStorage.getItem("vsummary:ui-style");
+          document.documentElement.dataset.uiStyle =
+            s === "ios" || s === "openai" || s === "studio" || s === "claude" ? s : "claude";
+        } catch (e) {
+          document.documentElement.dataset.uiStyle = "claude";
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -132,9 +132,13 @@ class ExplicitTemplateHandlerTests(unittest.IsolatedAsyncioTestCase):
                 if template is not None:
                     payload["ai_summary_template"] = template
                 claim = SimpleNamespace(request_payload=payload, resource_id="video", id="old-job", worker_id="worker", lease_token="lease")
-                handler = self.handler("run_agent_video_job", {"workspace": workspace, "resolved_generator": generator})
+                jobs = Mock(checkpoint_job_id_for=Mock(return_value="checkpoint-job"))
+                handler = self.handler("run_agent_video_job", {"workspace": workspace, "resolved_generator": generator,
+                    "job_repository": jobs})
                 await handler(claim, Mock())
                 arguments = generator.run.call_args.kwargs
+                jobs.checkpoint_job_id_for.assert_called_once_with(claim)
+                self.assertEqual(arguments["checkpoint_job_id"], "checkpoint-job")
                 if template is None:
                     self.assertNotIn("ai_summary_template", arguments)
                 else:

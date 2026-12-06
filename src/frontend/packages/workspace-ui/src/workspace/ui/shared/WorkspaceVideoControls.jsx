@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Gauge, RotateCcw, RotateCw } from "lucide-react";
+import { Check, Gauge, Pause, Play, RotateCcw, RotateCw } from "lucide-react";
 import { WorkspaceOverflowMenu } from "./WorkspaceOverflowMenu";
 import "./workspaceVideoControls.css";
 
@@ -10,11 +10,13 @@ const formatRate = rate => `${Number(rate.toFixed(2))}×`;
 export function WorkspaceVideoControls({ videoRef, mediaSource, playbackRate, onPlaybackRateChange, onSeek }) {
   const [rate, setRate] = useState(validRate(playbackRate) ? playbackRate : 1);
   const [ready, setReady] = useState(false);
+  const [playing, setPlaying] = useState(false);
   const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const controlsRef = useRef(null);
   const preferredRate = useRef(rate);
   const applyingRate = useRef(false);
+  const playAttemptRef = useRef(0);
   const callbacks = useRef({ onPlaybackRateChange, onSeek });
   callbacks.current = { onPlaybackRateChange, onSeek };
 
@@ -46,31 +48,43 @@ export function WorkspaceVideoControls({ videoRef, mediaSource, playbackRate, on
   }
 
   useEffect(() => {
+    playAttemptRef.current += 1;
     const video = videoRef.current;
     setMenuOpen(false);
     setError("");
-    if (!video) { setReady(false); return undefined; }
+    if (!video) { setReady(false); setPlaying(false); return undefined; }
     const updateReady = () => setReady(video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 0 && !video.error);
+    const updatePlaying = () => setPlaying(Boolean(!video.paused && !video.ended));
     const syncRate = () => {
       if (applyingRate.current || video.readyState < 1 || !validRate(video.playbackRate)) return;
       preferredRate.current = video.playbackRate;
       setRate(video.playbackRate);
       callbacks.current.onPlaybackRateChange?.(video.playbackRate);
     };
-    const loaded = () => { applyRate(video, preferredRate.current); updateReady(); };
+    const loaded = () => { applyRate(video, preferredRate.current); updateReady(); updatePlaying(); };
+    const handleEmptied = () => { updateReady(); updatePlaying(); };
+    const handleError = () => { updateReady(); updatePlaying(); };
     applyRate(video, preferredRate.current);
     updateReady();
+    updatePlaying();
     video.addEventListener("ratechange", syncRate);
     video.addEventListener("loadedmetadata", loaded);
     video.addEventListener("durationchange", updateReady);
-    video.addEventListener("emptied", updateReady);
-    video.addEventListener("error", updateReady);
+    video.addEventListener("emptied", handleEmptied);
+    video.addEventListener("error", handleError);
+    video.addEventListener("play", updatePlaying);
+    video.addEventListener("pause", updatePlaying);
+    video.addEventListener("ended", updatePlaying);
     return () => {
+      playAttemptRef.current += 1;
       video.removeEventListener("ratechange", syncRate);
       video.removeEventListener("loadedmetadata", loaded);
       video.removeEventListener("durationchange", updateReady);
-      video.removeEventListener("emptied", updateReady);
-      video.removeEventListener("error", updateReady);
+      video.removeEventListener("emptied", handleEmptied);
+      video.removeEventListener("error", handleError);
+      video.removeEventListener("play", updatePlaying);
+      video.removeEventListener("pause", updatePlaying);
+      video.removeEventListener("ended", updatePlaying);
     };
   }, [videoRef, mediaSource]);
 
@@ -82,6 +96,46 @@ export function WorkspaceVideoControls({ videoRef, mediaSource, playbackRate, on
     if (applyRate(videoRef.current, nextRate)) callbacks.current.onPlaybackRateChange?.(nextRate);
     setMenuOpen(false);
     controlsRef.current?.querySelector(".workspace-video-rate-trigger")?.focus();
+  }
+
+  function togglePlayback() {
+    const video = videoRef.current;
+    if (!video) return;
+    const attemptId = ++playAttemptRef.current;
+    if (!video.paused && !video.ended) {
+      video.pause();
+      setPlaying(false);
+      return;
+    }
+    setError("");
+    try {
+      const promise = video.play?.();
+      if (promise && typeof promise.then === "function") {
+        promise.then(
+          () => {
+            if (playAttemptRef.current !== attemptId || videoRef.current !== video) return;
+            setPlaying(!video.paused && !video.ended);
+          },
+          (failure) => {
+            if (playAttemptRef.current !== attemptId || videoRef.current !== video) return;
+            if (failure?.name === "AbortError") return;
+            setPlaying(false);
+            setError(
+              failure?.name === "NotAllowedError"
+                ? "浏览器拦截了播放，请点击视频画面中的播放按钮。"
+                : "当前视频暂时无法起播，请稍候或点击重试加载。",
+            );
+          },
+        );
+      } else {
+        setPlaying(!video.paused && !video.ended);
+      }
+    } catch (failure) {
+      if (failure?.name !== "AbortError") {
+        setPlaying(false);
+        setError("当前视频暂时无法起播，请稍候或点击重试加载。");
+      }
+    }
   }
 
   function jump(offset) {
@@ -100,6 +154,17 @@ export function WorkspaceVideoControls({ videoRef, mediaSource, playbackRate, on
   return <div ref={controlsRef} className="workspace-video-controls">
     <div className="workspace-video-controls-row" role="group" aria-label="看课播放控制">
       <div className="workspace-video-step-controls">
+        <button
+          type="button"
+          className="workspace-video-play-toggle"
+          onClick={togglePlayback}
+          aria-label={playing ? "暂停视频" : "播放视频"}
+          aria-pressed={playing}
+          title={playing ? "暂停视频" : "播放视频"}
+        >
+          {playing ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+          <span>{playing ? "暂停" : "播放"}</span>
+        </button>
         <button type="button" disabled={!ready} onClick={() => jump(-10)} aria-label="后退 10 秒" title="后退 10 秒，保持当前播放状态"><RotateCcw size={15} aria-hidden="true" /><span>10 秒</span></button>
         <button type="button" disabled={!ready} onClick={() => jump(10)} aria-label="前进 10 秒" title="前进 10 秒，保持当前播放状态"><RotateCw size={15} aria-hidden="true" /><span>10 秒</span></button>
       </div>

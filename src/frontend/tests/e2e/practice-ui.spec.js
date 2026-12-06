@@ -612,6 +612,91 @@ test("dark compact view and stale-source warning remain readable", async ({ page
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+for (const width of [390, 1440]) {
+  test(`failed 0-question practice set renders clear recovery without 0/0 progress at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/practice-fixture.html?mode=failed");
+    await expect(page.getByRole("heading", { name: "出题未完成", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "练习导航", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("alert")).toContainText("选择题独立复核未通过");
+    await expect(page.getByRole("heading", { name: "这组练习未能成功生成题目", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.getByRole("button", { name: "调整设置并重新出题", exact: true }).click();
+    await expect(page.getByRole("region", { name: "出题设置", exact: true })).toBeVisible();
+    await page.getByRole("combobox", { name: "选择练习记录", exact: true }).selectOption("set-2");
+    await expect(page.getByRole("heading", { name: "试着讲清楚", exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "第 1 题的回答", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.practiceFixture.generationRequests.length + window.practiceFixture.submissions.length)).toBe(0);
+  });
+}
+
+for (const scenario of [
+  { mode: "first-failed", statusKind: "alert", message: "模型校验未通过，未保存题目", count: "7" },
+  { mode: "first-cancelled", statusKind: "status", message: "这次出题已取消", count: "6" },
+]) {
+  test(`first-time ${scenario.mode} generation clears pending lock, preserves settings, and retries cleanly`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await page.goto(`/practice-fixture.html?mode=${scenario.mode}`);
+    const settings = page.getByRole("region", { name: "出题设置", exact: true });
+    await expect(settings).toBeVisible();
+    await settings.getByRole("combobox", { name: "题数", exact: true }).selectOption(scenario.count);
+    const generate = settings.getByRole("button", { name: "生成练习题", exact: true });
+    await generate.click();
+
+    if (scenario.statusKind === "alert") {
+      await expect(page.getByRole("alert")).toContainText(scenario.message);
+    } else {
+      await expect(page.getByRole("status").filter({ hasText: scenario.message })).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    }
+    await expect(page.getByRole("status", { name: "恢复已提交结果", exact: true })).toHaveCount(0);
+    await expect(settings).toBeVisible();
+    await expect(settings.getByRole("combobox", { name: "题数", exact: true })).toHaveValue(scenario.count);
+    await expect(generate).toBeEnabled();
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("vsummary.practice.pending")))).toEqual([]);
+
+    await generate.click();
+    await expect(page.getByRole("heading", { name: "试着讲清楚", exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "第 1 题的回答", exact: true })).toBeVisible();
+    await expect(page.getByText("为什么 ROS 2 不再依赖中心化的 Master？这会怎样改变节点之间的通信？", { exact: true })).toBeVisible();
+    const requests = await page.evaluate(() => window.practiceFixture.generationRequests);
+    expect(requests).toHaveLength(2);
+    expect(requests[0].request_id).not.toBe(requests[1].request_id);
+    expect(requests[1].question_count).toBe(Number(scenario.count));
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("vsummary.practice.pending")))).toEqual([]);
+  });
+}
+
+test("cancelled generation with no persisted set does not mis-select an older set and retries into the new set", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto("/practice-fixture.html?mode=cancelled-with-older");
+  await expect(page.getByText("传感器数据允许丢帧时，该如何选择 QoS？", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "换题练习", exact: true }).click();
+  const settings = page.getByRole("region", { name: "出题设置", exact: true });
+  await expect(settings).toBeVisible();
+  await settings.getByRole("combobox", { name: "题数", exact: true }).selectOption("6");
+  const generate = settings.getByRole("button", { name: "生成一组新题", exact: true });
+  await generate.click();
+
+  await expect(page.getByRole("status").filter({ hasText: "这次出题已取消" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "恢复已提交结果", exact: true })).toHaveCount(0);
+  await expect(settings).toBeVisible();
+  await expect(settings.getByRole("combobox", { name: "题数", exact: true })).toHaveValue("6");
+  await expect(page.getByRole("combobox", { name: "选择练习记录", exact: true })).toHaveValue("set-2");
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("vsummary.practice.pending")))).toEqual([]);
+
+  await generate.click();
+  await expect(page.getByRole("heading", { name: "试着讲清楚", exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "选择练习记录", exact: true })).toHaveValue("set-1");
+  await expect(page.getByText("为什么 ROS 2 不再依赖中心化的 Master？这会怎样改变节点之间的通信？", { exact: true })).toBeVisible();
+  const requests = await page.evaluate(() => window.practiceFixture.generationRequests);
+  expect(requests).toHaveLength(2);
+  expect(requests[0].request_id).not.toBe(requests[1].request_id);
+  expect(requests[1].question_count).toBe(6);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("vsummary.practice.pending")))).toEqual([]);
+});
+
 for (const width of [390, 1024]) {
   test(`storage placement and explicit cleanup preview ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 950 });

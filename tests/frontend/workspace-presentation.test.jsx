@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WorkspaceLearningHeader, WorkspaceLearningNavigation } from "@workspace/workspace/ui/WorkspaceLearningHeader";
+import { WorkspaceLearningDock, WorkspaceLearningHeader, WorkspaceLearningNavigation } from "@workspace/workspace/ui/WorkspaceLearningHeader";
 import { loadWorkspacePresentation, normalizeWorkspacePresentation, persistWorkspacePresentation, resolveFocusTool, WORKSPACE_PRESENTATION_KEY } from "@workspace/workspace/ui/workspacePresentation";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -128,7 +128,42 @@ describe("learning navigation", () => {
     expect(screen.getByRole("tab", { name: "学习检验" })).toHaveFocus();
     expect(summary).toHaveAttribute("aria-selected", "true");
     expect(onSelectTool).not.toHaveBeenCalled();
-    expect(window.matchMedia).toHaveBeenCalledWith("(max-width: 1023px)");
+    expect(window.matchMedia).toHaveBeenCalledWith("(max-width: 639px)");
+  });
+
+  it("keeps direct tools and layout switches reachable when the dock collapses", () => {
+    const onSelectTool = vi.fn();
+    const onModeChange = vi.fn();
+    const onEqualize = vi.fn();
+    const storage = { getItem: vi.fn(() => null), setItem: vi.fn() };
+    const { container } = render(<WorkspaceLearningDock scope="video" toolId="ai-summary" mediaPreviewEnabled
+      onSelectTool={onSelectTool} mode="split" onModeChange={onModeChange} onEqualize={onEqualize} storage={storage} />);
+    const navigation = screen.getByRole("tablist", { name: "本课学习功能" });
+    expect(navigation).toHaveAttribute("aria-orientation", "vertical");
+    const collapse = screen.getByRole("button", { name: "折叠学习导航" });
+    expect(collapse).toHaveAttribute("aria-controls", navigation.id);
+    collapse.focus();
+    fireEvent.click(collapse);
+    expect(screen.getByRole("button", { name: "展开学习导航" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "展开学习导航" })).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".workspace-learning-dock")).toHaveClass("is-collapsed");
+    expect(screen.getAllByRole("tab")).toHaveLength(9);
+    fireEvent.click(screen.getByRole("tab", { name: "思维导图" }));
+    expect(onSelectTool).toHaveBeenCalledExactlyOnceWith("mindmap");
+    fireEvent.click(screen.getByRole("button", { name: "左右等分" }));
+    expect(onEqualize).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "专注学习" }));
+    expect(onModeChange).toHaveBeenCalledExactlyOnceWith("focus");
+    expect(storage.setItem).toHaveBeenCalledWith("video-include.learning-dock-collapsed", "true");
+  });
+
+  it("restores a collapsed dock and tolerates unavailable preference storage", () => {
+    const storage = { getItem: () => "true", setItem: () => { throw new Error("denied"); } };
+    render(<WorkspaceLearningDock scope="video" toolId="ai-summary" mediaPreviewEnabled storage={storage} />);
+    expect(screen.getByRole("button", { name: "展开学习导航" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "展开学习导航" }));
+    expect(screen.getByRole("button", { name: "折叠学习导航" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("tab")).toHaveLength(9);
   });
 
   it("keeps full long lesson titles separate from export and layout controls", () => {

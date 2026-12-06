@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspacePage } from "@workspace/workspace/ui/WorkspacePage";
 
 const runtime = vi.hoisted(() => ({ host: { features: { mediaPreview: true } }, api: { resourceUrl: (value) => value } }));
-const calls = vi.hoisted(() => ({ seek: vi.fn(), citation: vi.fn(), node: vi.fn(), select: vi.fn() }));
+const calls = vi.hoisted(() => ({ seek: vi.fn(), citation: vi.fn(), node: vi.fn(), select: vi.fn(), events: [] }));
 vi.mock("@workspace/runtime/WorkspaceProvider", () => ({ useWorkspaceRuntime: () => runtime }));
 vi.mock("@workspace/workspace/ui/WorkspaceLibraryPanel", () => ({
   WorkspaceLibraryPanel: ({ activeSeries, onSelectVideo }) => <div>来源
@@ -12,7 +12,7 @@ vi.mock("@workspace/workspace/ui/WorkspaceLibraryPanel", () => ({
   </div>,
 }));
 vi.mock("@workspace/workspace/ui/WorkspaceVideoScopePane", () => ({
-  WorkspaceVideoScopePane: ({ page, sourcePanelId, panelToolId, onOpenSeekReference, readingReturn, onReadingReturnConsumed }) => {
+  WorkspaceVideoScopePane: ({ page, sourcePanelId, panelToolId, onOpenSeekReference, onOpenCitationSeek, readingReturn, onReadingReturnConsumed }) => {
     const [dirty, setDirty] = useState(false);
     return <div data-testid={`tool-${sourcePanelId}`} data-workspace-unsaved-edits={dirty ? "true" : undefined}>
       <p>内容：{panelToolId}</p>
@@ -21,6 +21,11 @@ vi.mock("@workspace/workspace/ui/WorkspaceVideoScopePane", () => ({
       <button onClick={() => page.chat.openCitationReference({ seconds: 42, sourcePanelId })}>引用-{sourcePanelId}</button>
       {onOpenSeekReference ? <button onClick={() => onOpenSeekReference({ videoId: "video", seconds: 7.94, endSeconds: 11.8, chapterTitle: "原文片段",
         ...(page.shell.testSourceReturn ? { readingReturn: page.shell.testSourceReturn } : {}) })}>回听-{sourcePanelId}</button> : null}
+      {onOpenCitationSeek ? <button onClick={() => onOpenCitationSeek(page.shell.testCitationSeekReference
+        ?? { videoId: page.shell.selectedVideo?.id, seconds: 7.94, endSeconds: 11.8, chapterTitle: "脚标片段" })}>脚标-{sourcePanelId}</button> : null}
+      <button onClick={() => page.actions.selectVideo("series", "second")}>切到第二个视频</button>
+      <button onClick={() => page.actions.selectVideo("series", "third")}>切到第三个视频</button>
+      {page.shell.loadCitationTools ? <button onClick={page.shell.loadCitationTools}>加载视频工具</button> : null}
       {readingReturn ? <button data-testid={`return-${sourcePanelId}`} onClick={() => onReadingReturnConsumed(readingReturn)}>{readingReturn.chapterId}:{readingReturn.segmentIndex}</button> : null}
     </div>;
   },
@@ -35,7 +40,13 @@ vi.mock("@workspace/workspace/ui/WorkspaceVideoPlayer", () => ({
   </div>,
 }));
 vi.mock("@workspace/workspace/ui/WorkspaceChatPanel", () => ({
-  WorkspaceChatPanel: ({ onOpenSeekReference }) => <button onClick={() => onOpenSeekReference({ seconds: 42 })}>对话定位视频</button>,
+  WorkspaceChatPanel: ({ onOpenSeekReference, onOpenCitationSeek }) => {
+    const citationSeek = onOpenCitationSeek ?? onOpenSeekReference;
+    return <>
+      <button onClick={() => onOpenSeekReference({ seconds: 42 })}>对话定位视频</button>
+      {citationSeek ? <button onClick={() => citationSeek({ seconds: 43 })}>对话脚标定位</button> : null}
+    </>;
+  },
   WorkspaceChatSessionManager: () => null,
 }));
 vi.mock("@workspace/workspace/ui/ChatDrawer", () => ({
@@ -50,23 +61,42 @@ function memoryStorage(layout, mode = "focus", tool = "ai-chat") {
   return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
 }
 
-function PageHarness({ storage, drawer = false, previewUrl = "/media/video.mp4", previewAvailable = true, sourceSummary, sourceReturn }) {
+function PageHarness({ storage, drawer = false, previewUrl = "/media/video.mp4", toolsPreviewUrl = previewUrl, previewAvailable = true, sourceSummary, sourceReturn,
+  citationSeekReference = null, extraSeries = [], deferCitationTools = false }) {
   const [drawerOpen, setDrawerOpen] = useState(drawer);
   const [citationFocus, setCitationFocus] = useState(null);
   const [playerSeekRequest, setPlayerSeekRequest] = useState(null);
+  const [selectedSeriesId, setSelectedSeriesId] = useState("series");
   const [selectedVideoId, setSelectedVideoId] = useState("video");
-  const videos = [{ id: "video", title: "第一课", processed: true }, { id: "second", title: "第二课", processed: true }];
-  const video = videos.find((candidate) => candidate.id === selectedVideoId);
+  const [toolsReady, setToolsReady] = useState(!deferCitationTools);
+  const videos = [
+    { id: "video", title: "第一课", processed: true },
+    { id: "second", title: "第二课", processed: true },
+    { id: "third", title: "第三课", processed: true },
+  ];
   const series = { id: "series", title: "课程", videos };
+  const seriesList = [series, ...extraSeries];
+  const activeSeries = seriesList.find((candidate) => candidate.id === selectedSeriesId) ?? series;
+  const video = activeSeries.videos.find((candidate) => candidate.id === selectedVideoId) ?? activeSeries.videos[0];
   const page = {
-    shell: { state: { preferenceStorage: storage }, ui: {}, tools: { overview: { generated: true }, preview: { previewUrl, available: previewAvailable } },
-      library: { series: [series] }, activeSeries: series, selectedVideo: video, selectedContextType: "video", previewUrl, citationFocus, playerSeekRequest,
-      summary: sourceSummary, testSourceReturn: sourceReturn },
+    shell: { state: { preferenceStorage: storage }, ui: {}, tools: toolsReady ? { overview: { generated: true }, preview: { previewUrl: toolsPreviewUrl, available: previewAvailable } } : null,
+      library: { series: seriesList }, activeSeries, selectedVideo: video, selectedContextType: "video", previewUrl, citationFocus, playerSeekRequest,
+      summary: sourceSummary, testSourceReturn: sourceReturn, testCitationSeekReference: citationSeekReference,
+      loadCitationTools: deferCitationTools && !toolsReady ? () => setToolsReady(true) : null },
     generation: {},
     chat: { drawerOpen, messages: [], sessions: [], openDrawer: () => setDrawerOpen(true), closeDrawer: () => setDrawerOpen(false),
-      openSeekReference: (reference) => { calls.seek(reference); setPlayerSeekRequest({ ...reference }); },
+      openSeekReference: (reference) => {
+        calls.seek(reference);
+        calls.events.push(["seek", reference]);
+        setPlayerSeekRequest({ ...reference });
+      },
       openCitationReference: (reference) => { calls.citation(reference); setCitationFocus({ ...reference }); } },
-    actions: { selectVideo: (seriesId, videoId) => { calls.select(seriesId, videoId); setSelectedVideoId(videoId); },
+    actions: { selectVideo: (seriesId, videoId) => {
+      calls.select(seriesId, videoId);
+      calls.events.push(["select", seriesId, videoId]);
+      setSelectedSeriesId(seriesId);
+      setSelectedVideoId(videoId);
+    },
       focusNode: (node, sourcePanelId) => { calls.node(node, sourcePanelId); setCitationFocus({ seconds: node.start_seconds, sourcePanelId }); } },
   };
   return <WorkspacePage page={page} />;
@@ -74,6 +104,7 @@ function PageHarness({ storage, drawer = false, previewUrl = "/media/video.mp4",
 
 beforeEach(() => {
   vi.clearAllMocks();
+  calls.events.length = 0;
   runtime.host.features.mediaPreview = true;
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -105,9 +136,9 @@ describe("shared workspace navigation", () => {
     expect(screen.getByRole("button", { name: "收起视频列表" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("separator", { name: "调整来源列表宽度" })).toBeInTheDocument();
     const navigation = screen.getByRole("tablist", { name: "本课学习功能" });
-    expect(navigation).toHaveAttribute("aria-orientation", "horizontal");
-    expect(container.querySelector(".workspace-learning-header")).toContainElement(navigation);
-    expect(container.querySelector(".workspace-learning-rail")).not.toBeInTheDocument();
+    expect(navigation).toHaveAttribute("aria-orientation", "vertical");
+    expect(container.querySelector(".workspace-learning-header")).not.toContainElement(navigation);
+    expect(container.querySelector(".workspace-learning-dock")).toContainElement(navigation);
     expect(within(navigation).getAllByRole("tab").map((tab) => tab.getAttribute("aria-label")))
       .toEqual(["AI 概括", "AI 整理逐字稿", "思维导图", "学习检验", "笔记", "知识卡片", "AI 对话", "视频预览", "视频工具"]);
     expect(screen.queryByRole("button", { name: "更多学习工具" })).not.toBeInTheDocument();
@@ -146,9 +177,10 @@ describe("shared workspace navigation", () => {
     const layout = { type: "split", direction: "row", children: ["practice::one", "notes::two"] };
     const storage = memoryStorage(layout, "split", "practice");
     const { container } = render(<PageHarness storage={storage} />);
-    expect(screen.getByRole("tablist", { name: "本课学习功能" })).toHaveAttribute("aria-orientation", "horizontal");
+    expect(screen.getByRole("tablist", { name: "本课学习功能" })).toHaveAttribute("aria-orientation", "vertical");
     expect(screen.getAllByRole("tab")).toHaveLength(9);
-    expect(container.querySelector(".workspace-learning-rail")).not.toBeInTheDocument();
+    expect(container.querySelector(".workspace-learning-dock")).toBeInTheDocument();
+    expect(container.querySelector(".workspace-learning-header")).not.toBeInTheDocument();
     expect(await screen.findByTestId("tool-practice::one")).toBeVisible();
     expect(screen.getByLabelText("笔记-notes::two")).toBeVisible();
     expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual(layout);
@@ -169,6 +201,129 @@ describe("shared workspace navigation", () => {
     expect(screen.getByRole("tab", { name: "学习检验" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("seeks a citation within the current video and opens preview without requesting the transcript", async () => {
+    render(<PageHarness storage={memoryStorage(null, "focus", "ai-chat")} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "对话脚标定位" }));
+
+    await waitFor(() => expect(calls.seek).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      seriesId: "series",
+      videoId: "video",
+      seconds: 43,
+    })));
+    expect(calls.select).not.toHaveBeenCalled();
+    expect(calls.citation).not.toHaveBeenCalled();
+    expect(await screen.findByText("媒体播放器")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "视频预览" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("定位时间：43")).toBeVisible();
+    expect(screen.queryByText("内容：overview")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /返回(?:AI 概括|AI 对话|学习检验|逐字稿)/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["another video", null, { videoId: "second", seconds: 33 }, "series", "second"],
+    ["another course", [{ id: "series-b", title: "第二课程", videos: [{ id: "video-b", title: "外部课节", processed: true }] }],
+      { seriesId: "series-b", videoId: "video-b", seconds: 34 }, "series-b", "video-b"],
+  ])("locates %s before dispatching the citation seek", async (_label, extraSeries, reference, seriesId, videoId) => {
+    render(<PageHarness storage={memoryStorage(null, "focus", "overview")}
+      extraSeries={extraSeries ?? []} citationSeekReference={reference} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "脚标-focus::video" }));
+
+    await waitFor(() => expect(calls.seek).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      seriesId, videoId, seconds: reference.seconds,
+    })));
+    expect(calls.select).toHaveBeenCalledExactlyOnceWith(seriesId, videoId);
+    expect(calls.citation).not.toHaveBeenCalled();
+    expect(calls.events.findIndex((event) => event[0] === "select")).toBeLessThan(
+      calls.events.findIndex((event) => event[0] === "seek"),
+    );
+    expect(await screen.findByText("媒体播放器")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "视频预览" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(`定位时间：${reference.seconds}`)).toBeVisible();
+  });
+
+  it("uses the shell preview URL while the current video tools are still loading", async () => {
+    render(<PageHarness storage={memoryStorage(null, "focus", "overview")} deferCitationTools
+      citationSeekReference={{ videoId: "video", seconds: 44 }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "脚标-focus::video" }));
+
+    await waitFor(() => expect(calls.seek).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      seriesId: "series", videoId: "video", seconds: 44,
+    })));
+    expect(calls.citation).not.toHaveBeenCalled();
+    expect(await screen.findByText("媒体播放器")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "视频预览" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("waits for the target video tools before applying a pending citation seek", async () => {
+    render(<PageHarness storage={memoryStorage(null, "focus", "overview")} deferCitationTools
+      previewUrl={null} toolsPreviewUrl="/media/video.mp4"
+      citationSeekReference={{ videoId: "second", seconds: 33 }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "脚标-focus::video" }));
+    expect(calls.select).toHaveBeenCalledExactlyOnceWith("series", "second");
+    expect(calls.seek).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "加载视频工具", exact: true }));
+    await waitFor(() => expect(calls.seek).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      seriesId: "series", videoId: "second", seconds: 33,
+    })));
+    expect(await screen.findByText("媒体播放器")).toBeVisible();
+  });
+
+  it("drops a pending cross-video citation seek after the learner visits a third video", async () => {
+    render(<PageHarness storage={memoryStorage(null, "focus", "overview")} deferCitationTools
+      previewUrl={null} toolsPreviewUrl="/media/video.mp4"
+      citationSeekReference={{ videoId: "second", seconds: 33 }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "脚标-focus::video" }));
+    expect(calls.select).toHaveBeenCalledExactlyOnceWith("series", "second");
+    expect(calls.seek).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "切到第三个视频", exact: true }));
+    await waitFor(() => expect(calls.select).toHaveBeenLastCalledWith("series", "third"));
+    fireEvent.click(screen.getByRole("button", { name: "加载视频工具", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "切到第二个视频", exact: true }));
+    await waitFor(() => expect(calls.select).toHaveBeenLastCalledWith("series", "second"));
+
+    expect(calls.select).toHaveBeenCalledTimes(3);
+    expect(calls.seek).not.toHaveBeenCalled();
+    expect(calls.citation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["unavailable", "/media/video.mp4", false],
+    ["missing", null, true],
+  ])("does not navigate a citation when the video preview is %s", async (_label, previewUrl, previewAvailable) => {
+    render(<PageHarness storage={memoryStorage(null, "focus", "overview")}
+      previewUrl={previewUrl} previewAvailable={previewAvailable} citationSeekReference={{ videoId: "video", seconds: 43 }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "脚标-focus::video" }));
+
+    expect(calls.select).not.toHaveBeenCalled();
+    expect(calls.seek).not.toHaveBeenCalled();
+    expect(calls.citation).not.toHaveBeenCalled();
+    expect(screen.getByText("内容：overview")).toBeVisible();
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["non-finite", Number.POSITIVE_INFINITY],
+    ["negative", -1],
+  ])("does not navigate a %s citation timestamp", async (_label, seconds) => {
+    render(<PageHarness storage={memoryStorage(null, "focus", "overview")}
+      citationSeekReference={{ videoId: "video", seconds }} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "脚标-focus::video" }));
+
+    expect(calls.select).not.toHaveBeenCalled();
+    expect(calls.seek).not.toHaveBeenCalled();
+    expect(calls.citation).not.toHaveBeenCalled();
+    expect(screen.getByText("内容：overview")).toBeVisible();
+  });
+
   it.each([false, true])("keeps the current tool when switching layouts, including on narrow=%s", async (narrow) => {
     vi.stubGlobal("matchMedia", vi.fn((query) => ({ matches: narrow && query === "(max-width: 1023px)", addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     const original = { type: "split", direction: "row", children: ["overview::one", "notes::two"], splitPercentages: [40, 60] };
@@ -178,7 +333,7 @@ describe("shared workspace navigation", () => {
     expect(screen.getByRole("tab", { name: "AI 对话" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("button", { name: "对话定位视频" })).toBeVisible();
     const saved = JSON.parse(storage.getItem(layoutKey));
-    expect(saved.studioLayout.splitPercentages).toEqual([40, 60]);
+    expect(saved.studioLayout.splitPercentages).toEqual([50, 50]);
     expect(saved.studioLayout.children[1]).toBe("notes::two");
     expect(saved.studioLayout.children[0].tabs[0]).toBe("overview::one");
     expect(saved.studioLayout.children[0].tabs).toHaveLength(2);
@@ -197,7 +352,79 @@ describe("shared workspace navigation", () => {
     render(<PageHarness storage={storage} />);
     fireEvent.click(screen.getByRole("button", { name: "自由分屏" }));
     expect(screen.getByRole("tab", { name: "学习检验" })).toHaveAttribute("aria-selected", "true");
-    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual(original);
+    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual({ ...original, splitPercentages: [50, 50] });
+  });
+
+  it("keeps the same player while every paired study tool opens in the reading pane", async () => {
+    const original = { type: "split", direction: "row", children: ["preview::video", "ai-summary::reading"], splitPercentages: [30, 70] };
+    const storage = memoryStorage(original, "split", "preview");
+    const { container } = render(<PageHarness storage={storage} />);
+    const player = await screen.findByText("媒体播放器");
+    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout.splitPercentages).toEqual([50, 50]);
+    expect(screen.getByRole("button", { name: "展开视频列表" })).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".workspace-learning-header")).not.toBeInTheDocument();
+    for (const [label, tool] of [["思维导图", "mindmap"], ["学习检验", "practice"], ["知识卡片", "knowledge-cards"], ["笔记", "notes"], ["AI 概括", "ai-summary"]]) {
+      fireEvent.click(screen.getByRole("tab", { name: label, exact: true }));
+      expect(screen.getByTestId("tool-ai-summary::reading")).toHaveTextContent(`内容：${tool}`);
+      expect(screen.getByText("媒体播放器")).toBe(player);
+      expect(screen.getByRole("tab", { name: label, exact: true })).toHaveAttribute("aria-selected", "true");
+    }
+    fireEvent.click(screen.getByRole("button", { name: "折叠学习导航" }));
+    fireEvent.click(screen.getByRole("button", { name: "左右等分" }));
+    expect(screen.getByText("媒体播放器")).toBe(player);
+  });
+
+  it("guards a dirty paired editor when tools switch from a focused player", async () => {
+    const original = { type: "split", direction: "row", children: ["preview::video", "notes::reading"] };
+    render(<PageHarness storage={memoryStorage(original, "split", "preview")} />);
+    const input = await screen.findByLabelText("笔记-notes::reading");
+    const player = screen.getByText("媒体播放器");
+    fireEvent.change(input, { target: { value: "保留右侧草稿" } });
+    fireEvent.click(screen.getByRole("tab", { name: "思维导图" }));
+    fireEvent.click(await screen.findByRole("button", { name: "留在当前页面" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(input).toHaveValue("保留右侧草稿");
+    expect(screen.getByText("媒体播放器")).toBe(player);
+    fireEvent.click(screen.getByRole("tab", { name: "思维导图" }));
+    fireEvent.click(await screen.findByRole("button", { name: "放弃修改并离开" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByTestId("tool-notes::reading")).toHaveTextContent("内容：mindmap");
+    expect(screen.getByText("媒体播放器")).toBe(player);
+  });
+
+  it("opens a focused diagram beside the saved video when entering split mode", async () => {
+    const layout = { type: "split", direction: "row", children: ["preview::video", "ai-summary::reading"], splitPercentages: [30, 70] };
+    const storage = memoryStorage(layout, "focus", "mindmap");
+    render(<PageHarness storage={storage} />);
+    expect(screen.getByText("内容：mindmap")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "自由分屏" }));
+    expect(await screen.findByText("媒体播放器")).toBeVisible();
+    expect(screen.getByText("内容：mindmap")).toBeVisible();
+    const saved = JSON.parse(storage.getItem(layoutKey)).studioLayout;
+    expect(saved.children[0]).toBe("preview::video");
+    expect(saved.children[1].tabs[0]).toBe("ai-summary::reading");
+    expect(saved.splitPercentages).toEqual([50, 50]);
+  });
+
+  it("equalizes widths without disturbing a dirty editor but guards a vertical layout change", async () => {
+    const layout = { type: "split", direction: "column", children: ["preview::video", "notes::reading"], splitPercentages: [30, 70] };
+    const storage = memoryStorage(layout, "split", "preview");
+    render(<PageHarness storage={storage} />);
+    const input = await screen.findByLabelText("笔记-notes::reading");
+    fireEvent.change(input, { target: { value: "保持草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "左右等分" }));
+    fireEvent.click(await screen.findByRole("button", { name: "留在当前页面" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(input).toHaveValue("保持草稿");
+    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual(layout);
+    fireEvent.click(screen.getByRole("button", { name: "左右等分" }));
+    fireEvent.click(await screen.findByRole("button", { name: "放弃修改并离开" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(JSON.parse(storage.getItem(layoutKey)).studioLayout).toEqual({ ...layout, direction: "row", splitPercentages: [50, 50] });
+    fireEvent.change(screen.getByLabelText("笔记-notes::reading"), { target: { value: "横向保持草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "左右等分" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("笔记-notes::reading")).toHaveValue("横向保持草稿");
   });
 
   it("keeps dirty note edits and layout mode when a mode change is cancelled", async () => {

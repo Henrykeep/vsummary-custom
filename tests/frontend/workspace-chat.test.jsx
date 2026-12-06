@@ -4,7 +4,15 @@ import { WorkspaceChatPanel } from "@workspace/workspace/ui/WorkspaceChatPanel";
 import { applyChatStreamEvent } from "@workspace/workspace/model/workspaceChatState";
 import { copyText } from "@workspace/workspace/ui/shared/clipboard";
 
-vi.mock("@workspace/workspace/ui/shared/WorkspaceMarkdownMessage", () => ({ WorkspaceMarkdownMessage: ({ content }) => <p>{content}</p> }));
+vi.mock("@workspace/workspace/ui/shared/WorkspaceMarkdownMessage", () => ({
+  WorkspaceMarkdownMessage: ({ content, onOpenCitationReference, onOpenCitationSeek }) => (
+    <div>
+      <p>{content}</p>
+      {onOpenCitationSeek ? <button type="button" onClick={() => onOpenCitationSeek({ seriesId: "course", videoId: "lesson", seconds: 42 })}>脚标定位</button> : null}
+      {onOpenCitationReference ? <button type="button" onClick={() => onOpenCitationReference({ seriesId: "course", videoId: "lesson", seconds: 42 })}>脚标原文</button> : null}
+    </div>
+  ),
+}));
 vi.mock("@workspace/workspace/ui/shared/clipboard", () => ({ copyText: vi.fn().mockResolvedValue(undefined) }));
 
 describe("chat input and following", () => {
@@ -94,6 +102,26 @@ describe("chat user message readability", () => {
     fireEvent.click(screen.getByRole("button", { name: "复制", exact: true }));
     await waitFor(() => expect(copyText).toHaveBeenCalledExactlyOnceWith(content));
     expect(screen.getByRole("button", { name: "已复制", exact: true })).toBeVisible();
+  });
+});
+
+describe("chat citation navigation", () => {
+  it("routes assistant citation markers through seek-only and leaves explicit source navigation available", () => {
+    const onOpenCitationReference = vi.fn();
+    const onOpenCitationSeek = vi.fn();
+    render(<WorkspaceChatPanel
+      onOpenCitationReference={onOpenCitationReference}
+      onOpenSeekReference={onOpenCitationSeek}
+      chatMessages={[{ id: "citation", role: "assistant", content: "课程依据[1]", citations: [] }]}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "脚标定位" }));
+    expect(onOpenCitationSeek).toHaveBeenCalledExactlyOnceWith({ seriesId: "course", videoId: "lesson", seconds: 42 });
+    expect(onOpenCitationReference).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "脚标原文" }));
+    expect(onOpenCitationReference).toHaveBeenCalledExactlyOnceWith({ seriesId: "course", videoId: "lesson", seconds: 42 });
+    expect(onOpenCitationSeek).toHaveBeenCalledTimes(1);
   });
 });
 

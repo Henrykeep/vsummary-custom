@@ -183,7 +183,7 @@ describe("video playback-rate controls", () => {
     const onPlaybackRateChange = vi.fn();
     const mounted = render(<ControlsHarness onPlaybackRateChange={onPlaybackRateChange} />);
     const video = screen.getByTestId("controls-video");
-    const events = ["ratechange", "loadedmetadata", "durationchange", "emptied", "error"];
+    const events = ["ratechange", "loadedmetadata", "durationchange", "emptied", "error", "play", "pause", "ended"];
     const listeners = events.map((type) => [type, added.mock.calls.filter(([addedType]) => addedType === type).at(-1)?.[1]]);
     mounted.unmount();
     for (const [type, listener] of listeners) {
@@ -453,5 +453,112 @@ describe("video controls player and preview wiring", () => {
     expect(screen.queryByRole("group", { name: "看课播放控制" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^播放倍速：/ })).not.toBeInTheDocument();
     expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+  });
+});
+
+describe("explicit video play/pause control", () => {
+  it("toggles playback even while metadata is still loading and syncs with native play/pause/ended events", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(0);
+    let isPaused = true;
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => isPaused);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { isPaused = false; });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { isPaused = true; });
+
+    render(<ControlsHarness />);
+    const video = screen.getByTestId("controls-video");
+
+    const playButton = screen.getByRole("button", { name: "播放视频" });
+    expect(playButton).toBeEnabled();
+    expect(playButton).toHaveAttribute("aria-pressed", "false");
+
+    await act(async () => { fireEvent.click(playButton); });
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    fireEvent.play(video);
+    const pauseButton = screen.getByRole("button", { name: "暂停视频" });
+    expect(pauseButton).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(pauseButton);
+    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledTimes(1);
+    fireEvent.pause(video);
+    expect(screen.getByRole("button", { name: "播放视频" })).toHaveAttribute("aria-pressed", "false");
+
+    isPaused = false;
+    fireEvent.play(video);
+    expect(screen.getByRole("button", { name: "暂停视频" })).toBeVisible();
+    isPaused = true;
+    fireEvent.ended(video);
+    expect(screen.getByRole("button", { name: "播放视频" })).toBeVisible();
+  });
+
+  it("reports a clear message when play() rejects with NotAllowedError or NotSupportedError and ignores AbortError", async () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play");
+    render(<ControlsHarness />);
+
+    playSpy.mockRejectedValueOnce(new DOMException("aborted", "AbortError"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "播放视频" })); });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    playSpy.mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "播放视频" })); });
+    expect(screen.getByRole("alert")).toHaveTextContent("浏览器拦截了播放");
+
+    playSpy.mockRejectedValueOnce(new DOMException("unsupported", "NotSupportedError"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "播放视频" })); });
+    expect(screen.getByRole("alert")).toHaveTextContent("当前视频暂时无法起播");
+  });
+
+  it("ignores stale play() resolves and rejections that settle after switching media sources, retrying, or pausing", async () => {
+    let rejectOldPlay;
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectOldPlay = reject; }),
+    );
+    const mounted = render(<ControlsHarness mediaSource="/course-one.mp4" />);
+    fireEvent.click(screen.getByRole("button", { name: "播放视频" }));
+
+    // 1) Old play() rejects after switching source / retry (new mediaSource + remounted video).
+    mounted.rerender(<ControlsHarness mediaSource="/course-one.mp4?reload=12345" />);
+    await act(async () => {
+      rejectOldPlay(new DOMException("unsupported", "NotSupportedError"));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // 2) Old play() resolves after switching to a new paused source must not flip the new video button to "暂停视频".
+    let resolveOldPlay;
+    const oldVideo = screen.getByTestId("controls-video");
+    Object.defineProperty(oldVideo, "paused", { configurable: true, get: () => false });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementationOnce(
+      () => new Promise((resolve) => { resolveOldPlay = resolve; }),
+    );
+    // Simulate click while paused=true, then oldVideo reports paused=false before old promise resolves on a newer source.
+    Object.defineProperty(oldVideo, "paused", { configurable: true, get: () => true });
+    fireEvent.click(screen.getByRole("button", { name: "播放视频" }));
+    Object.defineProperty(oldVideo, "paused", { configurable: true, get: () => false });
+    mounted.rerender(<ControlsHarness mediaSource="/course-two.mp4" />);
+    await act(async () => {
+      resolveOldPlay(undefined);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("button", { name: "播放视频" })).toHaveAttribute("aria-pressed", "false");
+
+    // 3) Old play() rejects after user explicitly paused must not show stale error.
+    let rejectPausedPlay;
+    let isPaused = true;
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => isPaused);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementationOnce(
+      () => new Promise((_resolve, reject) => {
+        isPaused = false;
+        rejectPausedPlay = reject;
+      }),
+    );
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { isPaused = true; });
+    fireEvent.click(screen.getByRole("button", { name: "播放视频" }));
+    fireEvent.play(screen.getByTestId("controls-video"));
+    fireEvent.click(screen.getByRole("button", { name: "暂停视频" }));
+    await act(async () => {
+      rejectPausedPlay(new DOMException("unsupported", "NotSupportedError"));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

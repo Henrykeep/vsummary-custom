@@ -20,8 +20,19 @@ export function getVideoStudyPanelPair(layout, panelTools) {
   if (panelIds.length !== 2) return null;
   const getTool = (panelId) => panelTools[panelId] ?? getPanelType(panelId);
   const videoPanelId = panelIds.find((panelId) => getTool(panelId) === "preview");
-  const readingPanelId = panelIds.find((panelId) => isVideoStudyReadingTool(getTool(panelId)));
+  const readingPanelId = panelIds.find((panelId) => getTool(panelId) !== "preview");
   return videoPanelId && readingPanelId ? { videoPanelId, readingPanelId } : null;
+}
+
+export function canEqualizeStudioPanels(layout) {
+  return layout?.type === "split" && layout.children?.length === 2
+    && layout.children.every(child => typeof child === "string" || child?.type === "tabs");
+}
+
+export function equalizeStudioPanels(layout) {
+  if (!canEqualizeStudioPanels(layout)) return layout;
+  if (layout.direction === "row" && (!layout.splitPercentages || layout.splitPercentages.every(value => value === 50))) return layout;
+  return { ...layout, direction: "row", splitPercentages: [50, 50] };
 }
 
 export function activateStudioPanel(layout, panelId) {

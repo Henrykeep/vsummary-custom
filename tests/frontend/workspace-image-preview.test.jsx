@@ -118,6 +118,26 @@ describe("shared Markdown image preview", () => {
     expect(onOpenCitationReference).toHaveBeenCalledWith(expect.objectContaining({ videoId: "video-a", seconds: 290, endSeconds: 300 }));
   });
 
+  it("routes a citation-linked image to seek-only without opening its transcript", () => {
+    const onOpenCitationReference = vi.fn();
+    const onOpenCitationSeek = vi.fn();
+    render(<WorkspaceMarkdownMessage content={`[**![课程架构图](${IMAGE_SOURCE})**](#citation-1)`}
+      citations={[{ id: "1", label: "课程出处", source_type: "transcript", slots: [
+        { target_type: "video", series_id: "series-a", video_id: "video-a", start_seconds: 290, end_seconds: 300 },
+      ] }]} onOpenCitationReference={onOpenCitationReference} onOpenCitationSeek={onOpenCitationSeek} />);
+
+    fireEvent.click(screen.getByRole("link", { name: "查看图片出处" }));
+
+    expect(onOpenCitationSeek).toHaveBeenCalledOnce();
+    expect(onOpenCitationSeek).toHaveBeenCalledWith(expect.objectContaining({
+      seriesId: "series-a",
+      videoId: "video-a",
+      seconds: 290,
+      endSeconds: 300,
+    }));
+    expect(onOpenCitationReference).not.toHaveBeenCalled();
+  });
+
   it.each(["javascript:alert", "data:text/plain,external", "file:///D:/private-image.jpg"])
     ("does not restore a rejected image link scheme: %s", (href) => {
       const originalLocation = window.location.href;

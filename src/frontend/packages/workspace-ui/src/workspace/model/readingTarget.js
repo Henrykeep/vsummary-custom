@@ -2,7 +2,7 @@ export function normalizeReadingTargetText(value) {
   return String(value ?? "").replace(/^…|…$/g, "").replace(/!?\[([^\]\n]*)\]\([^\n)]*\)/g, "$1")
     .replace(/<\/?(?:p|br|div|span|strong|em|b|i|ul|ol|li|blockquote|h[1-6])\b[^>]*>/gi, " ")
     .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s*)/gm, "")
-    .replace(/(\*\*|__|~~)(.*?)\1/g, "$2").replace(/(?<!\w)(\*|_)([^\n]+?)\1(?!\w)/g, "$2")
+    .replace(/(\*\*|__|~~)(.*?)\1/g, "$2").replace(/(^|[^\w])(\*|_)([^\n]+?)\2(?!\w)/g, "$1$3")
     .replace(/(`+)(.*?)\1/g, "$2").replace(/\[(\d+)\]/g, "$1").replace(/\s+/g, " ").trim();
 }
 

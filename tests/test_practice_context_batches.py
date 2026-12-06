@@ -355,7 +355,7 @@ class PracticeChoiceReviewBatchTests(unittest.IsolatedAsyncioTestCase):
         self.generator._complete = AsyncMock(side_effect=self.complete)
 
     async def complete(self, instructions, payload, response_model, **kwargs):
-        return self.generated if instructions == GENERATION_INSTRUCTIONS else _choice_response_for(instructions, payload)
+        return self.generated if instructions.startswith(GENERATION_INSTRUCTIONS) else _choice_response_for(instructions, payload)
 
     async def test_every_review_batch_has_full_source_and_a_fresh_guard(self):
         before_review = AsyncMock()
@@ -401,7 +401,7 @@ class PracticeChoiceReviewBatchTests(unittest.IsolatedAsyncioTestCase):
 
             async def complete(instructions, payload, response_model, **kwargs):
                 nonlocal review_count
-                if instructions == GENERATION_INSTRUCTIONS:
+                if instructions.startswith(GENERATION_INSTRUCTIONS):
                     return self.generated
                 review_count += 1
                 if review_count == failed_review:
@@ -421,7 +421,8 @@ class PracticeChoiceReviewBatchTests(unittest.IsolatedAsyncioTestCase):
 
         async def complete(instructions, payload, response_model, **kwargs):
             nonlocal review_count
-            if instructions == GENERATION_INSTRUCTIONS:
+            if instructions.startswith(GENERATION_INSTRUCTIONS):
+                review_count = 0
                 return self.generated
             review_count += 1
             result = _choice_response_for(instructions, payload)
@@ -433,7 +434,7 @@ class PracticeChoiceReviewBatchTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UserVisibleError) as raised:
             await self.generator.generate(self.data)
         self.assertEqual(raised.exception.code, "practice_choice_review_rejected")
-        self.assertEqual(self.generator._complete.await_count, 3)
+        self.assertEqual(self.generator._complete.await_count, 6)
 
     async def test_before_review_stops_late_cancel_and_does_not_retry_late_query_failure(self):
         for failure in (GenerateCancelledError("cancelled"), JobLeaseLostError("lease lost"), ConnectionError("query failed")):
@@ -519,7 +520,7 @@ class PracticeBatchServiceTests(unittest.IsolatedAsyncioTestCase):
 
         async def complete(instructions, payload, response_model, **kwargs):
             self.repository.save_questions.assert_not_called()
-            return generated if instructions == GENERATION_INSTRUCTIONS else _choice_response_for(instructions, payload)
+            return generated if instructions.startswith(GENERATION_INSTRUCTIONS) else _choice_response_for(instructions, payload)
 
         self.generator._complete.side_effect = complete
         with patch(LOAD_SETTINGS, return_value=settings):

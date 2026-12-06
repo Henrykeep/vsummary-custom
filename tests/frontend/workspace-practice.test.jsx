@@ -708,4 +708,94 @@ describe("learning practice", () => {
     expect(onOpenVideo).toHaveBeenCalledWith("video");
     expect(runtime.api.loadVideoPractice).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["failed", "出题未完成", "学习检验 · 出题未完成", "这组练习未能成功生成题目"],
+    ["cancelled", "出题已取消", "学习检验 · 已取消", "这组出题任务已取消"],
+  ])("renders %s 0-question sets cleanly without 0/0 progress and offers setup retry", async (status, heading, optionLabel, cardTitle) => {
+    const emptySet = { ...set, id: `set-${status}`, title: "学习检验", status, questions: [], attempts: [], error: status === "failed" ? "选择题独立复核未通过" : "" };
+    runtime.api.loadVideoPractice.mockResolvedValue({ scope: OWNER, sets: [{ id: emptySet.id, title: emptySet.title, status, question_count: 0, source_version: 1 }], supported_question_types: ["short_answer"] });
+    runtime.api.loadPracticeSet.mockResolvedValue(emptySet);
+    render(<WorkspacePracticeView seriesId="series" selectedVideo={{ id: "video" }} />);
+    expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "试着讲清楚" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "练习导航" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: optionLabel })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: cardTitle })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "调整设置并重新出题" }));
+    expect(screen.getByRole("region", { name: "出题设置" })).toBeVisible();
+    expect(runtime.api.generateVideoPractice).not.toHaveBeenCalled();
+  });
+
+  it("keeps first-time empty setup visible when generation ends in a failed 0-question set", async () => {
+    const failedSet = { ...set, id: "failed-first", title: "首次出题失败", status: "failed", questions: [], error: "本次出题校验未通过" };
+    runtime.api.loadVideoPractice.mockResolvedValueOnce({ scope: OWNER, sets: [], supported_question_types: ["short_answer"] });
+    runtime.api.generateVideoPractice.mockResolvedValueOnce({ job_id: "generate-job", set_id: failedSet.id });
+    render(<WorkspacePracticeView seriesId="series" selectedVideo={{ id: "video" }} />);
+    const generateBtn = await screen.findByRole("button", { name: "生成练习题", exact: true });
+    fireEvent.change(screen.getByLabelText("题数"), { target: { value: "8" } });
+    fireEvent.click(generateBtn);
+    await waitFor(() => expect(listeners.has("generate-job")).toBe(true));
+    runtime.api.loadVideoPractice.mockResolvedValue({ scope: OWNER, sets: [{ ...failedSet, job_id: "generate-job", question_count: 0 }], supported_question_types: ["short_answer"] });
+    runtime.api.loadPracticeSet.mockResolvedValue(failedSet);
+    runtime.api.loadJob.mockResolvedValue({ status: "failed", failure_detail: failedSet.error });
+    await act(async () => { listeners.get("generate-job")({ status: "failed" }); });
+    expect(await screen.findByRole("alert")).toHaveTextContent(failedSet.error);
+    expect(screen.getByRole("region", { name: "出题设置", exact: true })).toBeVisible();
+    expect(screen.getByLabelText("题数")).toHaveValue("8");
+    expect(screen.getByRole("button", { name: "生成一组新题", exact: true })).toBeEnabled();
+    expect(storage.getItem(keys.pending)).toBeNull();
+  });
+
+  it("explains disabled submission for empty drafts and offers direct new-set navigation on stale drafts", async () => {
+    render(<WorkspacePracticeView seriesId="series" selectedVideo={{ id: "video" }} />);
+    await screen.findByRole("textbox", { name: "第 1 题的回答" });
+    expect(screen.getByText("请至少完成 1 题后再提交查看反馈。")).toBeVisible();
+    expect(screen.getByRole("button", { name: "提交并查看反馈" })).toBeDisabled();
+
+    runtime.api.loadPracticeSet.mockResolvedValue({ ...set, stale: true });
+    render(<WorkspacePracticeView seriesId="series" selectedVideo={{ id: "video-stale" }} />);
+    const regenerateButtons = await screen.findAllByRole("button", { name: "去生成新题" });
+    fireEvent.click(regenerateButtons[0]);
+    expect(screen.getByRole("region", { name: "出题设置" })).toBeVisible();
+    expect(runtime.api.generateVideoPractice).not.toHaveBeenCalled();
+  });
+
+  it("shows formatted mm:ss and h:mm:ss preview for valid segment ranges", async () => {
+    runtime.api.loadVideoPractice.mockResolvedValue({ scope: OWNER, sets: [], supported_question_types: ["short_answer"] });
+    render(<WorkspacePracticeView seriesId="series" selectedVideo={{ id: "video", durationSeconds: 4000 }} />);
+    await waitFor(() => expect(runtime.api.loadVideoPractice).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("checkbox", { name: "只练习一段视频" }));
+    expect(screen.getByText("已选片段：00:00 – 05:00（总长 1:06:40）")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("开始时间（秒）"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("结束时间（秒）"), { target: { value: "3665" } });
+    expect(screen.getByText("已选片段：01:40 – 1:01:05（总长 1:06:40）")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("结束时间（秒）"), { target: { value: "50" } });
+    expect(screen.queryByText(/已选片段/)).not.toBeInTheDocument();
+  });
+
+  it("marks distinct result states on review question navigation buttons", async () => {
+    const questions = [
+      { ...question, id: "q-complete", prompt: "第一题" },
+      { ...question, id: "q-practice", prompt: "第二题" },
+      { ...question, id: "q-review", prompt: "第三题" },
+      { ...question, id: "q-unanswered", prompt: "第四题" },
+    ];
+    runtime.api.loadPracticeSet.mockResolvedValue({ ...set, questions, attempts: [{ id: "attempt-1", status: "succeeded" }] });
+    runtime.api.loadPracticeAttempt.mockResolvedValue({
+      id: "attempt-1", attempt_id: "attempt-1", set_id: set.id, scope: OWNER, status: "succeeded", score: 7, max_score: 20,
+      answers: [
+        { question_id: "q-complete", answer: "完整答案", score: 5, max_score: 5, missing_points: [] },
+        { question_id: "q-practice", answer: "部分答案", score: 2, max_score: 5, missing_points: ["缺少边界条件"] },
+        { question_id: "q-review", answer: "争议答案", score: null, max_score: 5, needs_review: true },
+        { question_id: "q-unanswered", answer: "", score: 0, max_score: 5 },
+      ],
+    });
+    render(<WorkspacePracticeView seriesId="series" selectedVideo={{ id: "video" }} />);
+    await screen.findByRole("region", { name: "评阅结果" });
+    expect(screen.getByRole("button", { name: "跳到第 1 题" })).toHaveAttribute("data-result-state", "complete");
+    expect(screen.getByRole("button", { name: "跳到第 2 题" })).toHaveAttribute("data-result-state", "practice");
+    expect(screen.getByRole("button", { name: "跳到第 3 题" })).toHaveAttribute("data-result-state", "review");
+    expect(screen.getByRole("button", { name: "跳到第 4 题" })).toHaveAttribute("data-result-state", "unanswered");
+  });
 });

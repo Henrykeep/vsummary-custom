@@ -119,7 +119,7 @@ function buildCitationReference(citation) {
     return null;
   }
   const slots = Array.isArray(citation.slots) ? citation.slots.filter((slot) => slot && typeof slot === "object") : [];
-  const videoSlot = slots.find((slot) => slot.target_type === "video" && typeof slot.start_seconds === "number");
+  const videoSlot = slots.find((slot) => slot.target_type === "video" && Number.isFinite(slot.start_seconds) && slot.start_seconds >= 0);
   const summarySlot = slots.find((slot) => slot.target_type === "summary");
   const locationSlot = videoSlot ?? summarySlot;
   if (!locationSlot) {
@@ -128,13 +128,15 @@ function buildCitationReference(citation) {
   const transcriptSlot = slots.find((slot) => slot.target_type === "transcript" && typeof slot.text === "string" && slot.text.trim());
   const matchedText = transcriptSlot?.text?.trim()
     || (citation.source_type === "transcript" && typeof locationSlot.text === "string" ? locationSlot.text.trim() : "");
+  const seriesId = typeof locationSlot.series_id === "string" ? locationSlot.series_id.trim() : "";
   const videoId = typeof locationSlot.video_id === "string" ? locationSlot.video_id.trim() : "";
   const chapterId = typeof locationSlot.chapter_id === "string" ? locationSlot.chapter_id.trim() : "";
   return {
+    ...(seriesId ? { seriesId } : {}),
     ...(videoId ? { videoId } : {}),
     ...(chapterId ? { chapterId } : {}),
-    seconds: typeof locationSlot.start_seconds === "number" ? locationSlot.start_seconds : null,
-    endSeconds: typeof locationSlot.end_seconds === "number" ? locationSlot.end_seconds : null,
+    seconds: Number.isFinite(locationSlot.start_seconds) && locationSlot.start_seconds >= 0 ? locationSlot.start_seconds : null,
+    endSeconds: Number.isFinite(locationSlot.end_seconds) ? locationSlot.end_seconds : null,
     matchedText,
     chapterTitle: typeof locationSlot.video_title === "string" ? locationSlot.video_title.trim() : "",
     query: "",
@@ -199,7 +201,7 @@ function CitationPreviewCard({ preview, anchorRef, id }) {
   );
 }
 
-function CitationLink({ href, children, preview, citationReference, onOpenCitationReference, ...props }) {
+function CitationLink({ href, children, preview, citationReference, onOpenCitationReference, onOpenCitationSeek, ...props }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const anchorRef = useRef(null);
   const previewId = useId();
@@ -236,9 +238,14 @@ function CitationLink({ href, children, preview, citationReference, onOpenCitati
   function handleClick(event) {
     event.preventDefault();
     hidePreview();
-    if (citationReference) {
-      onOpenCitationReference?.(citationReference);
+    if (!citationReference) return;
+    if (onOpenCitationSeek) {
+      if (Number.isFinite(citationReference.seconds) && citationReference.seconds >= 0) {
+        onOpenCitationSeek(citationReference);
+      }
+      return;
     }
+    onOpenCitationReference?.(citationReference);
   }
 
   return (
@@ -263,7 +270,7 @@ function CitationLink({ href, children, preview, citationReference, onOpenCitati
 }
 
 function MarkdownLink({ node, href, children, ...props }) {
-  const { citationMap, onOpenCitationReference } = useContext(MarkdownRenderContext);
+  const { citationMap, onOpenCitationReference, onOpenCitationSeek } = useContext(MarkdownRenderContext);
   const containsImage = (element) => element?.tagName === "img" || element?.children?.some(containsImage);
   const imageLink = containsImage(node);
   if (typeof href === "string" && href.startsWith("#citation-")) {
@@ -279,6 +286,7 @@ function MarkdownLink({ node, href, children, ...props }) {
         preview={buildCitationPreview(citation)}
         citationReference={buildCitationReference(citation)}
         onOpenCitationReference={onOpenCitationReference}
+        onOpenCitationSeek={onOpenCitationSeek}
       >
         {imageLink ? "查看图片出处" : children}
       </CitationLink>
@@ -530,7 +538,7 @@ function replaceNoteImageMarkers(content, noteImageContext) {
   });
 }
 
-function MarkdownSegment({ content, citations, citationAliases, headingIds, onOpenCitationReference, noteImageContext, onSeek, onOpenTranscriptAtTime }) {
+function MarkdownSegment({ content, citations, citationAliases, headingIds, onOpenCitationReference, onOpenCitationSeek, noteImageContext, onSeek, onOpenTranscriptAtTime }) {
   const {api}=useWorkspaceRuntime();
   const normalizedCitations = useMemo(() => normalizeCitations(citations), [citations]);
   const renderedContent = useMemo(
@@ -540,8 +548,8 @@ function MarkdownSegment({ content, citations, citationAliases, headingIds, onOp
   const remarkPlugins = useMemo(() => [remarkGfm, remarkMath, remarkRepairBoldDelimiterFlanking, remarkHighlightMarks, remarkOmitImagePlaceholders, [remarkCitationLinks, { citationIds: normalizedCitations.map((citation) => citation.id), citationAliases }]], [normalizedCitations, citationAliases]);
   const citationMap = useMemo(() => new Map(normalizedCitations.map((citation) => [citation.id, citation])), [normalizedCitations]);
   const renderContext = useMemo(
-    () => ({ citationMap, headingIds, onOpenCitationReference, onSeek, onOpenTranscriptAtTime }),
-    [citationMap, headingIds, onOpenCitationReference, onSeek, onOpenTranscriptAtTime],
+    () => ({ citationMap, headingIds, onOpenCitationReference, onOpenCitationSeek, onSeek, onOpenTranscriptAtTime }),
+    [citationMap, headingIds, onOpenCitationReference, onOpenCitationSeek, onSeek, onOpenTranscriptAtTime],
   );
   return (
     <MarkdownRenderContext.Provider value={renderContext}>
@@ -556,7 +564,7 @@ function MarkdownSegment({ content, citations, citationAliases, headingIds, onOp
   );
 }
 
-export function WorkspaceMarkdownMessage({ content, isStreaming = false, citations = null, citationAliases = null, headingIds = null, onOpenCitationReference, noteImageContext = null, onSeek = null, onOpenTranscriptAtTime = null }) {
+export function WorkspaceMarkdownMessage({ content, isStreaming = false, citations = null, citationAliases = null, headingIds = null, onOpenCitationReference, onOpenCitationSeek = null, noteImageContext = null, onSeek = null, onOpenTranscriptAtTime = null }) {
   const parts = splitThinkBlocks(content);
   return (
     <div className="markdown-body workspace-markdown-content flow-root min-w-0">
@@ -571,6 +579,7 @@ export function WorkspaceMarkdownMessage({ content, isStreaming = false, citatio
             citationAliases={citationAliases}
             headingIds={headingIds}
             onOpenCitationReference={onOpenCitationReference}
+            onOpenCitationSeek={onOpenCitationSeek}
             noteImageContext={noteImageContext}
             onSeek={onSeek}
             onOpenTranscriptAtTime={onOpenTranscriptAtTime}

@@ -311,4 +311,48 @@ describe("practice request durability", () => {
     await createPracticeApi(fetchJson).lookupPracticeRequest("series/a", "video b", originalId, "grade");
     expect(fetchJson).toHaveBeenCalledExactlyOnceWith(`/api/videos/series%2Fa/video%20b/practice/requests/${originalId}?kind=grade`);
   });
+
+  it("clears pending recovery and surfaces failure_detail when a failed generation leaves no persisted set", async () => {
+    runtime.api.loadVideoPractice.mockResolvedValue({ scope: OWNER, sets: [], supports_request_lookup: true, supported_question_types: generation.question_types });
+    runtime.api.generateVideoPractice.mockResolvedValueOnce({ job_id: "failed-job" });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => result.current.generate(generation));
+    await waitFor(() => expect(listeners.has("failed-job")).toBe(true));
+    runtime.api.loadJob.mockResolvedValue({ job_id: "failed-job", status: "failed", failure_detail: "模型校验未通过，未保存题目" });
+    await act(async () => { listeners.get("failed-job")({ status: "failed" }); });
+    await waitFor(() => expect(result.current.job).toBeNull());
+    expect(result.current.resultRecovery).toBeNull();
+    expect(storage.getItem(pendingKey)).toBeNull();
+    expect(result.current.error).toBe("模型校验未通过，未保存题目");
+    runtime.api.generateVideoPractice.mockResolvedValueOnce({ job_id: "retry-job" });
+    await act(async () => result.current.generate(generation));
+    expect(runtime.api.generateVideoPractice).toHaveBeenCalledTimes(2);
+    expect(result.current.job?.id).toBe("retry-job");
+  });
+
+  it("does not mis-select an unrelated older set when a cancelled generation saves no set, while still locking missing succeeded sets", async () => {
+    runtime.api.generateVideoPractice.mockResolvedValueOnce({ job_id: "cancelled-job" });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => result.current.generate(generation));
+    await waitFor(() => expect(listeners.has("cancelled-job")).toBe(true));
+    runtime.api.loadJob.mockResolvedValue({ job_id: "cancelled-job", status: "cancelled" });
+    await act(async () => { listeners.get("cancelled-job")({ status: "cancelled" }); });
+    await waitFor(() => expect(result.current.job).toBeNull());
+    expect(result.current.resultRecovery).toBeNull();
+    expect(storage.getItem(pendingKey)).toBeNull();
+    expect(result.current.notice).toContain("这次出题已取消");
+    expect(result.current.error).toBe("");
+
+    runtime.api.loadVideoPractice.mockResolvedValue({ scope: OWNER, sets: [], supports_request_lookup: true, supported_question_types: generation.question_types });
+    runtime.api.generateVideoPractice.mockResolvedValueOnce({ job_id: "succeeded-missing-job", set_id: "missing-set" });
+    await act(async () => result.current.generate(generation));
+    await waitFor(() => expect(listeners.has("succeeded-missing-job")).toBe(true));
+    runtime.api.loadJob.mockResolvedValue({ job_id: "succeeded-missing-job", status: "succeeded" });
+    await act(async () => { listeners.get("succeeded-missing-job")({ status: "completed" }); });
+    await waitFor(() => expect(result.current.resultRecovery?.id).toBe("succeeded-missing-job"));
+    expect(storage.getItem(pendingKey)).not.toBeNull();
+    expect(result.current.error).toContain("暂未读取到");
+  });
 });

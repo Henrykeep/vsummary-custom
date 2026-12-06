@@ -38,11 +38,12 @@
     width: fit-content;
     max-width: calc(100% - 48px);
     margin: 0 auto 16px;
-    padding: 6px 16px;
+    padding: 6px 18px;
     border: 1px solid rgb(var(--line));
-    border-radius: 10px;
-    background: rgb(var(--raised) / 0.92);
-    backdrop-filter: blur(14px);
+    border-radius: 999px;
+    background: rgb(var(--raised) / 0.86);
+    backdrop-filter: var(--ui-toolbar-blur, blur(18px));
+    -webkit-backdrop-filter: var(--ui-toolbar-blur, blur(18px));
     box-shadow: var(--workspace-elevated-shadow);
   }
 }
@@ -53,4 +54,11 @@
   .workspace-reading-toolbar .workspace-learning-progress-row > [role="status"] { font-size: 11px; }
   .workspace-reading-toolbar .workspace-learning-progress-actions { margin-left: 0; width: 100%; justify-content: space-between; gap: 4px; }
   .workspace-reading-actions > button { min-height: 36px; padding-inline: 8px; }
+}
+@media (pointer: coarse) {
+  .workspace-reading-actions > button {
+    min-height: 40px;
+    min-width: 40px;
+    padding-inline: 10px;
+  }
 }

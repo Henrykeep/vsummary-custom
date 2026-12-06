@@ -352,14 +352,20 @@ class PracticeGroundingGeneratorTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_counterexample_is_rejected_by_short_review_before_publication(self):
         data = _source_data()
         payload = _payload(data, unsupported=True)
-        self.generator._complete = AsyncMock(side_effect=[payload, _short_review(payload, unsupported=True)])
+        rejected_review = _short_review(payload, unsupported=True)
+        self.generator._complete = AsyncMock(side_effect=[
+            payload,
+            rejected_review,
+            payload,
+            rejected_review,
+        ])
         repository = SimpleNamespace(execution_data=Mock(return_value=data), save_questions=Mock())
         with self.assertRaises(UserVisibleError) as raised:
             await PracticeService(repository, self.generator).generate(object(), Mock())
         self.assertEqual(raised.exception.code, "practice_grounding_review_rejected")
         self.assertIsNone(_retry_delay_seconds(raised.exception))
         repository.save_questions.assert_not_called()
-        self.assertEqual(self.generator._complete.await_count, 2)
+        self.assertEqual(self.generator._complete.await_count, 4)
         review_input = self.generator._complete.call_args.args[1]
         self.assertEqual(review_input["source"], data["source"])
         self.assertIn(SOURCE_LIMIT, str(review_input))

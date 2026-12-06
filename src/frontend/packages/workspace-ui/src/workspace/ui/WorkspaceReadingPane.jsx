@@ -175,6 +175,7 @@ export function WorkspaceReadingPane({
   onUpdateTranscript,
   onUploadSrt,
   onRestoreAutomaticTranscript,
+  onOpenCitationSeek = null,
   onOpenCitationReference,
   onPanelSelectTool = null,
   embeddedInStudioPanel = false,
@@ -231,6 +232,21 @@ export function WorkspaceReadingPane({
     onOpenCitationReference?.({
       ...reference,
       videoId: reference.videoId || selectedVideo?.id,
+    });
+  }
+
+  function openCitationSeek(reference) {
+    if (!reference || typeof reference.seconds !== "number" || !Number.isFinite(reference.seconds) || reference.seconds < 0) {
+      return;
+    }
+    const defaultSeriesId = !reference.seriesId && (!reference.videoId || reference.videoId === selectedVideo?.id)
+      ? activeSeries?.id
+      : null;
+    const defaultVideoId = !reference.videoId ? selectedVideo?.id : null;
+    onOpenCitationSeek?.({
+      ...reference,
+      ...(defaultSeriesId ? { seriesId: defaultSeriesId } : {}),
+      ...(defaultVideoId ? { videoId: defaultVideoId } : {}),
     });
   }
 
@@ -453,6 +469,7 @@ export function WorkspaceReadingPane({
                       onEditingChange={onSummaryEditingChange}
                       noteImageContext={activeSeries && selectedVideo ? { seriesId: activeSeries.id, videoId: selectedVideo.id, durationSeconds: Number.POSITIVE_INFINITY } : null}
                       onSeek={onSeek}
+                      onOpenCitationSeek={onOpenCitationSeek ? openCitationSeek : null}
                       onOpenCitationReference={openAiSummaryTranscript}
                       onOpenPracticeIssueEntry={onOpenPracticeIssueEntry}
                       onOpenTranscriptAtTime={openAiSummaryTranscript}
@@ -488,6 +505,7 @@ export function WorkspaceReadingPane({
                       knowledgeCardsLoading={knowledgeCardsLoading}
                       onGenerateKnowledgeCards={onGenerateKnowledgeCards}
                       onClearKnowledgeCardsFeedback={onClearKnowledgeCardsFeedback}
+                      onOpenCitationSeek={onOpenCitationSeek ? openCitationSeek : null}
                       onOpenCitationReference={openAiSummaryTranscript}
                       pipeline={aiSummaryPipeline}
                       onRetryPipelineStage={onRetryPipelineStage}
@@ -500,6 +518,7 @@ export function WorkspaceReadingPane({
                       selectedVideo={selectedVideo}
                       videos={seriesVideos}
                       onOpenVideo={onOpenPracticeVideo ?? ((videoId) => { onSelectVideo(activeSeries.id, videoId); onSelectTool("practice"); })}
+                      onOpenCitationSeek={onOpenCitationSeek ? openCitationSeek : null}
                       onOpenCitationReference={openAiSummaryTranscript}
                       initialSetId={practiceEntry?.setId}
                       initialAttemptId={practiceEntry?.attemptId}

@@ -45,7 +45,11 @@ export function persistWorkspaceLayout(layout, scope = "video", storage=window.l
   if (typeof window === "undefined") {
     return;
   }
-  storage.setItem(`${WORKSPACE_LAYOUT_STORAGE_KEY}:${scope}`, JSON.stringify(layout));
+  try {
+    storage?.setItem?.(`${WORKSPACE_LAYOUT_STORAGE_KEY}:${scope}`, JSON.stringify(layout));
+  } catch {
+    // Ignore storage quota / restricted WebView errors so layout persistence never blanks the page.
+  }
 }
 
 export function clampSidebarWidth({ proposedWidth, containerWidth, hasRightPane }) {

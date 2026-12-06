@@ -2,7 +2,7 @@ import { getPracticeOptions, getPracticeQuestionType, getPracticeSelectedOptionI
 import { normalizePracticeCitations } from "../../model/practiceCitations";
 import { WorkspaceMarkdownMessage } from "../shared/WorkspaceMarkdownMessage";
 
-export function PracticeChoiceFeedback({ question, result, reviewRequired, onOpenCitationReference }) {
+export function PracticeChoiceFeedback({ question, result, reviewRequired, onOpenCitationReference, onOpenCitationSeek = null }) {
   const detail = { ...question, question_type: result?.question_type ?? question.type, options: Array.isArray(result?.options) && result.options.length ? result.options : question.options };
   if (getPracticeQuestionType(detail) === "short_answer") return null;
   const options = getPracticeOptions(detail);
@@ -22,7 +22,7 @@ export function PracticeChoiceFeedback({ question, result, reviewRequired, onOpe
       const explanation = result?.options?.find((entry) => entry.id === option.id)?.explanation;
       return <li key={option.id} className="py-3 first:pt-0 last:pb-0">
         <div className="flex items-start gap-3"><p className="min-w-0 flex-1 break-words whitespace-pre-wrap text-[15px] leading-relaxed text-body"><span className="mr-1 font-medium text-subtle">{option.id}.</span> {option.text}</p><span className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${tone}`}>{label}</span></div>
-        {typeof explanation === "string" && explanation.trim() ? <div className="mt-2 pl-5"><p className="text-xs font-medium text-faint">{verified ? "选项解析" : "历史选项解析（待复核）"}</p><div className="mt-1.5 text-[15px] leading-relaxed text-subtle"><WorkspaceMarkdownMessage content={explanation} citations={citations} citationAliases={aliases} onOpenCitationReference={onOpenCitationReference} /></div></div> : null}
+        {typeof explanation === "string" && explanation.trim() ? <div className="mt-2 pl-5"><p className="text-xs font-medium text-faint">{verified ? "选项解析" : "历史选项解析（待复核）"}</p><div className="mt-1.5 text-[15px] leading-relaxed text-subtle"><WorkspaceMarkdownMessage content={explanation} citations={citations} citationAliases={aliases} onOpenCitationReference={onOpenCitationReference} onOpenCitationSeek={onOpenCitationSeek} /></div></div> : null}
       </li>;
     })}</ul>
   </section>;

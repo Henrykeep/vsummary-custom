@@ -249,6 +249,14 @@ function useWorkspaceDataEffects(state, dispatch) {
       return;
     }
     const root = document.documentElement;
+    if (!root.dataset.uiStyle) {
+      try {
+        const storedStyle = window.localStorage?.getItem("vsummary:ui-style");
+        root.dataset.uiStyle = storedStyle === "ios" || storedStyle === "openai" || storedStyle === "studio" || storedStyle === "claude" ? storedStyle : "claude";
+      } catch {
+        root.dataset.uiStyle = "claude";
+      }
+    }
     const shouldAnimate = root.dataset.workspaceThemeReady === "true";
     if (shouldAnimate) {
       root.classList.add("theme-transitioning");
