@@ -26,6 +26,7 @@ import json
 import math
 import os
 from queue import Empty, Queue
+import sys
 import time
 import types
 from time import perf_counter
@@ -2200,12 +2201,32 @@ def _observe_provider_stream(response, *, attempt: int, started_at: float):
 async def _observe_provider_stream_async(response, *, attempt: int, started_at: float,
         structured_response_model: type[BaseModel] | None = None,
         structured_terminal_callback: StructuredStreamTerminalCallback | None = None):
+    guarded_openai_stream = structured_response_model is not None and _is_litellm_openai_stream(response)
+    provider_stopped = False
     received = False
     structured_content: list[str] = []
     structured_usage: dict[str, int] = {}
     finish_reason = None
     try:
         async for chunk in response:
+            if guarded_openai_stream:
+                if provider_stopped:
+                    reasoning, content = _extract_stream_deltas(chunk)
+                    choices = _lookup(chunk, "choices") or []
+                    delta = _lookup(choices[0], "delta") if choices else None
+                    if reasoning or content or _lookup(delta, "tool_calls") or _lookup(delta, "function_call"):
+                        raise LLMStreamIncompleteError()
+                # LiteLLM strips the finish reason from content-bearing chunks.
+                # Keep that chunk, but reject later content after its raw stop.
+                provider_stopped = getattr(response, "received_finish_reason", None) == "stop"
+            if (
+                guarded_openai_stream
+                and _extract_finish_reason(chunk) == "stop"
+                and getattr(response, "received_finish_reason", None) != "stop"
+            ):
+                # LiteLLM 1.74 synthesizes stop at EOF, even without a provider
+                # finish reason. Reject it before validation or admission success.
+                raise LLMStreamIncompleteError()
             if _stream_chunk_has_provider_content(chunk):
                 received = True
             if structured_response_model is not None:
@@ -2216,6 +2237,13 @@ async def _observe_provider_stream_async(response, *, attempt: int, started_at: 
                     structured_content.append(content_delta)
             yield chunk
         if structured_response_model is not None:
+            if guarded_openai_stream and (
+                getattr(response, "received_finish_reason", None) != "stop"
+                or not getattr(getattr(response.completion_stream, "response", None), "is_closed", False)
+            ):
+                # Empty choice tails can end the wrapper before the SDK stream.
+                # The OpenAI SDK closes its response on genuine EOF/[DONE].
+                raise LLMStreamIncompleteError()
             raw_text = "".join(structured_content).strip()
             if structured_terminal_callback is not None:
                 await structured_terminal_callback(raw_text, finish_reason, structured_usage)
@@ -2238,6 +2266,24 @@ async def _observe_provider_stream_async(response, *, attempt: int, started_at: 
     finally:
         if hasattr(response, "aclose"):
             await response.aclose()
+        elif guarded_openai_stream:
+            # CustomStreamWrapper owns no close method. Close its per-request
+            # SDK stream on rejection/cancellation, leaving the shared client open.
+            close = getattr(response.completion_stream, "aclose", None)
+            if close is not None:
+                await close()
+
+
+def _is_litellm_openai_stream(response: Any) -> bool:
+    # Inspect only an already-loaded SDK class; injected and Mistral streams do
+    # not import LiteLLM or acquire requirements on its private stream state.
+    module = sys.modules.get("litellm.litellm_core_utils.streaming_handler")
+    wrapper = getattr(module, "CustomStreamWrapper", None)
+    return (
+        isinstance(wrapper, type)
+        and isinstance(response, wrapper)
+        and response.custom_llm_provider == "openai"
+    )
 
 
 def _stream_chunk_has_provider_content(chunk: Any) -> bool:

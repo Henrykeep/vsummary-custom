@@ -98,23 +98,35 @@ class StructuredRequestBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("JSON Schema", validator.call_args_list[1].args[0][0]["content"])
 
     async def test_large_rejected_summary_can_still_be_repaired_without_repeating_its_body(self):
-        gateway = self.gateway()
         chapter = {"id": "chapter-1", "title": "课程", "start_seconds": 0, "end_seconds": 30,
             "image_timestamp_seconds": 0, "summary": "长中文正文" * 2000, "key_points": ["完整论证"]}
         invalid = {"title": "课程", "one_sentence_summary": "完整内容", "core_problem": "解释原理", "chapters": [chapter, chapter], "key_takeaways": ["反例"]}
         valid = {**invalid, "chapters": [chapter]}
-        gateway.acomplete_text = AsyncMock(side_effect=[json.dumps(invalid, ensure_ascii=False), json.dumps(valid, ensure_ascii=False)])
+        requests = []
+
+        async def complete(**request):
+            requests.append(request)
+            payload = invalid if len(requests) == 1 else valid
+
+            async def chunks():
+                yield {"choices": [{"delta": {"content": json.dumps(payload, ensure_ascii=False)}, "finish_reason": "stop"}]}
+
+            return chunks()
+
+        gateway = LiteLLMCompletionGateway(provider="openai", model="offline-budget-test", base_url="https://invalid.example/v1",
+            api_key="test-not-a-real-key", completion_fn=Mock(), acompletion_fn=complete)
         summarizer = LiteLLMCompletionSummarizer(gateway, context_window_tokens=6000, reserved_output_tokens=1000, direct_summary_threshold_ratio=1)
         prompt = "完整课程材料" * 200
         self.assertLessEqual(_request_tokens(prompt, structured=True), summarizer._input_limit())
         with patch("backend.shared.llm.litellm_gateway._lookup_structured_mode", return_value=None):
             result = await summarizer._complete_document(prompt, None)
         self.assertEqual(result.chapters[0].summary, chapter["summary"])
-        self.assertEqual(gateway.acomplete_text.call_count, 2)
-        retry_messages = gateway.acomplete_text.call_args_list[1].args[0]
+        self.assertEqual(len(requests), 2)
+        self.assertTrue(all(request["stream"] for request in requests))
+        retry_messages = requests[1]["messages"]
         self.assertNotIn("长中文正文", json.dumps(retry_messages, ensure_ascii=False))
         self.assertIn(prompt, json.dumps(retry_messages, ensure_ascii=False))
-        self.assertNotIn("max_tokens", gateway.acomplete_text.call_args.kwargs)
+        self.assertNotIn("max_tokens", requests[1])
 
     def test_summary_validator_counts_messages_and_response_schema(self):
         summarizer = LiteLLMCompletionSummarizer(self.gateway(), context_window_tokens=1000, reserved_output_tokens=300, direct_summary_threshold_ratio=1)
