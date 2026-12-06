@@ -741,6 +741,7 @@ class SqlJobRepository:
                 "generate_transcript",
                 "generate_video_ai_summary",
                 "generate_video_ai_summary_pipeline",
+                "process_agent_video",
             }
         ):
             return claim.id
@@ -760,8 +761,8 @@ class SqlJobRepository:
             pinned = payload.get("_checkpoint_job_id")
             if isinstance(pinned, str) and pinned:
                 return pinned
-            previous_id = session.scalar(
-                select(Job.id)
+            eligible = (
+                select(Job)
                 .where(
                     Job.workspace_id == claim.workspace_id,
                     Job.resource_type == "video",
@@ -772,10 +773,18 @@ class SqlJobRepository:
                     Job.status.in_(("failed", "cancelled")),
                     Job.result_content_version.is_(None),
                 )
-                .order_by(Job.created_at.desc(), Job.id.desc())
-                .limit(1)
             )
-            checkpoint_job_id = previous_id or claim.id
+            previous = session.scalar(eligible.order_by(Job.created_at.desc(), Job.id.desc()).limit(1))
+            checkpoint_job_id = previous.id if previous is not None else claim.id
+            if previous is not None:
+                inherited = (previous.request_payload or {}).get("_checkpoint_job_id")
+                if isinstance(inherited, str) and inherited:
+                    ancestor = session.scalar(eligible.where(Job.id == inherited))
+                    if ancestor is not None:
+                        # Continue the directory the previous attempt actually used.
+                        # Do not chase older pins: legacy attempts may have written
+                        # newer successful steps into this intermediate directory.
+                        checkpoint_job_id = ancestor.id
             payload["_checkpoint_job_id"] = checkpoint_job_id
             current.request_payload = payload
             return checkpoint_job_id

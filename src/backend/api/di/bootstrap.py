@@ -648,7 +648,9 @@ def build_workspace_services(
         if processing_mode not in {"summary", "transcript"}:
             raise ValueError("processing_mode must be summary or transcript.")
         linked_video = workspace.get_linked_video_for_download(series_id, claim.resource_id)
-        if linked_video is not None:
+        if linked_video is not None and await asyncio.to_thread(
+            workspace.get_video_source, series_id, claim.resource_id,
+        ) is None:
             reporter.update("download", 0.0, "正在下载外链视频")
             await asyncio.to_thread(
                 DownloadLinkedVideo(workspace, durable_linked_downloader).run,
@@ -666,6 +668,7 @@ def build_workspace_services(
             job_id=claim.id,
             worker_id=claim.worker_id,
             lease_token=claim.lease_token,
+            checkpoint_job_id=job_repository.checkpoint_job_id_for(claim),
         )
 
     operation_handlers["process_agent_video"] = run_agent_video_job

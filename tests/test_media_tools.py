@@ -282,19 +282,19 @@ class BrowserPreviewPersistenceTests(unittest.TestCase):
         with self.sessions() as session:
             self.assertEqual(len(session.scalars(select(Artifact)).all()), 1)
 
-    def test_copy_import_only_remuxes_non_h264_media(self):
+    def test_copy_import_preserves_bytes_and_defers_browser_preparation(self):
         self.source_path.write_bytes(b"tail:av1")
         self.workspace._import_paths("series", [self.source_path], storage_mode="copy")
         with self.sessions() as session:
             video_id = session.scalar(select(Video.id).where(Video.external_source_id.is_not(None)))
         imported = self.workspace.get_video_source("series", video_id)
-        self.assertEqual(imported.source_path.read_bytes(), b"front:av1")
+        self.assertEqual(imported.source_path.read_bytes(), b"tail:av1")
         self.assertEqual(self.source_path.read_bytes(), b"tail:av1")
-        self.assertFalse(self.media.ensure_browser_playable_mp4.call_args.kwargs["allow_transcode"])
+        self.media.ensure_browser_playable_mp4.assert_not_called()
         preview = self.workspace.get_video_preview_source("series", video_id)
         self.assertEqual(preview.source_path.read_bytes(), b"front:h264")
         self.assertNotEqual(preview.source_path, imported.source_path)
-        self.assertEqual(imported.source_path.read_bytes(), b"front:av1")
+        self.assertEqual(imported.source_path.read_bytes(), b"tail:av1")
         self.assertEqual(self.source_path.read_bytes(), b"tail:av1")
         self.assertTrue(self.media.ensure_browser_playable_mp4.call_args.kwargs["allow_transcode"])
 
@@ -310,13 +310,37 @@ class BrowserPreviewPersistenceTests(unittest.TestCase):
         self.assertEqual(imported.source_path.read_bytes(), b"front:av1")
         self.assertEqual(self.source_path.read_bytes(), b"front:av1")
 
-    def test_import_preview_remains_lossless_until_requested(self):
+    def test_reference_and_hardlink_imports_defer_preview_and_preserve_source(self):
+        for mode in ("external_reference", "hardlink"):
+            with self.subTest(mode=mode):
+                source = self.root / f"{mode}.mp4"
+                original = b"tail:" + mode.encode() + b":av1"
+                source.write_bytes(original)
+                self.media.ensure_browser_playable_mp4.reset_mock()
+                self.workspace._import_paths("series", [source], storage_mode=mode)
+                self.media.ensure_browser_playable_mp4.assert_not_called()
+                with self.sessions() as session:
+                    video_id = session.scalar(select(Video.id).where(Video.external_source_id.is_not(None)).order_by(Video.id.desc()))
+                imported = self.workspace.get_video_source("series", video_id)
+                self.assertTrue(imported.source_path.samefile(source))
+                result = self.workspace.get_video_preview_source("series", video_id)
+                self.assertEqual(result.source_path.read_bytes(), b"front:h264")
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(self.workspace.get_video_preview_source("series", video_id).source_path, result.source_path)
+                self.assertEqual(self.media.ensure_browser_playable_mp4.call_count, 1)
+
+    def test_download_attachment_defers_preview_and_retains_exact_download(self):
+        with self.sessions.begin() as session:
+            session.delete(session.get(ExternalMediaReference, "video"))
         self.source_path.write_bytes(b"tail:av1")
-        self.workspace._prepare_browser_preview("video", self.source_path)
-        self.assertFalse(self.media.ensure_browser_playable_mp4.call_args.kwargs["allow_transcode"])
-        result = self.workspace.get_video_preview_source("series", "video")
-        self.assertEqual(result.source_path.read_bytes(), b"front:h264")
-        self.assertEqual(self.source_path.read_bytes(), b"tail:av1")
+        self.workspace.attach_downloaded_file("series", "video", self.source_path)
+        self.media.ensure_browser_playable_mp4.assert_not_called()
+        imported = self.workspace.get_video_source("series", "video")
+        self.assertEqual(imported.source_path.read_bytes(), b"tail:av1")
+        self.assertFalse(self.source_path.exists())
+        preview = self.workspace.get_video_preview_source("series", "video")
+        self.assertEqual(preview.source_path.read_bytes(), b"front:h264")
+        self.assertEqual(imported.source_path.read_bytes(), b"tail:av1")
 
     def test_h264_source_is_returned_without_derived_copy(self):
         self.source_path.write_bytes(b"front:h264")

@@ -768,7 +768,6 @@ class SqlVideoWorkspace:
             if external is not None:
                 external.source_path = str(source_path)
         if external is not None:
-            self._prepare_browser_preview(resolved_video_id, source_path)
             return
         reference = self._commit_media_source(
             resolved_video_id, source_path, storage_mode=storage_mode,
@@ -781,8 +780,6 @@ class SqlVideoWorkspace:
             session.add(MediaObject(id=new_ulid(), video_id=resolved_video_id, blob_key=reference.key, media_type=reference.content_type, byte_size=reference.byte_size, sha256=reference.sha256, state="ready"))
         for row in previous:
             self._blobs.delete(BlobReference(row["blob_key"], row["sha256"], row["byte_size"], row["media_type"]))
-        if storage_mode == "hardlink":
-            self._prepare_browser_preview(resolved_video_id, source_path)
 
     def attach_downloaded_file(self, series_id: str, video_id: str, source_path: Path) -> None:
         self.relink_external_video(series_id=series_id, video_id=video_id, source_path=source_path)
@@ -982,7 +979,6 @@ class SqlVideoWorkspace:
                 with self._sessions.begin() as session:
                     require_execution_lease(session, self._workspace_id)
                     session.add(ExternalMediaReference(video_id=video_id, source_path=str(source_path)))
-                self._prepare_browser_preview(video_id, source_path)
                 continue
             reference = self._commit_media_source(
                 video_id, source_path, storage_mode=storage_mode,
@@ -991,29 +987,14 @@ class SqlVideoWorkspace:
             with self._sessions.begin() as session:
                 require_execution_lease(session, self._workspace_id)
                 session.add(MediaObject(id=new_ulid(), video_id=video_id, blob_key=reference.key, media_type=reference.content_type, byte_size=reference.byte_size, sha256=reference.sha256, state="ready"))
-            if storage_mode == "hardlink":
-                self._prepare_browser_preview(video_id, source_path)
 
     def _commit_media_source(self, video_id: str, source_path: Path, *, storage_mode: str, object_key: str) -> BlobReference:
         if storage_mode == "hardlink":
             staged = self._blobs.put_staging_hardlink(job_id=f"import{video_id}", source_path=source_path, content_type="application/octet-stream")
-        elif self._media_preview_enabled and self._media_processor.needs_browser_playback_optimization(source_path):
-            with self._optimized_media_copy(video_id, source_path) as optimized:
-                with optimized.open("rb") as stream:
-                    staged = self._blobs.put_staging(job_id=f"import{video_id}", source=stream, content_type="application/octet-stream")
         else:
             with source_path.open("rb") as stream:
                 staged = self._blobs.put_staging(job_id=f"import{video_id}", source=stream, content_type="application/octet-stream")
         return self._blobs.commit(staged, object_key=object_key)
-
-    def _prepare_browser_preview(self, video_id: str, source_path: Path) -> None:
-        """在导入或下载期间预建有尾部索引或分片的 MP4 预览副本。"""
-        if not self._media_preview_enabled:
-            return
-        if not self._media_processor.needs_browser_playback_optimization(source_path):
-            return
-        with self._preview_lock(video_id):
-            self._create_browser_preview(video_id, source_path)
 
     @contextmanager
     def _optimized_media_copy(self, video_id: str, source_path: Path, *, allow_transcode: bool = False, optimize_startup: bool = False) -> Iterator[Path]:

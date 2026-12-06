@@ -1,8 +1,10 @@
 from hashlib import sha256
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import struct
 import tempfile
+from threading import Barrier
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -295,9 +297,63 @@ class AsrModelReadinessTests(unittest.TestCase):
             model.assert_not_called()
             self._faster_files()
             resolved = self.faster.resolve_model_source("small")
-            FasterWhisperTranscriber(resolved, "cpu", "int8", "fast")
+            transcriber = FasterWhisperTranscriber(resolved, "cpu", "int8", "fast")
+            model.assert_not_called()
+            model.return_value.transcribe.return_value = ([], SimpleNamespace(language="en", duration=1))
+            transcriber.transcribe(self.root / "audio.wav", self.root / "output")
             self.assertTrue(model.call_args.kwargs["local_files_only"])
             self.assertEqual(model.call_args.args[0], resolved)
+
+    def test_concurrent_first_transcribes_construct_one_model_and_preserve_decode_options(self):
+        self._faster_files()
+        arrived = Barrier(4)
+        native = Mock()
+        native.transcribe.side_effect = lambda *args, **kwargs: (
+            [SimpleNamespace(start=.125, end=1.875, text=" complete source ")],
+            SimpleNamespace(language="en", duration=2.0))
+        with patch("faster_whisper.WhisperModel", return_value=native) as model:
+            transcriber = FasterWhisperTranscriber(self.faster.resolve_model_source("small"),
+                "cpu", "int8", "accurate", language="en", initial_prompt="Context")
+            model.assert_not_called()
+            identity = transcriber.cache_identity
+
+            def transcribe(index):
+                arrived.wait(timeout=5)
+                return transcriber.transcribe(self.root / "audio.wav", self.root / str(index))
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(transcribe, range(4)))
+            model.assert_called_once()
+            self.assertEqual(transcriber.cache_identity, identity)
+            self.assertTrue(all(result == results[0] for result in results))
+            segment = results[0].segments[0]
+            self.assertEqual((segment.start_seconds, segment.end_seconds, segment.text), (.125, 1.875, "complete source"))
+            for call in native.transcribe.call_args_list:
+                self.assertEqual(call.kwargs, {"language": "en", "vad_filter": True, "beam_size": 5,
+                    "best_of": 5, "condition_on_previous_text": True, "temperature": [0., .2, .4, .6, .8, 1.],
+                    "initial_prompt": "Context"})
+
+    def test_failed_native_initialization_is_retryable(self):
+        self._faster_files()
+        native = Mock()
+        native.transcribe.return_value = ([], SimpleNamespace(language="en", duration=1))
+        with patch("faster_whisper.WhisperModel", side_effect=[RuntimeError("native allocation failed"), native]) as model:
+            transcriber = FasterWhisperTranscriber(self.faster.resolve_model_source("small"), "cpu", "int8", "fast")
+            with self.assertRaisesRegex(RuntimeError, "native allocation failed"):
+                transcriber.transcribe(self.root / "audio.wav", self.root / "output")
+            transcriber.transcribe(self.root / "audio.wav", self.root / "output")
+            transcriber.transcribe(self.root / "audio.wav", self.root / "output")
+            self.assertEqual(model.call_count, 2)
+            self.assertEqual(native.transcribe.call_count, 2)
+
+    def test_model_files_are_revalidated_before_delayed_load(self):
+        self._faster_files()
+        with patch("faster_whisper.WhisperModel") as model:
+            transcriber = FasterWhisperTranscriber(self.faster.resolve_model_source("small"), "cpu", "int8", "fast")
+            (self.faster.resolve_model_dir("small") / "model.bin").unlink()
+            with self.assertRaisesRegex(RuntimeError, "本地模型目录"):
+                transcriber.transcribe(self.root / "audio.wav", self.root / "output")
+            model.assert_not_called()
 
     def test_each_required_pattern_is_mandatory(self):
         spec = AsrModelSpec("small", "Small", "example/model", ("model.bin",), ("*",),
