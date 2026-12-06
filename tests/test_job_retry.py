@@ -376,11 +376,82 @@ class YtDlpRetryTests(unittest.TestCase):
         self.assertEqual(_failure_code(error), "download_temporarily_unavailable")
         self.assertEqual(_retry_delay_seconds(error), 15)
 
-    def test_downloader_does_not_retry_unclassified_exit(self):
-        error = self._process_failure(["WARNING: Connection timed out; retrying\n", "process failed\n"])
+    def test_downloader_retains_error_after_long_progress_output_without_exposing_secrets(self):
+        diagnostic = (
+            "ERROR: HTTP Error 503: The read operation timed out [WinError 10054] "
+            "https://cdn.invalid/video?token=secret-token Cookie: SESSDATA=secret-cookie\n"
+        )
+        for trailing_lines in (49, 50, 60, 1001):
+            with self.subTest(trailing_lines=trailing_lines):
+                progress = [f"[download] {index * 100 / trailing_lines:.1f}%\n" for index in range(trailing_lines)]
+                with self.assertLogs("backend.bilibili.ytdlp_bilibili", level="WARNING") as logs:
+                    error = self._process_failure([diagnostic, *progress])
 
-        self.assertEqual(_failure_code(error), "download_failed")
-        self.assertIsNone(_retry_delay_seconds(error))
+                self.assertEqual(_failure_code(error), "download_temporarily_unavailable")
+                self.assertEqual(_retry_delay_seconds(error), 15)
+                safe_diagnostic = logs.records[0].args[1]
+                self.assertEqual(safe_diagnostic["http_statuses"], [503])
+                self.assertEqual(safe_diagnostic["os_error_codes"], [10054])
+                self.assertIn("network_timeout", safe_diagnostic["categories"])
+                self.assertTrue(safe_diagnostic["has_error_line"])
+                public_output = str(error) + str(error.__cause__) + str(logs.output)
+                for secret in ("cdn.invalid", "secret-token", "secret-cookie", "SESSDATA"):
+                    self.assertNotIn(secret, public_output)
+
+    def test_downloader_uses_latest_terminal_error_after_long_progress_output(self):
+        transient = "ERROR: HTTP Error 503: Service Unavailable\n"
+        permanent = "ERROR: HTTP Error 403: Forbidden\n"
+        unknown = "ERROR: unrecognized downloader failure\n"
+        progress = [f"[download] {index}.0%\n" for index in range(60)]
+        for first, last, code, retry_delay in (
+            (transient, permanent, "download_auth_required", None),
+            (permanent, transient, "download_temporarily_unavailable", 15),
+            (transient, unknown, "download_failed", None),
+        ):
+            with self.subTest(code=code):
+                error = self._process_failure([first, *progress, last, *progress])
+
+                self.assertEqual(_failure_code(error), code)
+                self.assertEqual(_retry_delay_seconds(error), retry_delay)
+
+    def test_downloader_does_not_retry_unclassified_exit(self):
+        for lines in (
+            ["WARNING: Connection timed out; retrying\n"],
+            ["process failed\n"],
+            ["WARNING: Connection timed out; retrying\n", "process failed\n"],
+        ):
+            with self.subTest(lines=lines):
+                error = self._process_failure(lines)
+
+                self.assertEqual(_failure_code(error), "download_failed")
+                self.assertIsNone(_retry_delay_seconds(error))
+
+    def test_downloader_accepts_success_after_an_earlier_error(self):
+        process = Mock(stdout=iter(["ERROR: HTTP Error 503: Service Unavailable\n"]), returncode=0)
+        process.poll.return_value = 0
+        reporter = Mock()
+        with patch("backend.bilibili.ytdlp_bilibili.subprocess.Popen", return_value=process), \
+                self.assertNoLogs("backend.bilibili.ytdlp_bilibili", level="WARNING"):
+            BilibiliDownloader()._run_process(["unused"], reporter, progress=_BilibiliStreamProgress(reporter))
+
+        process.wait.assert_called_once_with()
+
+    def test_downloader_cancellation_takes_precedence_over_retained_error(self):
+        reporter = Mock()
+
+        def output():
+            yield "ERROR: HTTP Error 503: Service Unavailable\n"
+            reporter.raise_if_cancelled.side_effect = DownloadCancelled("cancelled")
+            yield "[download] 10.0%\n"
+
+        process = Mock(stdout=output(), returncode=1)
+        process.poll.return_value = 1
+        with patch("backend.bilibili.ytdlp_bilibili.subprocess.Popen", return_value=process), \
+                self.assertNoLogs("backend.bilibili.ytdlp_bilibili", level="WARNING"):
+            with self.assertRaises(DownloadCancelled):
+                BilibiliDownloader()._run_process(["unused"], reporter, progress=_BilibiliStreamProgress(reporter))
+
+        process.terminate.assert_called_once_with()
 
 
 class WorkerRetryIntegrationTests(unittest.IsolatedAsyncioTestCase):
