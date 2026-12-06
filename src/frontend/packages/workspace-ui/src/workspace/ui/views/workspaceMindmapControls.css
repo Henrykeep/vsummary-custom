@@ -14,9 +14,11 @@
   align-items: center;
   gap: 4px 8px;
   min-width: 0;
-  padding: 5px 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid rgb(var(--line-soft));
-  background: rgb(var(--canvas) / 0.72);
+  background: var(--workspace-toolbar-bg);
+  backdrop-filter: var(--ui-toolbar-blur);
+  -webkit-backdrop-filter: var(--ui-toolbar-blur);
 }
 
 .workspace-mindmap-controls {
@@ -106,7 +108,7 @@
 .workspace-mindmap-depth-select > button {
   min-height: 40px;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
   box-shadow: none;
   font-size: 13px;
 }
@@ -119,11 +121,12 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 6px 10px;
+  border-radius: var(--ui-radius-control);
   color: rgb(var(--body));
   font-size: 13px;
   white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .workspace-mindmap-zoom-action {
@@ -161,7 +164,9 @@
   min-height: 0;
   max-height: 38%;
   border-top: 1px solid rgb(var(--line-soft));
-  background: rgb(var(--canvas) / 0.72);
+  background: var(--workspace-toolbar-bg);
+  backdrop-filter: var(--ui-toolbar-blur);
+  -webkit-backdrop-filter: var(--ui-toolbar-blur);
 }
 
 .workspace-mindmap-details-toggle {
@@ -210,8 +215,9 @@
 .workspace-mindmap-details-header h3 {
   flex: 1 1 180px;
   color: rgb(var(--strong));
-  font-size: 15px;
-  font-weight: 600;
+  font-family: var(--font-editorial);
+  font-size: 15.5px;
+  font-weight: var(--ui-heading-weight);
   overflow-wrap: anywhere;
 }
 

@@ -45,3 +45,4 @@ export {WorkspaceToolbar} from './workspace/ui/WorkspaceToolbar';
 export {useFocusTrap} from './shared/lib/useFocusTrap';
 export {WorkspaceUsagePage,WorkspaceUsageAnalytics} from './workspace/ui/WorkspaceUsagePage';
 export {createVisiblePoller} from './shared/lib/visiblePoller';
+export {UI_STYLE_PRESETS,DEFAULT_UI_STYLE,UI_STYLE_STORAGE_KEY,normalizeUiStyle,loadUiStyle,applyUiStyle,setUiStyle,useUiStyle} from './workspace/model/uiStylePresets';

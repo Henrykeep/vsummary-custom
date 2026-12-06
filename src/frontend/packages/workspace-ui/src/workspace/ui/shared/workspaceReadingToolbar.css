@@ -38,11 +38,12 @@
     width: fit-content;
     max-width: calc(100% - 48px);
     margin: 0 auto 16px;
-    padding: 6px 16px;
+    padding: 6px 18px;
     border: 1px solid rgb(var(--line));
-    border-radius: 10px;
-    background: rgb(var(--raised) / 0.92);
-    backdrop-filter: blur(14px);
+    border-radius: 999px;
+    background: rgb(var(--raised) / 0.86);
+    backdrop-filter: var(--ui-toolbar-blur, blur(18px));
+    -webkit-backdrop-filter: var(--ui-toolbar-blur, blur(18px));
     box-shadow: var(--workspace-elevated-shadow);
   }
 }

@@ -111,25 +111,27 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  padding: 12px;
-  border: 1px solid rgb(var(--line-soft));
-  border-radius: 10px;
-  background: rgb(var(--sunken));
+  padding: 13px;
+  border: 1px solid rgb(var(--line));
+  border-radius: var(--ui-radius-panel, 14px);
+  background: rgb(var(--surface));
   color: rgb(var(--body));
   text-align: left;
-  box-shadow: none;
-  transition: border-color 120ms ease-out, background-color 120ms ease-out;
+  box-shadow: var(--workspace-panel-shadow);
+  transition: border-color 140ms ease-out, background-color 140ms ease-out, box-shadow 160ms ease-out, transform 160ms ease-out;
 }
 
 .workspace-reading-layout-card:hover {
   border-color: rgb(var(--line-strong));
   background: rgb(var(--raised));
+  box-shadow: var(--workspace-card-shadow);
+  transform: translateY(-1px);
 }
 
 .workspace-reading-layout-card.is-active {
-  border-color: rgb(var(--workspace-accent-color) / 0.65);
+  border-color: rgb(var(--workspace-accent-color) / 0.72);
   background: rgb(var(--workspace-accent-color) / 0.08);
-  box-shadow: none;
+  box-shadow: 0 0 0 1px rgb(var(--workspace-accent-color) / 0.22);
 }
 
 .workspace-reading-layout-card:focus-visible {
@@ -447,12 +449,12 @@
 
 /* Monochrome hairline code block card with language label & ghost Copy action */
 .workspace-code-block {
-  margin: 20px 0;
+  margin: 22px 0;
   border: 1px solid rgb(var(--line));
-  border-radius: 10px;
+  border-radius: var(--ui-radius-panel, 14px);
   background: rgb(var(--sunken));
   overflow: hidden;
-  box-shadow: none;
+  box-shadow: var(--workspace-panel-shadow);
 }
 
 .workspace-code-block-header {

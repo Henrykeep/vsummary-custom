@@ -2,7 +2,7 @@
   max-width: 760px;
   padding: 24px;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--ui-radius-card);
 }
 
 .workspace-task-center .workspace-task-center-body {
@@ -27,7 +27,7 @@
 .workspace-task-filter[aria-pressed="true"] { border-bottom-color: rgb(var(--workspace-accent-color)); color: rgb(var(--workspace-accent-color)); font-weight: 600; }
 .workspace-task-filter:hover { background: rgb(var(--sunken)); }
 .workspace-task-toolbar-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; color: rgb(var(--faint)); font-size: 12px; }
-.workspace-task-refresh { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 8px; border-radius: 6px; color: rgb(var(--subtle)); }
+.workspace-task-refresh { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 10px; border-radius: var(--ui-radius-control); color: rgb(var(--subtle)); transition: background-color 140ms ease, color 140ms ease; }
 .workspace-task-refresh:hover { background: rgb(var(--soft)); }
 .workspace-task-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 3px; }
 .workspace-task-view-note { margin: 0 0 6px; color: rgb(var(--subtle)); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
@@ -46,17 +46,17 @@
 .workspace-task-stage-label { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; color: rgb(var(--subtle)); font-size: 12px; line-height: 1.7; }
 .workspace-task-stage-label p { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .workspace-task-stage-label span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
-.workspace-task-stage progress { display: block; width: 100%; height: 5px; margin-top: 7px; overflow: hidden; border: 0; border-radius: 3px; appearance: none; background: rgb(var(--soft)); color: rgb(var(--workspace-accent-color)); }
-.workspace-task-stage progress::-webkit-progress-bar { border-radius: 3px; background: rgb(var(--soft)); }
-.workspace-task-stage progress::-webkit-progress-value { border-radius: 3px; background: rgb(var(--workspace-accent-color)); }
-.workspace-task-stage progress::-moz-progress-bar { border-radius: 3px; background: rgb(var(--workspace-accent-color)); }
+.workspace-task-stage progress { display: block; width: 100%; height: 6px; margin-top: 7px; overflow: hidden; border: 0; border-radius: 999px; appearance: none; background: rgb(var(--soft)); color: rgb(var(--workspace-accent-color)); }
+.workspace-task-stage progress::-webkit-progress-bar { border-radius: 999px; background: rgb(var(--soft)); }
+.workspace-task-stage progress::-webkit-progress-value { border-radius: 999px; background: rgb(var(--workspace-accent-color)); }
+.workspace-task-stage progress::-moz-progress-bar { border-radius: 999px; background: rgb(var(--workspace-accent-color)); }
 .workspace-task-advice { color: rgb(var(--subtle)); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
 .workspace-task-failure { border-left: 2px solid rgb(var(--color-warning) / 0.5); padding-left: 12px; color: rgb(var(--body)); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; white-space: pre-wrap; }
 .workspace-task-failure-label { margin-bottom: 3px; color: rgb(var(--color-warning)); font-weight: 500; }
 .workspace-task-item-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .workspace-task-item-footer time { color: rgb(var(--faint)); font-size: 11px; font-variant-numeric: tabular-nums; }
 .workspace-task-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.workspace-task-action { display: inline-flex; min-height: 36px; max-width: 100%; align-items: center; justify-content: center; gap: 6px; padding: 7px 11px; border: 1px solid rgb(var(--line)); border-radius: 7px; color: rgb(var(--body)); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.workspace-task-action { display: inline-flex; min-height: 36px; max-width: 100%; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; border: 1px solid rgb(var(--line)); border-radius: var(--ui-radius-control); color: rgb(var(--body)); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
 .workspace-task-action svg { flex: 0 0 auto; }
 .workspace-task-action:hover:not(:disabled) { background: rgb(var(--soft)); }
 .workspace-task-action:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -67,11 +67,11 @@
 .workspace-task-details .workspace-disclosure-trigger { font-size: 12px; }
 .workspace-task-details dd { overflow-wrap: anywhere; }
 .workspace-task-empty { padding: 24px 0 28px; }
-.workspace-task-empty-title { color: rgb(var(--strong)); font-size: 17px; font-weight: 600; line-height: 1.6; }
+.workspace-task-empty-title { color: rgb(var(--strong)); font-family: var(--font-editorial); font-size: 18px; font-weight: var(--ui-heading-weight); letter-spacing: var(--ui-heading-tracking); line-height: 1.5; }
 .workspace-task-empty-description { max-width: 480px; margin: 8px 0 20px; color: rgb(var(--subtle)); font-size: 14px; line-height: 1.75; }
 .workspace-task-start { margin-top: 16px; }
 .workspace-task-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 16px; color: rgb(var(--subtle)); font-size: 12px; }
-.workspace-task-read-error { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 12px; padding: 12px; border: 1px solid rgb(var(--color-warning) / 0.25); border-radius: 8px; color: rgb(var(--color-warning)); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
+.workspace-task-read-error { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 12px; padding: 12px 14px; border: 1px solid rgb(var(--color-warning) / 0.25); border-radius: var(--ui-radius-control); color: rgb(var(--color-warning)); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
 .workspace-task-read-error button { min-height: 36px; text-decoration: underline; text-underline-offset: 3px; }
 .workspace-task-scroll > .workspace-feature-guide { margin-top: 16px; padding: 12px 0 0; border: 0; border-top: 1px solid rgb(var(--line)); border-radius: 0; background: transparent; }
 .workspace-task-center button:focus-visible { outline: 2px solid rgb(var(--workspace-accent-color) / 0.75); outline-offset: 2px; }

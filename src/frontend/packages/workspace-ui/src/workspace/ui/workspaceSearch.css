@@ -7,8 +7,8 @@
   max-width: 760px;
   max-height: calc(100dvh - clamp(16px, 7dvh, 64px) - 16px);
   overflow: hidden;
-  border-color: rgb(var(--line));
-  border-radius: 14px;
+  border-color: var(--workspace-panel-border, rgb(var(--line)));
+  border-radius: var(--ui-radius-card);
   background: rgb(var(--surface));
   box-shadow: var(--workspace-elevated-shadow);
   padding: 24px;
@@ -17,7 +17,7 @@
 .workspace-search-dialog > button[aria-label="关闭"] {
   min-width: 40px;
   min-height: 40px;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
 }
 
 .workspace-search-dialog .workspace-search-body {
@@ -32,17 +32,22 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 6px;
-  min-height: 52px;
-  border: 1px solid rgb(var(--line-strong));
-  border-radius: 8px;
-  background: rgb(var(--surface));
-  padding: 5px 5px 5px 12px;
+  gap: 8px;
+  min-height: 54px;
+  border: 1px solid rgb(var(--line));
+  border-radius: var(--ui-radius-panel);
+  background: rgb(var(--raised));
+  box-shadow: var(--workspace-panel-shadow);
+  padding: 6px 6px 6px 14px;
   color: rgb(var(--subtle));
+  transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
 .workspace-search-input-row > svg { flex-shrink: 0; }
-.workspace-search-input-row:focus-within { outline: 2px solid rgb(var(--accent) / .25); outline-offset: 2px; }
+.workspace-search-input-row:focus-within {
+  border-color: rgb(var(--accent));
+  box-shadow: 0 0 0 3px rgb(var(--accent) / 0.16);
+}
 .workspace-search-input-row input {
   width: 100%;
   min-width: 0;
@@ -60,9 +65,10 @@
   justify-content: center;
   gap: 5px;
   min-height: 40px;
-  border-radius: 6px;
-  padding: 8px 12px;
+  border-radius: var(--ui-radius-control);
+  padding: 8px 14px;
   color: rgb(var(--strong));
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
 }
 .workspace-search-submit { background: rgb(var(--inverse)); color: rgb(var(--on-inverse)); font-size: 13px; font-weight: 600; }
 .workspace-search-clear { width: 40px; padding: 8px; color: rgb(var(--subtle)); }
@@ -77,15 +83,15 @@
 .workspace-search-results-region { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .workspace-search-results { margin: 0; padding: 2px; list-style: none; }
 .workspace-search-results li + li { border-top: 1px solid rgb(var(--line-soft)); }
-.workspace-search-result { display: flex; width: 100%; min-width: 0; flex-direction: column; gap: 8px; border: 0; border-radius: 6px; background: rgb(var(--surface)); padding: 16px 12px; text-align: left; }
+.workspace-search-result { display: flex; width: 100%; min-width: 0; flex-direction: column; gap: 8px; border: 0; border-radius: var(--ui-radius-control); background: rgb(var(--surface)); padding: 16px 14px; text-align: left; transition: background-color 140ms ease; }
 .workspace-search-result:hover { background: rgb(var(--sunken)); }
 .workspace-search-dialog .workspace-search-result:focus-visible { outline-offset: -2px; }
 .workspace-search-result-meta, .workspace-search-result-kind { display: flex; align-items: center; gap: 6px; }
 .workspace-search-result-meta { flex-wrap: wrap; gap: 8px; color: rgb(var(--subtle)); font-size: 12px; }
 .workspace-search-result-kind { flex-shrink: 0; }
 .workspace-search-result-meta time { font-variant-numeric: tabular-nums; }
-.workspace-search-result-open { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: rgb(var(--accent)); font-size: 12px; white-space: nowrap; }
-.workspace-search-result-title { color: rgb(var(--strong)); font-size: 16px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.workspace-search-result-open { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: rgb(var(--accent)); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.workspace-search-result-title { color: rgb(var(--strong)); font-family: var(--font-editorial); font-size: 16.5px; font-weight: var(--ui-heading-weight); letter-spacing: var(--ui-heading-tracking); line-height: 1.45; overflow-wrap: anywhere; }
 .workspace-search-result-excerpt { color: rgb(var(--body)); font-size: 14px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workspace-search-result-context { display: block; margin-top: 2px; color: rgb(var(--subtle)); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .workspace-search-result-context span + span::before { content: " / "; white-space: pre; }

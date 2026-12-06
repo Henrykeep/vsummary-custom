@@ -67,7 +67,7 @@
   grid-column: 2;
   grid-row: 1;
   min-height: 44px;
-  border-radius: 8px;
+  border-radius: var(--ui-radius-control);
 }
 
 .practice-setup-actions > .workspace-disclosure > .workspace-disclosure-panel {
@@ -232,9 +232,11 @@
 .practice-page-header > h2 {
   grid-column: 1;
   grid-row: 1;
-  font-size: 26px;
-  letter-spacing: -.04em;
-  font-weight: 650;
+  font-family: var(--font-editorial);
+  font-size: 27px;
+  letter-spacing: var(--ui-heading-tracking);
+  font-weight: var(--ui-heading-weight);
+  line-height: 1.25;
 }
 
 .practice-page-actions {
@@ -256,13 +258,15 @@
   justify-content: center;
   gap: 4px;
   min-height: 36px;
-  padding: 4px 0;
-  border-radius: 4px;
+  padding: 4px 8px;
+  border-radius: var(--ui-radius-control);
   color: rgb(var(--subtle));
   font-size: 13px;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .practice-text-action:hover {
+  background: rgb(var(--sunken) / 0.7);
   color: rgb(var(--strong));
 }
 
@@ -372,10 +376,11 @@
 }
 
 .practice-setup {
-  border: 1px solid rgb(var(--line));
-  border-radius: 10px;
-  padding: 24px;
+  border: 1px solid var(--workspace-panel-border, rgb(var(--line)));
+  border-radius: var(--ui-radius-card);
+  padding: 26px;
   background: rgb(var(--raised));
+  box-shadow: var(--workspace-card-shadow);
 }
 
 .practice-config {
@@ -397,24 +402,26 @@
   align-items: center;
   gap: 8px;
   min-height: 40px;
-  padding: 6px 12px;
+  padding: 7px 14px;
   border: 1px solid rgb(var(--line));
-  border-radius: 8px;
+  border-radius: var(--ui-radius-control);
   font-size: 15px;
   color: rgb(var(--body));
   white-space: nowrap;
-  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
 }
 
 .practice-type-option:hover {
   border-color: rgb(var(--line-strong));
+  background: rgb(var(--sunken) / 0.45);
   color: rgb(var(--strong));
 }
 
 .practice-type-option:has(input:checked) {
-  border-color: rgb(var(--workspace-accent-color) / 0.38);
-  background: rgb(var(--workspace-accent-color) / 0.055);
+  border-color: rgb(var(--workspace-accent-color) / 0.45);
+  background: rgb(var(--workspace-accent-color) / 0.08);
   color: rgb(var(--strong));
+  box-shadow: 0 1px 4px rgb(var(--workspace-accent-color) / 0.08);
 }
 
 .practice-type-count {
@@ -426,7 +433,7 @@
 .practice-config select {
   min-height: 48px;
   padding-inline: 14px 32px;
-  border-radius: 8px;
+  border-radius: var(--ui-radius-control);
   box-shadow: none;
   font-size: 16px;
   background: rgb(var(--surface));
@@ -469,7 +476,8 @@
   min-height: 40px;
   padding-inline: 8px;
   border-color: rgb(var(--line));
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
 .practice-question-index[data-answered="true"] {

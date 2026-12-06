@@ -67,7 +67,7 @@
   min-height: 30px;
   padding: 4px 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--ui-radius-control);
   background: transparent;
   color: rgb(var(--subtle));
   font-size: 13px;
@@ -90,9 +90,11 @@
   padding: 16px;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid rgb(var(--line));
-  border-radius: 12px;
-  background: rgb(var(--raised));
+  border: 1px solid var(--workspace-panel-border, rgb(var(--line)));
+  border-radius: var(--ui-radius-panel);
+  background: rgb(var(--raised) / 0.94);
+  backdrop-filter: var(--ui-toolbar-blur);
+  -webkit-backdrop-filter: var(--ui-toolbar-blur);
   box-shadow: var(--workspace-elevated-shadow);
   scrollbar-width: none;
 }

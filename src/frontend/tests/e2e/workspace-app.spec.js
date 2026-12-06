@@ -14,6 +14,12 @@ const ROADMAP_QUOTE = "发现成功只是第一步，还需要核对主题名称
 const ROADMAP_CONTENT = ROADMAP_HEADINGS.map((heading, index) => `## ${heading}\n\n${index === 0 ? ROADMAP_QUOTE : "每一步都应保留观察结果，避免把发现成功误认为通信一定成功。"}\n\n${"根据实际网络环境记录可靠性、延迟和丢包条件，再逐项验证通信机制。".repeat(15)}`).join("\n\n");
 const SAVED_SOURCE_QUOTE = "异步发现的适用条件与边界，需要对照原文逐项核验。";
 const MANUAL_NOTE_CONTENT = "## 下次练习\n\n记录发现成功但没有收到数据时的现象，再核对服务质量配置。";
+const UI_STYLE_PRESETS = {
+  claude: { accent: "194 94 60", canvas: "249 247 242", radius: "16px" },
+  ios: { accent: "0 122 255", canvas: "242 242 247", radius: "20px" },
+  openai: { accent: "13 138 106", canvas: "249 249 249", radius: "16px" },
+  studio: { accent: "79 91 213", canvas: "246 247 251", radius: "12px" },
+};
 const isolatedPages = new WeakMap();
 
 function contentDigest(value) {
@@ -4939,4 +4945,61 @@ test("learning transfer keeps missing lineage, permission scope, retry and late 
   await expect(page.getByText(TRANSFER_ORIGINAL_ANSWER, { exact: true })).toHaveCount(0);
   expectTransferReadOnly(recorded, reads);
   await finishTransferEvidence(page, testInfo, "learning-transfer-boundary-final-requests", recorded, reads);
+});
+
+test.describe("UI style presets", () => {
+  const viewports = [
+    { width: 320, height: 844 },
+    { width: 390, height: 844 },
+    { width: 1100, height: 740 },
+    { width: 1440, height: 900 },
+  ];
+
+  for (const style of Object.keys(UI_STYLE_PRESETS)) {
+    for (const viewport of viewports) {
+      test(`${style} keeps the library and course within ${viewport.width}px`, async ({ page }, testInfo) => {
+        await page.setViewportSize(viewport);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const recorded = await mockWorkspace(page);
+        await page.addInitScript((styleId) => localStorage.setItem("vsummary:ui-style", styleId), style);
+
+        const measureSurface = () => page.evaluate(() => {
+          const root = getComputedStyle(document.documentElement);
+          return {
+            accent: root.getPropertyValue("--workspace-accent-color").trim(),
+            bodyScrollWidth: document.body.scrollWidth,
+            canvas: root.getPropertyValue("--canvas").trim(),
+            radius: root.getPropertyValue("--ui-radius-card").trim(),
+            style: document.documentElement.dataset.uiStyle,
+            viewportWidth: window.innerWidth,
+            documentScrollWidth: document.documentElement.scrollWidth,
+          };
+        });
+
+        await page.goto("/");
+        await expect(page.getByRole("button", { name: "打开 ROS 2 集成课程", exact: true })).toBeVisible();
+        const library = await measureSurface();
+        expect(library).toMatchObject({ style, ...UI_STYLE_PRESETS[style] });
+        expect(library.documentScrollWidth).toBeLessThanOrEqual(library.viewportWidth);
+        expect(library.bodyScrollWidth).toBeLessThanOrEqual(library.viewportWidth);
+
+        await page.goto(`/?series=${SERIES_ID}&video=video-1`);
+        await expect(page.getByRole("heading", { name: VIDEO_TITLE, exact: true })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "章节导读", exact: true })).toBeVisible();
+        const course = await measureSurface();
+        expect(course).toMatchObject({ style, ...UI_STYLE_PRESETS[style] });
+        expect(course.documentScrollWidth).toBeLessThanOrEqual(course.viewportWidth);
+        expect(course.bodyScrollWidth).toBeLessThanOrEqual(course.viewportWidth);
+
+        const metrics = { course, library, viewport };
+        await testInfo.attach("responsive theme metrics", { body: JSON.stringify(metrics, null, 2), contentType: "application/json" });
+        await page.screenshot({
+          path: path.resolve(`../../.cache/ui-style-presets/${style}-${viewport.width}.png`),
+          animations: "disabled",
+        });
+        await expect.poll(() => recorded.activeRoutes.size).toBe(0);
+        expectIsolated(recorded);
+      });
+    }
+  }
 });

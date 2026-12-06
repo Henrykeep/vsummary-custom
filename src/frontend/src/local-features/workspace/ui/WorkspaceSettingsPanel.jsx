@@ -11,6 +11,8 @@ import {
   WorkspaceTextInput,
   WorkspaceToggleSwitch,
   WorkspaceDialog,
+  UI_STYLE_PRESETS,
+  useUiStyle,
 } from "@alpha03123/vsummary-workspace-ui";
 import { MODEL_DOWNLOAD_FAILED_MESSAGE } from "../model/modelDownloadMessages";
 import { MAX_VISUAL_INPUT_IMAGES, clampVisualInputImages } from "../model/workspaceSettingLimits";
@@ -102,6 +104,13 @@ export function WorkspaceSettingsPanel({
   onClose,
 }) {
   const reduceMotion = useReducedMotion();
+  const [uiStyle, setUiStyle] = useUiStyle();
+  const previewDark =
+    ui.theme === "dark" ||
+    (ui.theme === "system" &&
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches);
   const [activeTab, setActiveTab] = useState(() => SETTINGS_TABS.some((tab) => tab.id === initialTab) ? initialTab : "general");
   const contentRef = useRef(null);
   const tabRefs = useRef({});
@@ -378,6 +387,72 @@ export function WorkspaceSettingsPanel({
             )}
             {activeTab === "general" && (
               <>
+                <WorkspaceSettingRow
+                  title="界面风格"
+                  layout="stacked"
+                  description="选择整体设计语言与配色体系，切换后立即生效并仅保存在当前浏览器。"
+                >
+                  <div className="workspace-style-gallery" role="group" aria-label="界面风格">
+                    {UI_STYLE_PRESETS.map((preset) => {
+                      const active = uiStyle === preset.id;
+                      const swatch = previewDark ? preset.dark : preset.light;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={active}
+                          data-style-preset={preset.id}
+                          onClick={() => setUiStyle(preset.id)}
+                          className={active ? "workspace-style-card is-active" : "workspace-style-card"}
+                          style={{
+                            "--preset-canvas": swatch.canvas,
+                            "--preset-surface": swatch.surface,
+                            "--preset-sunken": swatch.sunken,
+                            "--preset-accent": swatch.accent,
+                            "--preset-ink": swatch.ink,
+                            "--preset-line": swatch.line,
+                          }}
+                        >
+                          <span className="workspace-style-preview" aria-hidden="true">
+                            <span className="workspace-style-preview-sidebar">
+                              <span className="workspace-style-preview-dot" />
+                              <span className="workspace-style-preview-nav is-active" />
+                              <span className="workspace-style-preview-nav" />
+                              <span className="workspace-style-preview-nav is-short" />
+                            </span>
+                            <span className="workspace-style-preview-main">
+                              <span className="workspace-style-preview-bar">
+                                <span className="workspace-style-preview-title" />
+                                <span className="workspace-style-preview-pill" />
+                              </span>
+                              <span className="workspace-style-preview-cards">
+                                <span className="workspace-style-preview-card">
+                                  <span className="workspace-style-preview-line is-strong" />
+                                  <span className="workspace-style-preview-line" />
+                                </span>
+                                <span className="workspace-style-preview-card">
+                                  <span className="workspace-style-preview-line is-strong" />
+                                  <span className="workspace-style-preview-line" />
+                                </span>
+                              </span>
+                            </span>
+                          </span>
+                          <span className="workspace-style-meta">
+                            <span className="workspace-style-header">
+                              <span className="workspace-style-name">{preset.name}</span>
+                              <span className="workspace-style-tag">{preset.english}</span>
+                              <span className="workspace-style-check" aria-hidden="true">
+                                <Check size={12} strokeWidth={2.75} />
+                              </span>
+                            </span>
+                            <span className="workspace-style-desc">{preset.description}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </WorkspaceSettingRow>
+
                 {/* Theme Setting */}
                 <WorkspaceSettingRow
                   title="深色模式"

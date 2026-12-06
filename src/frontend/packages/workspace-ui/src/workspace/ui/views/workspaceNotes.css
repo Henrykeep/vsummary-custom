@@ -7,7 +7,9 @@
   gap: 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid rgb(var(--line-soft));
-  background: rgb(var(--surface));
+  background: rgb(var(--surface) / 0.88);
+  backdrop-filter: var(--ui-toolbar-blur);
+  -webkit-backdrop-filter: var(--ui-toolbar-blur);
 }
 
 .workspace-notes-list-controls::before {
@@ -24,19 +26,19 @@
   min-height: 42px;
   align-items: center;
   gap: 8px;
-  padding-left: 12px;
-  padding-right: 2px;
-  border: 1px solid rgb(var(--line));
-  border-radius: 8px;
+  padding-left: 14px;
+  padding-right: 4px;
+  border: 1px solid var(--workspace-panel-border, rgb(var(--line)));
+  border-radius: var(--ui-radius-control);
   color: rgb(var(--subtle));
   background: rgb(var(--raised));
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  box-shadow: var(--workspace-panel-shadow);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
 .workspace-notes-search:focus-within {
   border-color: rgb(var(--accent));
-  outline: 2px solid rgb(var(--accent) / .2);
-  outline-offset: 1px;
+  box-shadow: 0 0 0 3px rgb(var(--accent) / 0.14);
 }
 
 .workspace-notes-search input {
@@ -61,7 +63,7 @@
   height: 40px;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: var(--ui-radius-control);
 }
 
 .workspace-notes-search button:hover {
@@ -108,7 +110,9 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  background: rgb(var(--surface));
+  background: rgb(var(--surface) / 0.88);
+  backdrop-filter: var(--ui-toolbar-blur);
+  -webkit-backdrop-filter: var(--ui-toolbar-blur);
 }
 
 .workspace-notes-controls::before {
@@ -136,8 +140,8 @@
 
 .workspace-notes-toolbar .workspace-back-button {
   min-height: 40px;
-  padding-inline: 6px;
-  border-radius: 6px;
+  padding-inline: 8px;
+  border-radius: var(--ui-radius-control);
   font-size: 13px;
   font-weight: 500;
 }
@@ -149,14 +153,14 @@
   justify-content: center;
   gap: 6px;
   min-height: 40px;
-  padding: 8px 10px;
-  border-radius: 6px;
+  padding: 8px 12px;
+  border-radius: var(--ui-radius-control);
   color: rgb(var(--subtle));
   font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
-  transition: background-color 120ms, color 120ms;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 .workspace-note-action:hover {
@@ -165,7 +169,7 @@
 }
 
 .workspace-note-action--primary {
-  padding-inline: 14px;
+  padding-inline: 16px;
   background: rgb(var(--inverse));
   color: rgb(var(--on-inverse));
 }
@@ -183,6 +187,11 @@
 .workspace-note-action:focus-visible {
   outline: 2px solid rgb(var(--accent) / 0.6);
   outline-offset: 2px;
+}
+
+.workspace-note-title {
+  font-family: var(--font-editorial);
+  letter-spacing: var(--ui-heading-tracking);
 }
 
 .workspace-note-title:focus-visible {
