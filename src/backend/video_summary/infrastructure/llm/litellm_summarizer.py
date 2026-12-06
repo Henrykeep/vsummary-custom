@@ -208,6 +208,7 @@ class LiteLLMCompletionSummarizer(Summarizer):
         coro = self._gateway.acomplete_structured(
             [{"role": "user", "content": prompt}], response_model=SummaryPayload,
             request_validator=self._validate_structured_request,
+            stream=True,
         )
         return await cancellable_await(coro, cancellation) if cancellation else await coro
 
